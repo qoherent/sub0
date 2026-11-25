@@ -1043,3 +1043,63 @@ describe('ClaudeMcpServer continue, early end and wake markers by turn', () => {
     expect(done(h, `${id}#2`)!.notice).toContain('second answer');
   });
 });
+
+describe('ClaudeMcpServer agent list', () => {
+  const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
+  const STARTER_ONLY = TIERED_YAML.slice(0, TIERED_YAML.indexOf('  helper:\n'));
+  const delegateTool = async (client: Awaited<ReturnType<typeof connect>>['client']) => (await client.listTools()).tools.find((t) => t.name === 'delegate')!;
+
+  it('covers AE1: lists each defined agent, marks the worktree one and never lists general or fallback', async () => {
+    const { client } = await connect({}, null, undefined, WITH_BUILDER);
+    const text = (await delegateTool(client)).description!;
+    expect(text).toMatch(/Agents you can pass as agent:/);
+    expect(text).toContain('- builder (worktree): builds in a worktree');
+    expect(text).toContain('- reviewer: A reviewer with its own model for large');
+    expect(text).toMatch(/\(worktree\) means the agent runs in its own git worktree/);
+    expect(text).not.toMatch(/^- (general|fallback)\b/m);
+    // The tier sentence still comes before the agent block.
+    expect(text.indexOf('medium → r9700/Qwen3.8')).toBeGreaterThan(-1);
+    expect(text.indexOf('medium → r9700/Qwen3.8')).toBeLessThan(text.indexOf('Agents you can pass as agent:'));
+  });
+
+  it('covers AE4: lists no agents for a file with only the starter entries, and keeps the tiers', async () => {
+    expect(STARTER_ONLY).not.toMatch(/helper:/);
+    const { client } = await connect({}, null, undefined, STARTER_ONLY);
+    const text = (await delegateTool(client)).description!;
+    expect(text).not.toMatch(/Agents you can pass/);
+    expect(text).toMatch(/medium → r9700\/Qwen3.8 \(host pi\)/);
+  });
+
+  it('covers AE4: lists the tools with the static description and no list when the agent file is broken or off', async () => {
+    const { client, root } = await connect({}, null, undefined, WITH_BUILDER);
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'agents: [');
+    const broken = (await delegateTool(client)).description!;
+    expect(broken).toMatch(/Delegate a task to a subzero agent/);
+    expect(broken).not.toMatch(/Agents you can pass/);
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'enabled: false\n');
+    expect((await delegateTool(client)).description).toBe(broken);
+  });
+
+  it('covers AE5: shows an agent added between two listings', async () => {
+    const { client, root } = await connect({}, null, undefined, WITH_BUILDER);
+    expect((await delegateTool(client)).description).not.toContain('- scout:');
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), WITH_BUILDER.replace(/^agents:\n/m, 'agents:\n  scout:\n    description: Scouts the repository\n    tools: [read]\n    timeout: 30\n'));
+    expect((await delegateTool(client)).description).toContain('- scout: Scouts the repository');
+  });
+
+  it('lists the agents when no tier is routable, and still lists the tiers when no agent is defined', async () => {
+    const noTiers = WITH_BUILDER.replace(/ {4}(medium|small|cloud|large|default): \{ host: pi.*\n/g, (m) => m.replace('host: pi', 'host: farhost'));
+    const { client } = await connect({}, null, undefined, noTiers);
+    const text = (await delegateTool(client)).description!;
+    expect(text).not.toMatch(/→/);
+    expect(text).toContain('- builder (worktree): builds in a worktree');
+  });
+
+  it('points the agent property at the list, and still requires only the brief', async () => {
+    const { client } = await connect({}, null, undefined, WITH_BUILDER);
+    const tool = await delegateTool(client);
+    const schema = tool.inputSchema as any;
+    expect(schema.properties.agent.description).toMatch(/listed in the description of this tool/);
+    expect(schema.required).toEqual(['brief']);
+  });
+});

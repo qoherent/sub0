@@ -4,7 +4,8 @@
 // names them mcp__plugin_subzero_subzero__<tool>.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { configuredTierNames, LoadError, MissingAgentFileError, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, isWorkspace, WORKSPACES, type Workspace } from '../config/agent-config.js';
+import { configuredTierNames, describedAgents, LoadError, MissingAgentFileError, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, isWorkspace, WORKSPACES, type Workspace } from '../config/agent-config.js';
+import { agentListText } from '../config/agent-list.js';
 import { mapRequest } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { ChildRunState } from '../core/types.js';
@@ -35,7 +36,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        agent: { type: 'string', description: 'Name of an agent in .agents/subzero.yaml; none runs the general agent' },
+        agent: { type: 'string', description: 'Name of an agent in .agents/subzero.yaml, listed in the description of this tool; none runs the general agent' },
         tier: { type: 'string', description: 'A model tier, medium or tier:medium; the tiers this server can run are listed in the description of this tool' },
         brief: { type: 'string', description: 'A self-contained brief; the child cannot see this conversation' },
         files: { type: 'array', items: { type: 'string' }, description: 'Paths the child should read' },
@@ -218,16 +219,18 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
   };
   server.onclose = () => { if (watcher) clearInterval(watcher); watcher = undefined; stopSink(); };
 
-  // The delegate description names the tiers the agent file holds now, read at each listing.
+  // The delegate description names the tiers and the agents the agent file holds now, read at each listing.
+  // A load failure in either read gives the static text, so a broken file never lists half of it.
   async function delegateDescription(): Promise<string> {
     try {
       await service.start();
       const root = service.projectRoot;
       if (root === undefined) return DELEGATE_DESCRIPTION;
       const tiers = routableTiers(root, service.supportedHosts());
-      if (tiers.length === 0) return DELEGATE_DESCRIPTION;
-      const list = tiers.map((t) => `${t.tier} → ${t.model} (host ${t.host})`).join('; ');
-      return `${DELEGATE_DESCRIPTION} Tiers you can pass as tier: ${list}.`;
+      const agents = agentListText(describedAgents(root));
+      const parts = [DELEGATE_DESCRIPTION];
+      if (tiers.length > 0) parts.push(`Tiers you can pass as tier: ${tiers.map((t) => `${t.tier} → ${t.model} (host ${t.host})`).join('; ')}.`);
+      return agents === '' ? parts.join(' ') : `${parts.join(' ')}\n${agents}`;
     } catch {
       return DELEGATE_DESCRIPTION;
     }
