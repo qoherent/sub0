@@ -4,7 +4,7 @@
 // or a person whether a child has started, and every result text, comes through
 // here, so that no front end imports another front end for it.
 import type { StarterResult } from '../config/agent-config.js';
-import { isUnavailable, type AttachInvocation, type DomainEvent, type Measure, type Result, type SessionUsage } from '../core/types.js';
+import { isUnavailable, type AttachInvocation, type DomainEvent, type Measure, type Result, type SessionUsage, type WorkspaceFacts } from '../core/types.js';
 import type { CollectReply, ContinueReply, DelegateReply, TaskListing } from './delegation-service.js';
 
 /** The running or queued status a collect reply ends in, or undefined when none of its turns is unsettled. */
@@ -122,12 +122,29 @@ export function formatAttachInvocation(invocation: AttachInvocation): string {
   return [...assignments, ...invocation.command.map(shellWord)].join(' ');
 }
 
+/** What a worktree task tells its parent: where its work is, and what the workspace did with it. */
+function workspaceLines(workspace: WorkspaceFacts): string[] {
+  if (workspace.removed === true) return ['workspace: nothing changed, so the worktree and its branch were removed'];
+  const parts = [
+    `workspace: worktree ${workspace.path}`,
+    `branch ${workspace.branch}`,
+    ...(workspace.commit !== undefined ? [`commit ${workspace.commit}`] : []),
+    `start ${workspace.startCommit}`,
+    ...(workspace.changed !== undefined ? [workspace.changed ? 'changed' : 'unchanged'] : []),
+  ];
+  const lines = [parts.join(' · ')];
+  if (workspace.note !== undefined) lines.push(`note: ${workspace.note}`);
+  if (workspace.dirtyRoot === true) lines.push('note: the project root had uncommitted changes that the child did not see');
+  return lines;
+}
+
 /** The task id comes first so it survives compaction of the parent's history. */
 export function formatResult(result: Result): string {
   const head = [`task: ${result.taskId}`, ...(result.turn !== undefined ? [`turn ${result.turn}`] : []), result.agent, `status: ${result.status}`];
   if (result.failureKind !== undefined) head.push(`failure: ${result.failureKind}`);
   const lines = [head.join(' · ')];
   if (result.message !== undefined) lines.push(`message: ${result.message}`);
+  if (result.workspace !== undefined) lines.push(...workspaceLines(result.workspace));
   if (result.heldNotDelivered !== undefined) {
     lines.push(`note: ${result.heldNotDelivered} follow-up message${result.heldNotDelivered === 1 ? '' : 's'} held for this turn did not reach the child`);
   }

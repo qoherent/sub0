@@ -11,6 +11,30 @@ describe('status text', () => {
     expect(formatAttachInvocation({ command: ['pi', 'a b'], env: {} })).toBe("pi 'a b'");
   });
 
+  it('AE3: a result of a worktree task names its branch, commit, start commit and path, and says when the root had changes the child did not see', () => {
+    const base = { taskId: 'sz-aaaaaa', agent: 'builder', status: 'completed' as const, summary: 'done' };
+    const facts = { kind: 'worktree' as const, path: '/p/.agents/subzero/worktrees/sz-aaaaaa', branch: 'subzero/sz-aaaaaa', startCommit: 'a1b2c3d' };
+    const text = formatResult({ ...base, workspace: { ...facts, commit: 'e4f5a6b', changed: true, dirtyRoot: true } });
+    expect(text).toContain('workspace: worktree /p/.agents/subzero/worktrees/sz-aaaaaa · branch subzero/sz-aaaaaa · commit e4f5a6b · start a1b2c3d · changed');
+    expect(text).toContain('note: the project root had uncommitted changes that the child did not see');
+    expect(text.indexOf('workspace:')).toBeLessThan(text.indexOf('summary:'));
+    // A failed or cancelled run still names the branch, so partial work is not read as nothing.
+    expect(formatResult({ ...base, status: 'failed', workspace: { ...facts, commit: 'e4f5a6b', changed: true } })).toContain('commit e4f5a6b');
+  });
+
+  it('AE6: a result that removed the worktree says nothing changed, and a note about a failed commit is printed', () => {
+    const base = { taskId: 'sz-aaaaaa', agent: 'builder', status: 'completed' as const, summary: 'done' };
+    const facts = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-aaaaaa', startCommit: 'a1b2c3d' };
+    expect(formatResult({ ...base, workspace: { ...facts, changed: false, removed: true } })).toContain('workspace: nothing changed, so the worktree and its branch were removed');
+    const noted = formatResult({ ...base, workspace: { ...facts, changed: true, note: 'could not commit the changes of the worktree: locked' } });
+    expect(noted).toContain('note: could not commit the changes of the worktree: locked');
+    expect(noted).not.toMatch(/ · commit /);
+  });
+
+  it('prints no workspace line for a shared task', () => {
+    expect(formatResult({ taskId: 'sz-aaaaaa', agent: 'helper', status: 'completed', summary: 'done' })).not.toContain('workspace:');
+  });
+
   it('formats elapsed time', () => {
     expect(formatElapsed(65_000)).toBe('1m05s');
   });

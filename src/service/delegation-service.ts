@@ -851,7 +851,7 @@ export class DelegationService {
     try {
       const attach = this.options.kernel.attachCommand(host);
       if (!attach) return { kind: 'error', message: `the child driver of host ${host} offers no attach command` };
-      const { command, env } = attach(spec, { taskId, agent: record.task!.agent });
+      const { command, env } = attach(spec, { taskId, agent: record.task!.agent, projectRoot: this.connected!.projectRoot });
       return { kind: 'command', command, env };
     } catch (err) {
       return { kind: 'error', message: (err as Error).message };

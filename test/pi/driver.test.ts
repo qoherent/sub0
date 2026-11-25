@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { getAgent, type AgentDefinition } from '../../src/config/agent-config.js';
@@ -71,6 +71,17 @@ describe('PiDriver', () => {
     expect(JSON.stringify(spec)).not.toContain('the brief');
     const argv = fake.log()[0];
     expect(argv.env).toEqual({ PI_OFFLINE: '1', PI_TELEMETRY: '0', SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: 'sz-abcdef', SUBZERO_PROJECT_ROOT: root });
+  });
+
+  it('AE2: a request with a working directory spawns pi there and records it, while SUBZERO_PROJECT_ROOT stays the project root', async () => {
+    const { driver, agent, root, events, fake } = setup();
+    const worktree = path.join(tempDir(), 'wt');
+    mkdirSync(worktree);
+    await driver.start({ ...request(root, agent, 'the brief'), workingDirectory: worktree }, (e) => events.push(e)).outcome;
+    const spec = (events.find((e) => e.kind === 'run_started') as Extract<DomainEvent, { kind: 'run_started' }>).launchSpec;
+    expect(spec.cwd).toBe(worktree);
+    expect(fake.log()[0].cwd).toBe(worktree);
+    expect(fake.log()[0].env.SUBZERO_PROJECT_ROOT).toBe(root);
   });
 
   it('starts the child with the requested extensions after the isolation flags and records them in the launch spec', async () => {
@@ -381,13 +392,15 @@ describe('PiDriver', () => {
     expect(typeof driver.port.resume).toBe('function');
     expect(driver.port.steers).toBe(true);
     const spec = { command: ['pi', '--mode', 'rpc', '--session-id', 'sz-abcdef'], cwd: '/p', envNames: [], version: '1', skillFolders: [], thinkingLevel: 'low' as const };
-    const task = { taskId: 'sz-abcdef', agent: { name: 'helper:large', entryName: 'helper' } as AgentDefinition };
+    const task = { taskId: 'sz-abcdef', agent: { name: 'helper:large', entryName: 'helper' } as AgentDefinition, projectRoot: '/p' };
     expect(driver.attachCommand(spec, task)).toEqual({
       command: ['pi', '--session-id', 'sz-abcdef'],
       env: { PI_OFFLINE: '1', PI_TELEMETRY: '0', SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: 'sz-abcdef', SUBZERO_PROJECT_ROOT: '/p' },
     });
     // A task record written before the entry name was kept attaches under its definition name.
-    expect(driver.attachCommand(spec, { taskId: 'sz-abcdef', agent: { name: 'helper' } as AgentDefinition }).env.SUBZERO_AGENT_NAME).toBe('helper');
+    expect(driver.attachCommand(spec, { taskId: 'sz-abcdef', agent: { name: 'helper' } as AgentDefinition, projectRoot: '/p' }).env.SUBZERO_AGENT_NAME).toBe('helper');
+    // A worktree task attaches in its worktree, and its identity still names the shared project root.
+    expect(driver.attachCommand({ ...spec, cwd: '/p/.agents/subzero/worktrees/sz-abcdef' }, task).env.SUBZERO_PROJECT_ROOT).toBe('/p');
     expect(typeof driver.sessionExport).toBe('function');
   });
 

@@ -111,7 +111,7 @@ export class PiDriver implements ChildDriver {
   /** Reopens the child session in the pi terminal interface. */
   readonly attachCommand = (spec: LaunchSpec, task: AttachTask): AttachInvocation => ({
     command: attachCommand(spec),
-    env: attachAssignments(identityOf(task.agent, task.taskId, spec.cwd)),
+    env: attachAssignments(identityOf(task.agent, task.taskId, task.projectRoot)),
   });
 
   /** The child session as HTML, written by pi --export. Rejects with the reason. */
@@ -640,7 +640,7 @@ class PiChildRun {
   }
 
   private async main(): Promise<ChildOutcome> {
-    const { agent, taskId, brief, projectRoot, sessionsFolder, driverFilesFolder } = this.request;
+    const { agent, taskId, brief, projectRoot, workingDirectory, sessionsFolder, driverFilesFolder } = this.request;
     const env = this.options.env ?? process.env;
     const { files: piExtensions, problem } = this.driver.piExtensionsFor(this.request.childHostOptions, agent.extensions ?? []);
 
@@ -666,7 +666,7 @@ class PiChildRun {
     ];
     const launchSpec: LaunchSpec = {
       command,
-      cwd: projectRoot,
+      cwd: workingDirectory ?? projectRoot,
       envNames: childEnvNames(),
       version: this.driver.piVersion(),
       skillFolders: overlay,
@@ -733,9 +733,9 @@ class PiChildRun {
     const [program, ...args] = command;
     // A process group leader so the whole group can be signalled. Its stdio pipes
     // stay attached and it is never unref'd, so pi sees EOF when this process dies.
-    const { agent, taskId, projectRoot } = this.request;
+    const { agent, taskId, projectRoot, workingDirectory } = this.request;
     const child = spawn(program!, args, {
-      cwd: projectRoot,
+      cwd: workingDirectory ?? projectRoot,
       env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot) }),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,

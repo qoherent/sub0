@@ -141,6 +141,19 @@ describe('TaskStore', () => {
     expect(existsSync(path.join(store.taskDir('sz-eeeeee'), 'events.jsonl'))).toBe(true);
   });
 
+  it('keeps the workspace of a task beside its launch spec, and reads a record written without one as having none', () => {
+    const { store, create } = setup();
+    create('sz-wwwwww');
+    expect(store.readTaskJson('sz-wwwwww')!.workspace).toBeUndefined();
+    store.writeWorkspace('sz-wwwwww', { kind: 'worktree', path: '/wt/sz-wwwwww', branch: 'subzero/sz-wwwwww', startCommit: 'abc123' });
+    store.writeLaunchSpec('sz-wwwwww', { command: ['pi'], cwd: '/wt/sz-wwwwww', envNames: [], version: '1', skillFolders: [], thinkingLevel: 'low' });
+    expect(store.readTask('sz-wwwwww')!.task!.workspace).toEqual({ kind: 'worktree', path: '/wt/sz-wwwwww', branch: 'subzero/sz-wwwwww', startCommit: 'abc123' });
+    expect(store.readTask('sz-wwwwww')!.task!.launchSpec!.cwd).toBe('/wt/sz-wwwwww');
+    store.writeWorkspace('sz-wwwwww', { kind: 'worktree', removed: true });
+    expect(store.readTask('sz-wwwwww')!.task!.workspace).toEqual({ kind: 'worktree', removed: true });
+    expect(() => store.writeWorkspace('sz-nosuch', { kind: 'shared' })).toThrow(/no task record/);
+  });
+
   it('keeps the model and enqueue time from the first write and the start time once it is written, with the status still running', () => {
     const { store, create } = setup();
     create('sz-qqqqqa');

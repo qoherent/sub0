@@ -26,7 +26,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import type { AgentDefinition } from '../config/agent-config.js';
-import type { DomainEvent, LaunchSpec, Result, ResultStatus } from '../core/types.js';
+import type { DomainEvent, LaunchSpec, Result, ResultStatus, WorkspaceRecord } from '../core/types.js';
 
 export type TaskStatus = 'running' | ResultStatus | 'abandoned';
 
@@ -105,6 +105,8 @@ export interface TaskJson {
   /** Written by v0.1 at the release; v0.2 keeps the start time in the turn file. */
   startedAt?: string;
   launchSpec?: LaunchSpec;
+  /** Where the task works; absent means shared. */
+  workspace?: WorkspaceRecord;
 }
 
 /** One task as a reader sees it: the latest index line merged with the record. */
@@ -201,6 +203,8 @@ export interface TaskRecordWriter {
   /** Mark that the stop of a turn was reported to the parent model. A marker is never removed. */
   markReported(taskId: string, turn: number): void;
   writeLaunchSpec(taskId: string, spec: LaunchSpec): void;
+  /** Record the workspace of a task: its kind, and for a worktree its path, branch and start commit. */
+  writeWorkspace(taskId: string, workspace: WorkspaceRecord): void;
   /** Append a domain event to the event log, marked with its turn when it has one. */
   appendEvent(taskId: string, event: DomainEvent, turn?: number): void;
   /**
@@ -454,6 +458,13 @@ export class TaskStore implements TaskRecordWriter {
     const task = readJson<TaskJson>(file);
     if (task === null) throw new Error(`no task record for ${taskId}`);
     writeAtomic(file, { ...task, launchSpec: spec });
+  }
+
+  writeWorkspace(taskId: string, workspace: WorkspaceRecord): void {
+    const file = path.join(this.taskDir(taskId), 'task.json');
+    const task = readJson<TaskJson>(file);
+    if (task === null) throw new Error(`no task record for ${taskId}`);
+    writeAtomic(file, { ...task, workspace });
   }
 
   appendEvent(taskId: string, event: DomainEvent, turn?: number): void {

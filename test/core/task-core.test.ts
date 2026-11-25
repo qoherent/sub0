@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { getAgent } from '../../src/config/agent-config.js';
 import { TaskCore } from '../../src/core/task-core.js';
-import { unavailableUsage, type ChildOutcome, type ChildPort, type ChildRunRequest, type DomainEvent } from '../../src/core/types.js';
+import { unavailableUsage, type CapturedWorkspace, type ChildOutcome, type ChildPort, type ChildRunRequest, type DomainEvent, type WorkspacePort } from '../../src/core/types.js';
 import { TaskStore } from '../../src/store/task-store.js';
 import { SessionMissingError } from '../../src/core/types.js';
 import { makeProject, manualPort, until } from '../helpers.js';
@@ -624,5 +624,258 @@ describe('TaskCore follow-up messages', () => {
     laterRuns[0]!.emit({ kind: 'prompt_sent' });
     await until(() => laterRuns[0]!.steers.length === 2);
     expect(laterRuns[0]!.steers).toEqual(['unread two', 'third']);
+  });
+});
+
+/** A workspace port the test controls: a gate before it answers, a failure to raise, and what capture returns. */
+function fakeWorkspace(options: { gate?: Promise<void>; failWith?: string; captured?: Partial<CapturedWorkspace>; captureGate?: Promise<void> } = {}) {
+  const prepares: { taskId: string; startCommit?: string; signal?: AbortSignal }[] = [];
+  const captures: { taskId: string; startCommit: string }[] = [];
+  const port: WorkspacePort = {
+    async prepare(taskId, opts) {
+      prepares.push({ taskId, ...(opts.startCommit !== undefined ? { startCommit: opts.startCommit } : {}), ...(opts.signal !== undefined ? { signal: opts.signal } : {}) });
+      await new Promise<void>((resolve, reject) => {
+        opts.signal?.addEventListener('abort', () => reject(new Error('cancelled while preparing')), { once: true });
+        void (options.gate ?? Promise.resolve()).then(resolve);
+      });
+      if (options.failWith !== undefined) throw new Error(options.failWith);
+      return {
+        workingDirectory: `/wt/${taskId}/sub`,
+        path: `/wt/${taskId}`,
+        branch: `subzero/${taskId}`,
+        startCommit: opts.startCommit ?? 'start-1',
+        dirtyRoot: true,
+      };
+    },
+    async capture(taskId, startCommit) {
+      captures.push({ taskId, startCommit });
+      await options.captureGate;
+      return { commit: 'commit-1', changed: true, removed: false, ...options.captured };
+    },
+  };
+  return { port, prepares, captures };
+}
+
+function worktreeSetup(options: Parameters<typeof fakeWorkspace>[0] = {}) {
+  const root = makeProject();
+  const store = new TaskStore(root, { warn: () => {} });
+  const workspace = fakeWorkspace(options);
+  const { port, runs } = manualPort({ resume: true });
+  const core = new TaskCore({ projectRoot: root, store, workspace: workspace.port, warn: () => {} });
+  const agent = getAgent(root, 'helper');
+  return { root, store, core, port, runs, workspace, agent };
+}
+
+describe('TaskCore workspace', () => {
+  it('AE2: starts the child of a worktree task in the working directory the port returns, with the project root unchanged', async () => {
+    const { core, port, runs, workspace, agent, root, store } = worktreeSetup();
+    const task = core.start({ agent, port, brief: 'build it', workspace: 'worktree' });
+    task.release();
+    await until(() => runs.length === 1);
+    expect(workspace.prepares).toHaveLength(1);
+    expect(runs[0]!.request.workingDirectory).toBe(`/wt/${task.taskId}/sub`);
+    expect(runs[0]!.request.projectRoot).toBe(root);
+    expect(store.readTask(task.taskId)!.task!.workspace).toMatchObject({
+      kind: 'worktree',
+      path: `/wt/${task.taskId}`,
+      branch: `subzero/${task.taskId}`,
+      startCommit: 'start-1',
+    });
+  });
+
+  it('never calls the port for a shared task, and gives its child no working directory', async () => {
+    const { core, port, runs, workspace, agent } = worktreeSetup();
+    const task = core.start({ agent, port, brief: 'plain' });
+    task.release();
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.request.workingDirectory).toBeUndefined();
+    expect(workspace.prepares).toHaveLength(0);
+    runs[0]!.settle();
+    await task.result;
+    expect(workspace.captures).toHaveLength(0);
+  });
+
+  it('AE3: puts the facts of capture and the dirty root in the result of a completed turn', async () => {
+    const { core, port, runs, agent } = worktreeSetup();
+    const task = core.start({ agent, port, brief: 'build it', workspace: 'worktree' });
+    task.release();
+    await until(() => runs.length === 1);
+    runs[0]!.settle();
+    const result = await task.result;
+    expect(result.workspace).toEqual({
+      kind: 'worktree',
+      path: `/wt/${task.taskId}`,
+      branch: `subzero/${task.taskId}`,
+      startCommit: 'start-1',
+      commit: 'commit-1',
+      changed: true,
+      dirtyRoot: true,
+    });
+  });
+
+  it('captures after a failed, a timed-out and a cancelled run, and reports the partial work', async () => {
+    for (const settle of [
+      { status: 'failed' as const, failureKind: 'timeout' as const, message: 'too slow' },
+      { status: 'failed' as const, failureKind: 'crashed' as const },
+      { status: 'cancelled' as const },
+    ]) {
+      const { core, port, runs, workspace, agent } = worktreeSetup();
+      const task = core.start({ agent, port, brief: 'b', workspace: 'worktree' });
+      task.release();
+      await until(() => runs.length === 1);
+      runs[0]!.settle(settle);
+      const result = await task.result;
+      expect(result.status).toBe(settle.status);
+      expect(workspace.captures).toHaveLength(1);
+      expect(result.workspace).toMatchObject({ commit: 'commit-1', changed: true });
+    }
+  });
+
+  it('R7: a preparation that fails ends the turn failed with the reason, says nothing remains, and starts no child', async () => {
+    const { core, port, runs, agent, workspace } = worktreeSetup({ failWith: 'the project root is not inside a git repository' });
+    const task = core.start({ agent, port, brief: 'b', workspace: 'worktree' });
+    task.release();
+    const result = await task.result;
+    expect(result.status).toBe('failed');
+    expect(result.failureKind).toBe('error');
+    expect(result.message).toMatch(/not inside a git repository/);
+    expect(result.message).toMatch(/no worktree or branch remains/);
+    expect(runs).toHaveLength(0);
+    expect(workspace.captures).toHaveLength(0);
+    expect(task.state).toBe('Failed');
+  });
+
+  it('a cancel while the port prepares aborts the preparation, starts no child and ends the turn cancelled', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const { core, port, runs, agent, workspace } = worktreeSetup({ gate });
+    const task = core.start({ agent, port, brief: 'b', workspace: 'worktree' });
+    task.release();
+    await until(() => workspace.prepares.length === 1);
+    const cancelled = task.cancel();
+    const result = await cancelled;
+    open();
+    expect(workspace.prepares[0]!.signal!.aborted).toBe(true);
+    expect(result.status).toBe('cancelled');
+    expect(runs).toHaveLength(0);
+    expect(workspace.captures).toHaveLength(0);
+  });
+
+  it('a forced cancel while the port prepares starts no child and asks for no capture', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const { core, port, runs, agent, workspace } = worktreeSetup({ gate });
+    const task = core.start({ agent, port, brief: 'b', workspace: 'worktree' });
+    task.release();
+    await until(() => workspace.prepares.length === 1);
+    task.forceCancel();
+    open();
+    const result = await task.result;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(result.status).toBe('cancelled');
+    expect(runs).toHaveLength(0);
+    expect(workspace.captures).toHaveLength(0);
+  });
+
+  it('a forced cancel during a run asks for no capture, and one that lands during capture leaves the cancelled result alone', async () => {
+    const { core, port, runs, agent, workspace } = worktreeSetup();
+    const live = core.start({ agent, port, brief: 'b', workspace: 'worktree' });
+    live.release();
+    await until(() => runs.length === 1);
+    live.forceCancel();
+    const forced = await live.result;
+    expect(forced.status).toBe('cancelled');
+    expect(forced.workspace).toBeUndefined();
+    runs[0]!.settle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(workspace.captures).toHaveLength(0);
+
+    let open!: () => void;
+    const captureGate = new Promise<void>((resolve) => (open = resolve));
+    const late = worktreeSetup({ captureGate });
+    const task = late.core.start({ agent: late.agent, port: late.port, brief: 'b', workspace: 'worktree' });
+    task.release();
+    await until(() => late.runs.length === 1);
+    late.runs[0]!.settle();
+    await until(() => late.workspace.captures.length === 1);
+    task.forceCancel();
+    open();
+    const result = await task.result;
+    expect(result.status).toBe('cancelled');
+    expect(result.workspace).toBeUndefined();
+  });
+
+  it('a failure after the preparation, as a child port that throws, still captures and reports the facts', async () => {
+    const root = makeProject();
+    const store = new TaskStore(root, { warn: () => {} });
+    const workspace = fakeWorkspace();
+    const throwing: ChildPort = {
+      start() {
+        throw new Error('spawn failed');
+      },
+    };
+    const core = new TaskCore({ projectRoot: root, store, workspace: workspace.port, warn: () => {} });
+    const task = core.start({ agent: getAgent(root, 'helper'), port: throwing, brief: 'b', workspace: 'worktree' });
+    task.release();
+    const result = await task.result;
+    expect(result.status).toBe('failed');
+    expect(result.message).toMatch(/spawn failed/);
+    expect(workspace.captures).toHaveLength(1);
+    expect(result.workspace).toMatchObject({ commit: 'commit-1' });
+  });
+
+  it('AE5: a task loaded from its record continues in the same worktree with the start commit it was cut from', async () => {
+    const { core, port, runs, agent, root, workspace } = worktreeSetup();
+    const task = core.start({ agent, port, brief: 'first', workspace: 'worktree' });
+    task.release();
+    await until(() => runs.length === 1);
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    runs[0]!.settle();
+    await task.result;
+
+    const store = new TaskStore(root, { warn: () => {} });
+    const again = fakeWorkspace();
+    const resumed = manualPort({ resume: true });
+    const loaded = new TaskCore({ projectRoot: root, store, workspace: again.port, warn: () => {} }).load(task.taskId, resumed.port)!;
+    const reply = await loaded.followUp('next');
+    reply.turn!.release();
+    await until(() => resumed.runs.length === 1);
+    expect(again.prepares[0]).toMatchObject({ taskId: task.taskId, startCommit: 'start-1' });
+    expect(resumed.runs[0]!.request.workingDirectory).toBe(`/wt/${task.taskId}/sub`);
+    expect(workspace.prepares).toHaveLength(1);
+  });
+
+  it('AE6: a capture that removed the worktree is reported, and the next turn asks for a fresh worktree', async () => {
+    const { core, port, runs, agent, root, store } = worktreeSetup({ captured: { changed: false, removed: true, commit: undefined as unknown as string } });
+    const task = core.start({ agent, port, brief: 'first', workspace: 'worktree' });
+    task.release();
+    await until(() => runs.length === 1);
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    runs[0]!.settle();
+    const result = await task.result;
+    expect(result.workspace).toMatchObject({ changed: false, removed: true });
+    expect(store.readTask(task.taskId)!.task!.workspace).toMatchObject({ removed: true });
+
+    const again = fakeWorkspace();
+    const resumed = manualPort({ resume: true });
+    const loaded = new TaskCore({ projectRoot: root, store: new TaskStore(root, { warn: () => {} }), workspace: again.port, warn: () => {} }).load(task.taskId, resumed.port)!;
+    const reply = await loaded.followUp('next');
+    reply.turn!.release();
+    await until(() => again.prepares.length === 1);
+    expect(again.prepares[0]!.startCommit).toBeUndefined();
+  });
+
+  it('a task record written without workspace fields loads and runs as shared', async () => {
+    const { root, task: original, runs: originalRuns } = prompted();
+    original.release();
+    originalRuns[0]!.emit({ kind: 'prompt_sent' });
+    originalRuns[0]!.settle();
+    await original.result;
+    expect(new TaskStore(root, { warn: () => {} }).readTask(original.taskId)!.task!.workspace).toBeUndefined();
+    const resumed = manualPort({ resume: true });
+    const loaded = new TaskCore({ projectRoot: root, store: new TaskStore(root, { warn: () => {} }), workspace: fakeWorkspace().port, warn: () => {} }).load(original.taskId, resumed.port)!;
+    const reply = await loaded.followUp('again');
+    reply.turn!.release();
+    expect(resumed.runs[0]!.request.workingDirectory).toBeUndefined();
   });
 });

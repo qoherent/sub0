@@ -423,7 +423,7 @@ async function attach(
     io.err(`subzero: the child driver of the host ${host} offers no attach command, so task ${id} cannot be attached`);
     return 1;
   }
-  const invocation = attachCommand(spec, { taskId: id, agent: record.task!.agent });
+  const invocation = attachCommand(spec, { taskId: id, agent: record.task!.agent, projectRoot: service.projectRoot! });
   const [program, ...rest] = invocation.command;
   if (options.interactive === false) {
     io.out(formatAttachInvocation(invocation));
