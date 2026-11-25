@@ -4,7 +4,7 @@
 // or a person whether a child has started, and every result text, comes through
 // here, so that no front end imports another front end for it.
 import type { StarterResult } from '../config/agent-config.js';
-import { isUnavailable, type DomainEvent, type Measure, type Result, type SessionUsage } from '../core/types.js';
+import { isUnavailable, type AttachInvocation, type DomainEvent, type Measure, type Result, type SessionUsage } from '../core/types.js';
 import type { CollectReply, ContinueReply, DelegateReply, TaskListing } from './delegation-service.js';
 
 /** The running or queued status a collect reply ends in, or undefined when none of its turns is unsettled. */
@@ -112,6 +112,17 @@ export function formatUsage(usage: SessionUsage): string {
 }
 
 /** The task id comes first so it survives compaction of the parent's history. */
+/** A word as a shell reads it: left alone when it holds only safe characters, else in single quotes. */
+function shellWord(word: string): string {
+  return /^[A-Za-z0-9_./:=+@%-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+}
+
+/** An attach invocation as one line: the environment assignments, then the command. A value is quoted, because an agent name is free text. */
+export function formatAttachInvocation(invocation: AttachInvocation): string {
+  const assignments = Object.entries(invocation.env).map(([name, value]) => `${name}=${shellWord(value)}`);
+  return [...assignments, ...invocation.command.map(shellWord)].join(' ');
+}
+
 export function formatResult(result: Result): string {
   const head = [`task: ${result.taskId}`, ...(result.turn !== undefined ? [`turn ${result.turn}`] : []), result.agent, `status: ${result.status}`];
   if (result.failureKind !== undefined) head.push(`failure: ${result.failureKind}`);

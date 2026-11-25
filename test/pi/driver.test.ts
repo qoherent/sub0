@@ -380,7 +380,14 @@ describe('PiDriver', () => {
     expect(typeof driver.port.start).toBe('function');
     expect(typeof driver.port.resume).toBe('function');
     expect(driver.port.steers).toBe(true);
-    expect(driver.attachCommand({ command: ['pi', '--mode', 'rpc', '--session-id', 'sz-abcdef'], cwd: '/p', envNames: [], version: '1', skillFolders: [], thinkingLevel: 'low' })).toEqual(['pi', '--session-id', 'sz-abcdef']);
+    const spec = { command: ['pi', '--mode', 'rpc', '--session-id', 'sz-abcdef'], cwd: '/p', envNames: [], version: '1', skillFolders: [], thinkingLevel: 'low' as const };
+    const task = { taskId: 'sz-abcdef', agent: { name: 'helper:large', entryName: 'helper' } as AgentDefinition };
+    expect(driver.attachCommand(spec, task)).toEqual({
+      command: ['pi', '--session-id', 'sz-abcdef'],
+      env: { PI_OFFLINE: '1', PI_TELEMETRY: '0', SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: 'sz-abcdef', SUBZERO_PROJECT_ROOT: '/p' },
+    });
+    // A task record written before the entry name was kept attaches under its definition name.
+    expect(driver.attachCommand(spec, { taskId: 'sz-abcdef', agent: { name: 'helper' } as AgentDefinition }).env.SUBZERO_AGENT_NAME).toBe('helper');
     expect(typeof driver.sessionExport).toBe('function');
   });
 

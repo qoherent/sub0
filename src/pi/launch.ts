@@ -51,6 +51,16 @@ export function piEnvironment(inherited: NodeJS.ProcessEnv, options: PiEnvironme
   return env;
 }
 
+/** The variables a child run of a task sets and an attach sets too, so that whoever attaches acts as that agent. */
+export function attachAssignments(identity: ChildIdentity): Record<string, string> {
+  return {
+    ...CHILD_ENV,
+    SUBZERO_AGENT_NAME: identity.agentName,
+    SUBZERO_TASK_ID: identity.taskId,
+    SUBZERO_PROJECT_ROOT: identity.projectRoot,
+  };
+}
+
 /** The names of the variables a child run of a task sets, for its launch spec: names only, never values. */
 export function childEnvNames(): string[] {
   return [...Object.keys(CHILD_ENV), ...IDENTITY_ENV];

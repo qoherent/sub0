@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { completionNotice, describeContinueReply, describeTaskReply, formatElapsed, formatResult, statusFacts, stopNotice } from '../../src/service/status-text.js';
+import { completionNotice, describeContinueReply, describeTaskReply, formatAttachInvocation, formatElapsed, formatResult, statusFacts, stopNotice } from '../../src/service/status-text.js';
 
 describe('status text', () => {
+  it('prints an attach invocation as environment assignments before the command, quoted for a shell', () => {
+    expect(formatAttachInvocation({ command: ['pi', '--session-id', 'sz-abcdef'], env: { PI_OFFLINE: '1', SUBZERO_AGENT_NAME: 'critic' } }))
+      .toBe('PI_OFFLINE=1 SUBZERO_AGENT_NAME=critic pi --session-id sz-abcdef');
+    // An agent name is free text from the project file: it must not break out of the printed command.
+    expect(formatAttachInvocation({ command: ['pi'], env: { SUBZERO_AGENT_NAME: "it's; rm -rf ~" } }))
+      .toBe("SUBZERO_AGENT_NAME='it'\\''s; rm -rf ~' pi");
+    expect(formatAttachInvocation({ command: ['pi', 'a b'], env: {} })).toBe("pi 'a b'");
+  });
+
   it('formats elapsed time', () => {
     expect(formatElapsed(65_000)).toBe('1m05s');
   });

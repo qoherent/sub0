@@ -6,7 +6,7 @@ import { configuredTierNames } from '../config/agent-config.js';
 import { TIER_WORDS } from '../config/tier-words.js';
 import type { Kernel } from '../kernel/kernel.js';
 import type { DelegationService, TaskListing } from '../service/delegation-service.js';
-import { describeContinueReply, describeTaskReply, listingStatus, pendingOf, withNotice } from '../service/status-text.js';
+import { describeContinueReply, describeTaskReply, formatAttachInvocation, listingStatus, pendingOf, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
@@ -347,8 +347,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       if (action === 'attach') {
         if (!id) { ctx.ui.notify('Usage: /subzero attach <id>'); return; }
         const attach = await getService().attachCommand(id);
-        const quote = (arg: string) => /^[A-Za-z0-9_./:=+-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
-        ctx.ui.notify(attach.kind === 'command' ? attach.command.map(quote).join(' ') : attach.message);
+        ctx.ui.notify(attach.kind === 'command' ? formatAttachInvocation(attach) : attach.message);
         return;
       }
       if (action === 'cancel' && id) {

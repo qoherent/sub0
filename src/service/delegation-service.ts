@@ -840,7 +840,7 @@ export class DelegationService {
     });
   }
 
-  async attachCommand(taskId: string): Promise<{ kind: 'command'; command: string[] } | { kind: 'error'; message: string }> {
+  async attachCommand(taskId: string): Promise<{ kind: 'command'; command: string[]; env: Record<string, string> } | { kind: 'error'; message: string }> {
     const { store } = await this.connect();
     store.sweep();
     const record = store.readTask(taskId);
@@ -852,7 +852,8 @@ export class DelegationService {
     try {
       const attach = this.options.kernel.attachCommand(host);
       if (!attach) return { kind: 'error', message: `the child driver of host ${host} offers no attach command` };
-      return { kind: 'command', command: attach(spec) };
+      const { command, env } = attach(spec, { taskId, agent: record.task!.agent });
+      return { kind: 'command', command, env };
     } catch (err) {
       return { kind: 'error', message: (err as Error).message };
     }

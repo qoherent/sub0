@@ -34,6 +34,7 @@ import { DelegationService, EmptyBriefError, type DelegationServiceOptions } fro
 import { isSetupError, parseStarterOptions, SetupService, setupRefusalBody, type ModelCheckInput } from '../service/setup-service.js';
 import {
   describeEvent,
+  formatAttachInvocation,
   formatResult,
   formatStarterResult,
   formatStatusLine,
@@ -422,13 +423,14 @@ async function attach(
     io.err(`subzero: the child driver of the host ${host} offers no attach command, so task ${id} cannot be attached`);
     return 1;
   }
-  const [program, ...rest] = attachCommand(spec);
+  const invocation = attachCommand(spec, { taskId: id, agent: record.task!.agent });
+  const [program, ...rest] = invocation.command;
   if (options.interactive === false) {
-    io.out([program, ...rest].join(' '));
+    io.out(formatAttachInvocation(invocation));
     return 0;
   }
   return new Promise((resolve) => {
-    const child = spawn(program!, rest, { cwd: spec.cwd, stdio: 'inherit' });
+    const child = spawn(program!, rest, { cwd: spec.cwd, stdio: 'inherit', env: { ...process.env, ...invocation.env } });
     child.once('error', (err) => {
       io.err(`subzero: could not start ${program}: ${err.message}`);
       resolve(1);

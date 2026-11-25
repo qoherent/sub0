@@ -13,6 +13,8 @@ import { parse as parseYaml } from 'yaml';
 import { THINKING_LEVELS, globalFile, modelEndpoint, type ThinkingLevel } from '../config/agent-config.js';
 import {
   unavailableUsage,
+  type AttachInvocation,
+  type AttachTask,
   type ChildDriver,
   type ChildOutcome,
   type ChildPort,
@@ -32,7 +34,7 @@ import {
   type StarterTools,
   type Unavailable,
 } from '../core/types.js';
-import { attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf } from './launch.js';
+import { attachAssignments, attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf } from './launch.js';
 import { missingSkills, prepareOverlay } from './overlay.js';
 import { PiRpcClient, type PiEvent, type PiResponse } from './rpc-client.js';
 
@@ -107,7 +109,10 @@ export class PiDriver implements ChildDriver {
   constructor(private readonly options: PiDriverOptions = {}) {}
 
   /** Reopens the child session in the pi terminal interface. */
-  readonly attachCommand = (spec: LaunchSpec): string[] => attachCommand(spec);
+  readonly attachCommand = (spec: LaunchSpec, task: AttachTask): AttachInvocation => ({
+    command: attachCommand(spec),
+    env: attachAssignments(identityOf(task.agent, task.taskId, spec.cwd)),
+  });
 
   /** The child session as HTML, written by pi --export. Rejects with the reason. */
   readonly sessionExport = (sessionFile: string, outputFile: string): Promise<void> => {

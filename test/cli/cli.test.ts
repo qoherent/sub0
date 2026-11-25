@@ -146,6 +146,46 @@ describe('Cli', () => {
     expect(out[0]).not.toMatch(/--mode rpc|--session /);
   });
 
+  it('prints the environment assignments of the task before the attach command, so whoever attaches acts as that agent', async () => {
+    const root = makeProject();
+    const { run, out } = cli(root);
+    await run('run', '--agent', 'helper', 'x');
+    const taskId = /sz-[a-z2-7]{6}/.exec(out[0]!)![0];
+    out.length = 0;
+    expect(await run('attach', taskId)).toBe(0);
+    expect(out[0]).toMatch(new RegExp(`^PI_OFFLINE=1 PI_TELEMETRY=0 SUBZERO_AGENT_NAME=helper SUBZERO_TASK_ID=${taskId} SUBZERO_PROJECT_ROOT=\\S+ `));
+  });
+
+  it('starts an interactive attach with the identity of the task and the child variables in its environment', async () => {
+    const root = makeProject();
+    const store = new TaskStore(root);
+    const dir = tempDir();
+    const dump = path.join(dir, 'env.json');
+    const script = path.join(dir, 'dump.mjs');
+    writeFileSync(script, `import { writeFileSync } from 'node:fs';
+writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NAME, t: process.env.SUBZERO_TASK_ID, r: process.env.SUBZERO_PROJECT_ROOT, o: process.env.PI_OFFLINE, p: process.env.PI_TELEMETRY }));
+`);
+    const agent = { ...getAgent(root, 'helper'), name: 'helper:large', entryName: 'helper' };
+    store.createTaskRecord({ taskId: 'sz-attach', agent, brief: 'b', createdAt: new Date().toISOString() });
+    store.writeLaunchSpec('sz-attach', { command: [process.execPath, script, '--mode', 'rpc'], cwd: root, envNames: [], version: '1', skillFolders: [], thinkingLevel: 'high' });
+    store.writeResult('sz-attach', { taskId: 'sz-attach', agent: 'helper', status: 'completed' });
+    process.env.DUMP = dump;
+    process.env.SUBZERO_AGENT_NAME = 'builder';
+    try {
+      const code = await runCli(['attach', 'sz-attach'], { out: () => {}, err: () => {} }, {
+        env: { SUBZERO_PROJECT_DIR: root },
+        warn: () => {},
+        interactive: true,
+        kernel: piKernel({ piCommand: FAKE_PI_COMMAND, env: fakePiEnv().env, piAgentDir: tempDir() }).kernel,
+      });
+      expect(code).toBe(0);
+    } finally {
+      delete process.env.DUMP;
+      delete process.env.SUBZERO_AGENT_NAME;
+    }
+    expect(JSON.parse(readFileSync(dump, 'utf8'))).toEqual({ a: 'helper', t: 'sz-attach', r: root, o: '1', p: '0' });
+  });
+
   it('refuses attach while the task is running, and when no launch spec was recorded', async () => {
     const root = makeProject();
     const store = new TaskStore(root);
