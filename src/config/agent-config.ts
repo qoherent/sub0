@@ -40,6 +40,10 @@ export interface ModelTier {
   thinking: ThinkingLevel;
 }
 
+/** Where a child works: in the project root, or in a git worktree of its own. */
+export type Workspace = 'shared' | 'worktree';
+const WORKSPACES: readonly Workspace[] = ['shared', 'worktree'];
+
 /** One agent entry of `agents:`, before it is resolved at a tier. */
 export interface AgentEntry {
   name: string;
@@ -49,6 +53,8 @@ export interface AgentEntry {
   tools: string[];
   /** The names of the named extensions the entry's children load, in order; resolved by the child driver. */
   extensions: string[];
+  /** Where the entry's children work, when it names one; absent means shared. */
+  workspace?: Workspace;
   /** Seconds from spawn to settlement; time spent Pending does not count. */
   timeout: number;
   /** The entry's own tier, when it names one. */
@@ -88,6 +94,8 @@ export interface AgentDefinition {
   tools: string[];
   /** The names of the named extensions the agent's children load, in order. Absent in an older task record: none. */
   extensions?: string[];
+  /** Where the agent's children work, when its entry names one. Absent in an older task record: shared. */
+  workspace?: Workspace;
   /** Seconds from spawn to settlement; time spent Pending does not count. */
   timeout: number;
   /** Most child runs one process runs at once on this model, or null for no limit. */
@@ -237,7 +245,7 @@ export function modelEndpoint(model: string): string {
 }
 
 const TIER_KEYS = ['host', 'model', 'thinking'] as const;
-const AGENT_KEYS = ['description', 'skills', 'tools', 'extensions', 'timeout', 'tier', 'tiers'];
+const AGENT_KEYS = ['description', 'skills', 'tools', 'extensions', 'workspace', 'timeout', 'tier', 'tiers'];
 const ROUTING_KEYS = ['hook', 'generic_agents'];
 
 const agentSchema = z.object({
@@ -704,6 +712,15 @@ function validateExtensionNames(label: string, raw: unknown): string[] {
   return names;
 }
 
+/** The `workspace` of one agent: shared or worktree, or absent. */
+function validateWorkspace(label: string, raw: unknown): Workspace | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || !(WORKSPACES as readonly string[]).includes(raw)) {
+    throw new LoadError(`${label}: workspace must be shared or worktree`);
+  }
+  return raw as Workspace;
+}
+
 function validateAgent(
   name: string,
   raw: unknown,
@@ -735,6 +752,7 @@ function validateAgent(
   }
 
   const extensions = validateExtensionNames(label, raw.extensions);
+  const workspace = validateWorkspace(label, raw.workspace);
 
   const parsed = agentSchema.safeParse(raw);
   if (!parsed.success) {
@@ -780,6 +798,7 @@ function validateAgent(
     skills,
     tools: def.tools,
     extensions,
+    ...(workspace !== undefined ? { workspace } : {}),
     timeout: def.timeout,
     ...(def.tier !== undefined ? { tier: def.tier } : {}),
     overrides,
@@ -850,6 +869,7 @@ export function resolveAgent(catalog: AgentCatalog, name: string | undefined, op
     skills: entry.skills,
     tools: entry.tools,
     extensions: entry.extensions,
+    ...(entry.workspace !== undefined ? { workspace: entry.workspace } : {}),
     timeout: entry.timeout,
     parallel: catalog.limits.get(resolved.model) ?? null,
   };

@@ -973,6 +973,38 @@ describe('AgentConfig named extensions and entry name', () => {
   });
 });
 
+describe('AgentConfig workspace', () => {
+  const WITH_WORKSPACE = (value: string) => VALID + `    workspace: ${value}\n`;
+  const LARGE_TIERS = TIERS.replace('models:\n  tiers:\n', 'models:\n  tiers:\n    large: { host: pi, model: local/big, thinking: high }\n');
+
+  it('resolves an agent that names the worktree workspace', () => {
+    const catalog = loadAgentFile(project(WITH_WORKSPACE('worktree')));
+    expect(resolveAgent(catalog, 'a').workspace).toBe('worktree');
+  });
+
+  it('leaves the workspace absent on an agent that names none, and accepts shared', () => {
+    expect(resolveAgent(loadAgentFile(project(VALID)), 'a').workspace).toBeUndefined();
+    expect(resolveAgent(loadAgentFile(project(WITH_WORKSPACE('shared'))), 'a').workspace).toBe('shared');
+  });
+
+  it('rejects any other workspace, naming the agent and the allowed values', () => {
+    expect(() => loadAgentFile(project(WITH_WORKSPACE('copy')))).toThrow(/^agent "a": workspace must be shared or worktree/);
+    expect(() => loadAgentFile(project(WITH_WORKSPACE('true')))).toThrow(/^agent "a": workspace must be shared or worktree/);
+    expect(() => loadAgentFile(project(WITH_WORKSPACE('[worktree]')))).toThrow(/^agent "a": workspace must be shared or worktree/);
+  });
+
+  it('lets the project file set it and keeps it when the request names a tier', () => {
+    const catalog = loadAgentFile(project(WITH_WORKSPACE('worktree'), '', LARGE_TIERS));
+    expect(resolveAgent(catalog, 'a', { tier: 'large' }).workspace).toBe('worktree');
+  });
+
+  it('lets general and fallback name a workspace, and gives a built-in one none', () => {
+    const catalog = loadAgentFile(project(GENERAL + '    workspace: worktree\n'));
+    expect(resolveAgent(catalog, 'general').workspace).toBe('worktree');
+    expect(resolveAgent(catalog, 'fallback').workspace).toBeUndefined();
+  });
+});
+
 describe('AgentConfig project root', () => {
   it('prefers SUBZERO_PROJECT_DIR, resolving symbolic links', async () => {
     const real = tempDir();

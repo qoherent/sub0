@@ -309,7 +309,7 @@ describe('docs/configuration.md', () => {
       expect(() => loadAgentFile(root)).toThrow(/timeout is required/);
     });
 
-    it.each(['instructions', 'permissions', 'delegates', 'expose', 'result', 'output', 'process', 'record', 'retention', 'workspace'])(
+    it.each(['instructions', 'permissions', 'delegates', 'expose', 'result', 'output', 'process', 'record', 'retention'])(
       'the agent field %s is an unknown-key error',
       (key) => {
         const root = projectWith(`${MINIMAL}  a:\n    description: d\n    tools: [read]\n    timeout: 5\n    ${key}: x\n`);
