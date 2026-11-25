@@ -545,3 +545,31 @@ They implement D8's `workspace: worktree` for parallel writers and narrow its "n
     - **Limits.** A worktree holds tracked files only, so there is no `node_modules`, build output or `.env`; submodules,
       LFS and sparse checkouts are not supported; `git add -A` commits whatever is not ignored; each parallel builder
       costs a full checkout. Setting up untracked files is deferred until real swarms show what is needed.
+
+## Decisions for advertising named agents to the parent (2026-11-25)
+
+These were decided one at a time with the user while planning area D of the `pi-egg-memory` additions; the plan is
+[plans/2026-11-25-2342-feat-advertise-named-agents-to-parent-plan.md](plans/2026-11-25-2342-feat-advertise-named-agents-to-parent-plan.md).
+
+65. **Each parent's delegate tool description lists the agents the project's agent file defines.**
+    - **Where.** The list is appended to the existing description: the Claude `delegate` description, which is rebuilt at
+      every tool listing, and the pi `subagent` description, which is rebuilt at session start and after an init write.
+      Chosen over a separate listing tool (the parent would still have to know to call it) and over both surfaces (two
+      surfaces per parent cost more than they earn).
+    - **What.** Every agent except `general` and `fallback`, in the order the project file holds them (the global file
+      cannot define agents). Each line gives the name, a one-line description and a `(worktree)` marker for an agent
+      whose default workspace is worktree. Chosen over an `advertise: false` key: the description is already required
+      text the author wrote for the agent, and no config key is asked for. An agent that should not be offered is still
+      callable by name.
+    - **Bounds.** At most 10 agents are listed, each description is cut to 100 characters and each name to 40, with
+      every run of whitespace and control characters folded to one space. When more agents exist, the last line says how
+      many are not shown and that any defined agent can still be passed by name. The Claude `delegate` tool is always
+      loaded, so the list costs context every turn; the worst case is about 1.8 KB.
+    - **Trust.** Descriptions come from the project's agent file, which is already executable configuration, and now reach
+      the parent model's prompt. They are flattened to plain single-line text and nothing stricter: no escaping and no
+      allow-list gate. The docs say that the text reaches the prompt.
+    - **No filter.** An agent whose tier resolves to a host that has no child driver is still listed, and a call that
+      names it fails with the usual tier error. Chosen over hiding it, which needs a tier resolution per agent per
+      listing for a rare configuration.
+    - **Unchanged.** A name the agent file does not hold still runs the read-only fallback agent with a notice, and the
+      Claude routing hook text and the tier lists are as they were.

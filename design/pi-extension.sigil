@@ -152,7 +152,10 @@ component PiExtension {
     with subzero_await before using their results and that, when the user
     gives information that a running or settled task needs, subzero_continue
     sends that task a follow-up message written self-contained like a
-    brief text. The flow ends there.
+    brief text, and then lists the agents of the agent list that AgentConfig
+    gives, as the agent list text, so that the parent can name an agent. When
+    the agent file does not load, the description has neither the tiers nor
+    the agents. The flow ends there.
 
     On a subagent tool call, refuse it with the isolation error when it asks
     for worktree isolation or for a fork, and refuse a call that sets
@@ -443,8 +446,8 @@ component PiExtension {
     the init tools and starts a guided init. When the user declines the diff
     that subzero_init_apply shows, nothing is written and the init tools are
     off. When the user confirms it, the file of the chosen setup scope is
-    written, the description of the subagent tool names the new model tiers in
-    the same pi session, and
+    written, the description of the subagent tool names the new model tiers and
+    the agents in the same pi session, and
     the init tools are off. When pi has no user interface, the /subzero command
     with init and no model writes nothing and says to give a model.
 
@@ -554,6 +557,8 @@ component PiExtension {
     no command line. pi builds
     the description of the subagent tool at the start of a session, so it is
     rebuilt after a write and the new model tiers route without a new session.
+    A hand edit of the agent file shows in the description of the next
+    session, as the tiers do.
     Capping the tools of a child to the active tools
     of the
     pi session is left for a later change.

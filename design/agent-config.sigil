@@ -118,6 +118,20 @@ component AgentConfig {
     on the same terms as any other, and a front end that routes by tier word
     leaves out a routable tier that has no tier word.
 
+    The *agent list* is the agent entries of the agent file other than the
+    general agent and the fallback agent, in the order the file holds them,
+    each with its name, its description and its workspace. It is for the
+    parent models, which see it in the description of their delegate tool, so
+    that a parent can name an agent instead of guessing. The global file
+    cannot define agents, so the agent list holds only the agents of the agent
+    file. The *agent list text* renders it with at most 10 agents, each
+    description cut to 100 characters and each name cut to 40, every run of
+    whitespace and control characters in a name or a description folded to one
+    space, and, when more agents exist, a last line that says how many are not
+    shown and that any defined agent can still be passed by name. It marks an
+    agent whose workspace is worktree and says what the mark means. It is
+    empty when the agent list is empty. It reads no file.
+
     A *tier word* is how a compound-engineering skill names the model of a
     generic subagent. The tier word cheapest capable maps to the model tier
     small, mid-tier maps to medium, and session model maps to large. The
@@ -296,8 +310,9 @@ component AgentConfig {
     without it. When the caller gives no starter tools to a call that returns an
     agent definition, a general agent or fallback agent that the agents map does
     not hold must be rejected with a load error that names it. A call that
-    lists only the tier names, the routable tiers or the routing block needs no
-    tool list, and fills each built-in agent without one.
+    lists only the tier names, the routable tiers, the agent list or the
+    routing block needs no tool list, and fills each built-in agent without
+    one.
 
     The global file must be rejected with a load error that names the global
     file and the key when it holds anything other than a models map with a
@@ -609,6 +624,12 @@ component AgentConfig {
     every skill folder resolved to an absolute folder. Fill each
     built-in agent from the starter tools that the caller gives, so that the
     general agent and the fallback agent resolve in a project that holds neither.
+
+    Provide the agent list of a project root that its caller hands over, and
+    render the agent list text of an agent list, so that each parent host
+    builds the description of its delegate tool the same way. A load error is
+    raised as it is, and its caller falls back to the description without the
+    list.
 
     Report which starter entries it added and which the agent file already
     held, and add the starter entries to the agent file under a project root

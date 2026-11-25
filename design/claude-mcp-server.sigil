@@ -124,8 +124,11 @@ component ClaudeMcpServer {
     the delegate tool with each routable tier and the child host and model it
     runs,
     which
-    ends that flow. When the load fails, the description falls back to the
-    static text, and the tools are still listed.
+    ends that flow. After the tiers, add the agent list text of the agent list
+    of the project root, so the description names each agent the agent file
+    defines, whether or not any tier is routable. When the load fails, the
+    description falls back to the static text, and the tools are still
+    listed.
 
     In a non-interactive Claude Code session, every delegate call waits for the
     result even when it asks not to wait. A session whose mode cannot be
@@ -432,6 +435,12 @@ component ClaudeMcpServer {
     next listing shows the new routable tier set, and with a broken agent file
     the tools are still listed with the static description.
 
+    A tool listing for an agent file that defines reviewer and builder, where
+    builder has the workspace worktree, shows a line for each in the delegate
+    description and marks builder. With only the starter entries the
+    description names no agent. An agent added to the agent file shows at the
+    next listing.
+
     A delegate call that waits for a final message of 20,000 characters
     returns it whole, and the tasks tool and the await tool return it whole.
 
@@ -524,8 +533,9 @@ component ClaudeMcpServer {
     Describe the delegate tool with each routable tier and the child host and
     model
     it
-    runs,
-    read again from the agent file at each tool listing.
+    runs, and with the agent list text, read again from the agent file at
+    each tool listing. The agent property of the delegate tool says that the
+    agents it can name are listed in the description of the tool.
 
     Let the tasks tool list every task of the current parent session id, or
     return
