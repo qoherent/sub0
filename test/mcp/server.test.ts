@@ -10,7 +10,7 @@ import { formatListing } from '../../src/mcp/format.js';
 import { writeCallMarker, writePromptMarker } from '../../src/mcp/parent-session.js';
 import { createSubzeroServer } from '../../src/mcp/server.js';
 import { DelegationService } from '../../src/service/delegation-service.js';
-import { git } from '../workspace/helpers.js';
+import { commitAll, git } from '../workspace/helpers.js';
 import type { TaskView } from '../../src/store/task-store.js';
 import { FAKE_PI, FAKE_PI_COMMAND, TIERED_YAML, fakePiEnv, isAlive, kernelWithPort, GLOBAL_MEDIUM_YAML, makeProject, manualPort, piKernel, tempDir, until, useGlobalConfig } from '../helpers.js';
 
@@ -85,9 +85,7 @@ describe('ClaudeMcpServer workspace', () => {
   /** A manual-port server whose project root is a git repository with one commit. */
   async function connectGit(sessionId = 'A') {
     const harness = await connectManual(YAML, sessionId, { resume: true });
-    git(harness.root, 'init', '-q', '-b', 'main');
-    git(harness.root, 'add', '-A');
-    git(harness.root, 'commit', '-q', '-m', 'init');
+    commitAll(harness.root);
     return harness;
   }
 
@@ -140,9 +138,7 @@ describe('ClaudeMcpServer workspace', () => {
   it('the discard tool reaches only the tasks of its own conversation, and refuses when the conversation is unknown', async () => {
     let session: string | undefined = 'A';
     const h = await connectManual(YAML, () => session, { resume: true });
-    git(h.root, 'init', '-q', '-b', 'main');
-    git(h.root, 'add', '-A');
-    git(h.root, 'commit', '-q', '-m', 'init');
+    commitAll(h.root);
     const taskId = h.idIn(h.textOf(await h.call('delegate', { agent: 'builder', brief: 'a', wait: false })));
     await until(() => h.started.length === 1);
     h.started[0]!.settle();

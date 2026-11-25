@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ChildPort } from '../../src/core/types.js';
 import { DelegationService, type DelegateReply } from '../../src/service/delegation-service.js';
-import { git } from '../workspace/helpers.js';
+import { commitAll, git } from '../workspace/helpers.js';
 import { DEFAULT_YAML, kernelWithPort, makeProject, manualPort, until } from '../helpers.js';
 
 const YAML =
@@ -18,9 +18,7 @@ const YAML =
 /** A project root that is a git repository with one commit, so a worktree can be cut from it. */
 function gitProject(): string {
   const root = makeProject(YAML);
-  git(root, 'init', '-q', '-b', 'main');
-  git(root, 'add', '-A');
-  git(root, 'commit', '-q', '-m', 'init');
+  commitAll(root);
   return root;
 }
 

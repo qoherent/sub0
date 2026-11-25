@@ -133,7 +133,7 @@ export class Worktrees {
       if (signal?.aborted) throw aborted();
       return this.prepared(root, wt, branch, startCommit);
     } catch (err) {
-      if (createdWorktree) await this.undo(root.top, wt, createdBranch ? branch : undefined);
+      if (createdWorktree) await this.removeWithBranch(root.top, wt, createdBranch ? branch : undefined);
       throw err;
     }
   }
@@ -172,20 +172,19 @@ export class Worktrees {
       const added = await this.git(wt, ['add', '-A']);
       const committed =
         added.code === 0
-          ? await this.git(wt, ['commit', '--no-verify', '-q', '-m', message], {
+          ? await this.git(wt, ['-c', 'commit.gpgsign=false', 'commit', '--no-verify', '-q', '-m', message], {
               GIT_AUTHOR_NAME: AUTHOR.name,
               GIT_AUTHOR_EMAIL: AUTHOR.email,
               GIT_COMMITTER_NAME: AUTHOR.name,
               GIT_COMMITTER_EMAIL: AUTHOR.email,
-            }, ['-c', 'commit.gpgsign=false'])
+            })
           : added;
       if (committed.code !== 0) note = `could not commit the changes of the worktree: ${firstLine(committed.stderr)}`;
     }
     const tip = await this.tip(wt, 'HEAD');
     const changed = dirty || (tip !== undefined && tip !== startCommit);
     if (!changed) {
-      await this.removeWorktree(root.top, wt);
-      await this.git(root.top, ['branch', '-D', branch]);
+      await this.removeWithBranch(root.top, wt, branch);
       return { changed: false, removed: true };
     }
     await this.unlock(wt);
@@ -234,8 +233,7 @@ export class Worktrees {
       steps.push('unlocked the worktree');
     }
     if (directory) {
-      const removed = await this.git(root.top, ['worktree', 'remove', '--force', '--force', wt]);
-      if (removed.code !== 0 && existsSync(wt)) rmSync(wt, { recursive: true, force: true });
+      await this.forceRemove(root.top, wt);
       steps.push('removed the worktree');
     }
     await this.git(root.top, ['worktree', 'prune']);
@@ -251,9 +249,9 @@ export class Worktrees {
     return { ok, steps };
   }
 
-  private async git(cwd: string, args: string[], env: Record<string, string> = {}, leading: string[] = []): Promise<GitResult> {
+  private async git(cwd: string, args: string[], env: Record<string, string> = {}): Promise<GitResult> {
     try {
-      return await runGit(cwd, [...leading, ...args], { env, retryDelayMs: this.retryDelayMs });
+      return await runGit(cwd, args, { env, retryDelayMs: this.retryDelayMs });
     } catch (err) {
       if (err instanceof GitMissingError) throw new WorkspaceError(err.message);
       throw err;
@@ -272,11 +270,12 @@ export class Worktrees {
     if (bare.stdout.trim() === 'true') throw new WorkspaceError('the project root is in a bare repository, which has no files to give a child');
     const top = await this.git(root, ['rev-parse', '--show-toplevel']);
     if (top.code !== 0) throw new WorkspaceError(`git could not find the top of the repository: ${firstLine(top.stderr)}`);
+    if (!needHead) return { top: top.stdout.trim(), prefix: '', head: '', dirty: false };
     const prefix = (await this.git(root, ['rev-parse', '--show-prefix'])).stdout.trim();
     const head = await this.git(root, ['rev-parse', '--verify', 'HEAD']);
-    if (head.code !== 0 && needHead) throw new WorkspaceError('the repository has no commits yet, so a worktree has nothing to start from');
-    const status = needHead ? await this.git(root, ['status', '--porcelain']) : undefined;
-    return { top: top.stdout.trim(), prefix, head: head.stdout.trim(), dirty: (status?.stdout.trim() ?? '') !== '' };
+    if (head.code !== 0) throw new WorkspaceError('the repository has no commits yet, so a worktree has nothing to start from');
+    const status = await this.git(root, ['status', '--porcelain']);
+    return { top: top.stdout.trim(), prefix, head: head.stdout.trim(), dirty: status.stdout.trim() !== '' };
   }
 
   private prepared(root: { prefix: string; dirty: boolean }, wt: string, branch: string, startCommit: string): Prepared {
@@ -320,15 +319,20 @@ export class Worktrees {
     return new WorkspaceError(`could not create the worktree: ${firstLine(result.stderr)}`);
   }
 
-  private async removeWorktree(top: string, wt: string): Promise<void> {
-    await this.git(top, ['worktree', 'unlock', wt]);
+  /** Remove a worktree even when it is locked or dirty, and delete its directory when git could not. */
+  private async forceRemove(top: string, wt: string): Promise<void> {
     const removed = await this.git(top, ['worktree', 'remove', '--force', '--force', wt]);
     if (removed.code !== 0 && existsSync(wt)) rmSync(wt, { recursive: true, force: true });
+  }
+
+  private async removeWorktree(top: string, wt: string): Promise<void> {
+    await this.git(top, ['worktree', 'unlock', wt]);
+    await this.forceRemove(top, wt);
     await this.git(top, ['worktree', 'prune']);
   }
 
-  /** Take back what a failed or aborted preparation made. */
-  private async undo(top: string, wt: string, branch: string | undefined): Promise<void> {
+  /** Remove a worktree and its branch: what a failed or aborted preparation made, or a task that changed nothing. */
+  private async removeWithBranch(top: string, wt: string, branch: string | undefined): Promise<void> {
     await this.removeWorktree(top, wt);
     if (branch !== undefined) await this.git(top, ['branch', '-D', branch]);
   }

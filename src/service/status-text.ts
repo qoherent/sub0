@@ -5,7 +5,7 @@
 // here, so that no front end imports another front end for it.
 import type { StarterResult } from '../config/agent-config.js';
 import { isUnavailable, type AttachInvocation, type DomainEvent, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
-import type { CollectReply, ContinueReply, DelegateReply, TaskListing } from './delegation-service.js';
+import type { CollectReply, ContinueReply, DelegateReply, DiscardReply, TaskListing } from './delegation-service.js';
 
 /** The running or queued status a collect reply ends in, or undefined when none of its turns is unsettled. */
 export function pendingOf(reply: CollectReply): Extract<CollectReply, { kind: 'running' | 'queued' }> | undefined {
@@ -139,7 +139,7 @@ export function describeWorkspace(workspace: WorkspaceRecord | undefined, direct
 }
 
 /** What `discard` answers: the steps it took, or why it took none. */
-export function describeDiscardReply(reply: { kind: 'discarded'; taskId: string; steps: string[] } | { kind: 'refused'; taskId: string; reason: string }): string {
+export function describeDiscardReply(reply: DiscardReply): string {
   return reply.kind === 'discarded'
     ? `task: ${reply.taskId} · discarded: ${reply.steps.join('; ')}`
     : `task: ${reply.taskId} · not discarded: ${reply.reason}`;

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WorkspaceError, Worktrees } from '../../src/workspace/worktree.js';
@@ -137,7 +137,6 @@ describe('Worktrees prepare', () => {
     expect(again.path).toBe(first.path);
     expect(again.startCommit).toBe(first.startCommit);
 
-    const { rmSync } = await import('node:fs');
     rmSync(first.path, { recursive: true, force: true });
     const recreated = await ws.prepare(A, { startCommit: first.startCommit });
     expect(recreated.startCommit).toBe(first.startCommit);
@@ -285,7 +284,6 @@ describe('Worktrees capture', () => {
     const repo = makeRepo();
     const ws = worktreesOf(repo);
     const prepared = await ws.prepare(A);
-    const { rmSync } = await import('node:fs');
     rmSync(prepared.path, { recursive: true, force: true });
     const captured = await ws.capture(A, prepared.startCommit);
     expect(captured.commit).toBeUndefined();
@@ -345,7 +343,6 @@ describe('Worktrees discard', () => {
     const prepared = await ws.prepare(A);
     writeFileSync(path.join(prepared.workingDirectory, 'src', 'app.ts'), 'export const a = 2;\n');
     await ws.capture(A, prepared.startCommit);
-    const { rmSync } = await import('node:fs');
     rmSync(prepared.path, { recursive: true, force: true });
     const stale = await ws.discard(A, { force: true });
     expect(stale.ok).toBe(true);
@@ -367,7 +364,6 @@ describe('Worktrees state', () => {
     writeFileSync(path.join(prepared.workingDirectory, 'src', 'app.ts'), 'export const a = 2;\n');
     await ws.capture(A, prepared.startCommit);
     expect(await ws.state(A)).toEqual({ directory: true, branch: true });
-    const { rmSync } = await import('node:fs');
     rmSync(prepared.path, { recursive: true, force: true });
     expect(await ws.state(A)).toEqual({ directory: false, branch: true });
   });

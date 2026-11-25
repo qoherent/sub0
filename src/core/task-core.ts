@@ -110,8 +110,6 @@ export class Turn {
   private chain: Promise<unknown> = Promise.resolve();
   /** What the workspace port made ready for this turn's child run, once it has. */
   private prepared: PreparedWorkspace | undefined;
-  /** A forced cancel ended this turn without waiting for its child: it asks the workspace for no capture. */
-  private forced = false;
 
   constructor(
     private readonly task: Task,
@@ -233,7 +231,11 @@ export class Turn {
         return failure(`${(err as Error).message}; no worktree or branch remains`);
       }
       this.prepared = prepared;
-      this.task.recordWorkspace({ kind: 'worktree', path: prepared.path, branch: prepared.branch, startCommit: prepared.startCommit });
+      // A turn that reuses the worktree finds its record already right, so it writes nothing.
+      const kept = this.task.workspaceRecord;
+      if (kept.path !== prepared.path || kept.branch !== prepared.branch || kept.startCommit !== prepared.startCommit || kept.removed === true || kept.discarded === true) {
+        this.task.recordWorkspace({ kind: 'worktree', path: prepared.path, branch: prepared.branch, startCommit: prepared.startCommit });
+      }
       if (this.finalResult !== undefined || controller.signal.aborted) return cancelled();
       try {
         inner = this.startRun(prepared.workingDirectory);
@@ -303,7 +305,6 @@ export class Turn {
 
   /** Record cancellation when a child did not stop before shutdown's deadline. */
   forceCancel(): void {
-    this.forced = true;
     if (this.finalResult === undefined) this.finish(this.baseResult('cancelled'));
   }
 
@@ -388,7 +389,7 @@ export class Turn {
   private async captureWorkspace(): Promise<WorkspaceFacts | undefined> {
     const { prepared } = this;
     const port = this.task.core.workspace;
-    if (prepared === undefined || port === undefined || this.forced || this.finalResult !== undefined) return undefined;
+    if (prepared === undefined || port === undefined || this.finalResult !== undefined) return undefined;
     let captured: CapturedWorkspace;
     try {
       captured = await port.capture(this.task.taskId, prepared.startCommit);

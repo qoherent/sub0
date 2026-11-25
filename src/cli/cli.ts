@@ -475,14 +475,14 @@ async function show(
 ): Promise<number> {
   const id = taskArg(args, io);
   if (id === null) return 2;
-  await service.list(); // runs the sweep again before reading the status
+  const listed = await service.list(); // runs the sweep again before reading the status
   const record = service.store.readTask(id);
   if (record === null) {
     io.err(`subzero: no task ${id}`);
     return 1;
   }
   if (record.status === 'abandoned') {
-    const workspace = (await service.list()).find((task) => task.taskId === id)?.workspace;
+    const workspace = listed.find((task) => task.taskId === id)?.workspace;
     io.out(`task ${id} was abandoned: its owner process died, so it has no result${workspace !== undefined ? `; ${workspace}` : ''}.`);
   }
 

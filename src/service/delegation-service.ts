@@ -20,7 +20,7 @@ import { Task, TaskCore, type Turn } from '../core/task-core.js';
 import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result, type WorkspaceRecord } from '../core/types.js';
 import { Worktrees } from '../workspace/worktree.js';
 import type { Kernel } from '../kernel/kernel.js';
-import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
+import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskJson, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
 import { completionNotice, describeWorkspace, formatResult, formatStatusLine, statusFacts, stopNotice } from './status-text.js';
 
 /** The request of a front end. */
@@ -862,25 +862,37 @@ export class DelegationService {
     return ['The session ended while these subzero tasks were running, so they were stopped:', ...lines, 'Send a message again with subzero_continue if a task still needs it.'].join('\n');
   }
 
-  async list(parentSessionId?: string): Promise<TaskListing[]> {
+  /** The index rows of one parent session id, or of every one, after the start-up sweep ran again. */
+  private async views(parentSessionId?: string): Promise<{ store: TaskStore; views: TaskView[] }> {
     const { store } = await this.connect();
     store.sweep();
     this.dropTakenOver(store);
-    return store.list(parentSessionId).map((view) => {
-      const live = this.registry.get(view.taskId);
-      const place = live !== undefined ? this.limiter.place(live.latest) : null;
-      const workspace = this.workspaceText(store.readTaskJson(view.taskId)?.workspace);
-      return { ...view, ...(place !== null ? { queuePlace: place } : {}), ...(workspace !== undefined ? { workspace } : {}) };
-    });
+    return { store, views: store.list(parentSessionId) };
+  }
+
+  /** A row as a listing shows it: its queue place while it is Pending in this process, and where its worktree is. */
+  private row(view: TaskView, json: TaskJson | null): TaskListing {
+    const live = this.registry.get(view.taskId);
+    const place = live !== undefined ? this.limiter.place(live.latest) : null;
+    const workspace = this.workspaceText(json?.workspace);
+    return { ...view, ...(place !== null ? { queuePlace: place } : {}), ...(workspace !== undefined ? { workspace } : {}) };
+  }
+
+  async list(parentSessionId?: string): Promise<TaskListing[]> {
+    const { store, views } = await this.views(parentSessionId);
+    return views.map((view) => this.row(view, store.readTaskJson(view.taskId)));
   }
 
   async listLiveSession(parentSessionId: string): Promise<TaskListing[]> {
     const ids = this.sessions.get(parentSessionId) ?? new Set<string>();
-    const { store } = await this.connect();
-    return (await this.list(parentSessionId)).filter((task) => ids.has(task.taskId) && task.status === 'running').map((task) => {
-      const tier = store.readTaskJson(task.taskId)?.tier;
-      return { ...task, model: this.registry.get(task.taskId)?.agent.model, ...(tier !== undefined ? { tier } : {}) };
-    });
+    const { store, views } = await this.views(parentSessionId);
+    return views
+      .filter((view) => ids.has(view.taskId) && view.status === 'running')
+      .map((view) => {
+        const json = store.readTaskJson(view.taskId);
+        const tier = json?.tier;
+        return { ...this.row(view, json), model: this.registry.get(view.taskId)?.agent.model, ...(tier !== undefined ? { tier } : {}) };
+      });
   }
 
   async attachCommand(taskId: string): Promise<({ kind: 'command' } & AttachInvocation) | { kind: 'error'; message: string }> {
@@ -940,7 +952,7 @@ export class DelegationService {
   async notice(taskId: string, status: Result['status'], parentSessionId: string, collectTool: string, turn?: number): Promise<string> {
     if (status === 'cancelled') return stopNotice(taskId);
     const { store } = await this.connect();
-    const workspace = store.readTask(taskId)?.result?.workspace;
+    const workspace = store.readResult(taskId)?.workspace;
     return completionNotice(taskId, status, (await this.listLiveSession(parentSessionId)).filter((task) => task.taskId !== taskId), collectTool, turn, undefined, workspace);
   }
 

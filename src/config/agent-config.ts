@@ -42,7 +42,11 @@ export interface ModelTier {
 
 /** Where a child works: in the project root, or in a git worktree of its own. */
 export type Workspace = 'shared' | 'worktree';
-const WORKSPACES: readonly Workspace[] = ['shared', 'worktree'];
+export const WORKSPACES: readonly Workspace[] = ['shared', 'worktree'];
+
+export function isWorkspace(value: unknown): value is Workspace {
+  return typeof value === 'string' && (WORKSPACES as readonly string[]).includes(value);
+}
 
 /** One agent entry of `agents:`, before it is resolved at a tier. */
 export interface AgentEntry {
@@ -715,10 +719,8 @@ function validateExtensionNames(label: string, raw: unknown): string[] {
 /** The `workspace` of one agent: shared or worktree, or absent. */
 function validateWorkspace(label: string, raw: unknown): Workspace | undefined {
   if (raw === undefined) return undefined;
-  if (typeof raw !== 'string' || !(WORKSPACES as readonly string[]).includes(raw)) {
-    throw new LoadError(`${label}: workspace must be shared or worktree`);
-  }
-  return raw as Workspace;
+  if (!isWorkspace(raw)) throw new LoadError(`${label}: workspace must be shared or worktree`);
+  return raw;
 }
 
 function validateAgent(

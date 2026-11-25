@@ -7,7 +7,7 @@ import { unavailableUsage } from '../../src/core/types.js';
 import { Kernel } from '../../src/kernel/kernel.js';
 import { DelegationService } from '../../src/service/delegation-service.js';
 import { TaskStore } from '../../src/store/task-store.js';
-import { git } from '../workspace/helpers.js';
+import { commitAll, git } from '../workspace/helpers.js';
 import { DEFAULT_YAML, FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, makeProject, manualPort, piKernel, tempDir, until } from '../helpers.js';
 
 function cli(root: string, scenario: Record<string, unknown> = {}) {
@@ -502,9 +502,7 @@ describe('Cli worktrees', () => {
   /** A git project root with one commit, and a worktree task of the builder agent settled on a manual port. */
   async function builtTask(options: { directory?: boolean } = {}) {
     const root = makeProject(YAML);
-    git(root, 'init', '-q', '-b', 'main');
-    git(root, 'add', '-A');
-    git(root, 'commit', '-q', '-m', 'init');
+    commitAll(root);
     const { port, started } = manualPort();
     const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, warn: () => {}, kernel: kernelWithPort(port) });
     const reply = await service.delegate({ agent: 'builder', briefText: 'build', parentSessionId: 'A' }, { wait: false });
@@ -523,9 +521,7 @@ describe('Cli worktrees', () => {
 
   it('prints the workspace of a worktree task that changed nothing, and lists discard in the usage', async () => {
     const root = makeProject(YAML);
-    git(root, 'init', '-q', '-b', 'main');
-    git(root, 'add', '-A');
-    git(root, 'commit', '-q', '-m', 'init');
+    commitAll(root);
     const { run, out, err } = cli(root);
     expect(await run('run', '--agent', 'builder', 'go')).toBe(0);
     expect(out.join('\n')).toContain('workspace: nothing changed, so the worktree and its branch were removed');

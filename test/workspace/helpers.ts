@@ -15,6 +15,13 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...IDENTITY } }).trim();
 }
 
+/** Makes a project folder a repository on main with one commit of everything in it. */
+export function commitAll(root: string): void {
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'init');
+}
+
 export interface TestRepo {
   /** The project root: the repository itself, or a folder inside it. */
   root: string;

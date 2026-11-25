@@ -4,7 +4,7 @@
 // names them mcp__plugin_subzero_subzero__<tool>.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { configuredTierNames, LoadError, MissingAgentFileError, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, type Workspace } from '../config/agent-config.js';
+import { configuredTierNames, LoadError, MissingAgentFileError, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, isWorkspace, WORKSPACES, type Workspace } from '../config/agent-config.js';
 import { mapRequest } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { ChildRunState } from '../core/types.js';
@@ -42,7 +42,7 @@ const TOOLS = [
         expected_output: { type: 'string', description: 'What the result should contain' },
         workspace: {
           type: 'string',
-          enum: ['shared', 'worktree'],
+          enum: [...WORKSPACES],
           description:
             'Where the child works: shared is the project root, worktree is a git worktree of its own on a branch subzero/<task id>, so parallel writers do not overwrite each other. It starts from the HEAD of the project root without its uncommitted changes, and its work is committed to the branch when it ends. Overrides the agent\'s own setting; none uses it.',
         },
@@ -253,7 +253,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
           const tier = stringArg(args, 'tier');
           const files = Array.isArray(args.files) ? args.files.filter((f): f is string => typeof f === 'string') : undefined;
           const expectedOutput = stringArg(args, 'expected_output');
-          const workspace: Workspace | undefined = args.workspace === 'shared' || args.workspace === 'worktree' ? args.workspace : undefined;
+          const workspace: Workspace | undefined = isWorkspace(args.workspace) ? args.workspace : undefined;
           if (args.workspace !== undefined && workspace === undefined) return text('workspace must be shared or worktree', true);
           const wait = options.nonInteractive === true || args.wait === true ||
             (options.wakeDataDir !== undefined && currentSession === undefined);

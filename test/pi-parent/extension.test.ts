@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { registerPiExtension } from '../../src/pi-parent/extension.js';
 import { DelegationService } from '../../src/service/delegation-service.js';
-import { git } from '../workspace/helpers.js';
+import { commitAll, git } from '../workspace/helpers.js';
 import { fakePi } from './fake-pi-api.js';
 import { FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, GLOBAL_MEDIUM_YAML, makeProject, manualPort, piKernel, tempDir, TIERED_YAML, until, useGlobalConfig } from '../helpers.js';
 
@@ -30,9 +30,7 @@ describe('pi extension worktrees', () => {
 
   async function setup() {
     const root = makeProject(YAML);
-    git(root, 'init', '-q', '-b', 'main');
-    git(root, 'add', '-A');
-    git(root, 'commit', '-q', '-m', 'init');
+    commitAll(root);
     const { port, started } = manualPort({ resume: true });
     const fake = fakePi(root);
     const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
