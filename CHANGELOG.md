@@ -2,6 +2,15 @@
 
 ## Unreleased (v0.2)
 
+- The parent sees your agents. The `delegate` description (Claude Code) and the
+  `subagent` description (pi) now list the agents your project's agent file
+  defines, one line each with the agent's description and a `(worktree)` mark for
+  an agent that runs in its own worktree, so the parent can pass a name instead
+  of guessing. At most 10 agents are listed, each description is folded to one
+  line and cut to 100 characters, and a last line says how many are not shown.
+  `general` and `fallback` are never listed. The text reaches the parent model's
+  prompt, so read a cloned repository's agent file before you use it. Claude
+  Code refreshes the list at every tool listing and pi at session start.
 - Git worktrees for parallel writers: set `workspace: worktree` on an agent, or
   pass `workspace` to `delegate` (Claude Code) or `worktree` to `subagent` (pi),
   and the task runs in its own worktree on a branch `subzero/<task id>` cut from

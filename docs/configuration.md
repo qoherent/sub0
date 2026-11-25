@@ -127,7 +127,7 @@ agents:
 
 | Key | Required | Meaning |
 |---|---|---|
-| `description` | yes, except on `general` and `fallback` | What the agent is for. It is not shown to Claude in this preview (see [Limits](#limits)). On `general` and `fallback` a description is an error. |
+| `description` | yes, except on `general` and `fallback` | What the agent is for. The parent sees it in the agent list ([What the parent sees](#what-the-parent-sees)), folded to one line and cut to 100 characters. On `general` and `fallback` a description is an error. |
 | `tools` | yes | The pi tools the child may use, at least one: `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`. Passed to pi's `--tools`. subzero does not check the names. |
 | `timeout` | yes | Seconds from the child's start until it settles. Time spent waiting in the queue does not count. A child past it is stopped and the task fails with `timeout`. A turn added by [`continue`](../README.md#continue-a-task-and-steer-a-running-one) gets the full timeout, and each steering message delivered to a running child restarts it; nothing caps the total time of a task. |
 | `skills` | no | Names from the top-level `skills:` map. Default none. |
@@ -141,6 +141,48 @@ Rules:
   or override them with `tiers:`.
 - Any key not in the table is an error.
 - An agent name is free text; `general` and `fallback` are the two special names.
+
+### What the parent sees
+
+Both parents read the agents of your project's agent file and list them in the
+description of the tool that delegates: `delegate` on Claude Code and `subagent`
+on pi. The parent can then pass an agent by name instead of guessing. Each line
+holds the agent's name and its description, and an agent whose `workspace` is
+`worktree` carries a `(worktree)` mark, with one line that says what the mark
+means. For example:
+
+```text
+Agents you can pass as agent:
+- reviewer: Reviews a diff for bugs
+- builder (worktree): Builds a prototype
+(worktree) means the agent runs in its own git worktree unless the call sets workspace.
+```
+
+- **Which agents.** Every agent except `general` and `fallback`, in the order the
+  project file holds them. The global file cannot define agents, so the list is
+  the project file's. There is no key to hide an agent: one you do not want
+  offered is still callable by name, it is just not listed.
+- **How much.** At most 10 agents are listed, each description is cut to 100
+  characters and each name to 40, and every run of whitespace is folded to one
+  space. When more agents exist the last line says how many are not shown and
+  that any defined agent can still be passed by name. The Claude `delegate` tool
+  is always loaded, so this text costs context on every turn, about 1.8 KB at
+  most.
+- **What it leaves out.** The agent's tier, model, tools, skills and extensions
+  are not listed. An agent whose tier points at a host with no child driver is
+  still listed, and calling it fails with the usual tier error.
+- **When it refreshes.** Claude Code rebuilds the text at every tool listing. pi
+  rebuilds it at the start of a session and after an init write, as it does the
+  tier text, so a hand edit of the agent file shows in the next pi session.
+- **When the file does not load.** The description is the plain text it was
+  before, with no tiers and no agents.
+- **The text reaches the parent's prompt.** A description you write, or that a
+  repository you clone writes, is shown to the parent model. subzero folds it to
+  one plain line and does nothing more, so read the agent file of a repository
+  before you use it, as the [Limits](#limits) say.
+
+A name the file does not hold still runs the read-only `fallback` agent, with a
+notice on the result.
 
 ### `general`
 
@@ -743,8 +785,8 @@ These appear in design.md but are not read by this preview. The global file
 - **Model server fields** `base_url`, `api` and `api_key`; pi's `models.json`
   holds them. An entry under `models.parallel` is a number and nothing else.
 - **Agent fields** `instructions`, `permissions`, `delegates`, `expose`,
-  `result`, `output`, `process`, `record`, `retention` and `workspace`; setting
-  one on an agent is an unknown-key error.
+  `result`, `output`, `process`, `record` and `retention`; setting one on an
+  agent is an unknown-key error.
 - **Hosts** other than `pi`.
 - **A trust step** for a project's agent file. See below.
 
@@ -757,8 +799,10 @@ These appear in design.md but are not read by this preview. The global file
 - **`tools` is the only restriction on a child.** pi has no folder sandbox and
   asks no permission, so a child with `read` can read any file your user can and
   one with `bash`, `edit` or `write` can change anything.
-- **Claude does not see your agents.** Names and descriptions are not shown to
-  Claude, so only a request that names an agent runs it.
+- **Your agent descriptions reach the parent model.** The parent sees each
+  agent's name and description in the tool description (see
+  [What the parent sees](#what-the-parent-sees)). Only a request that names an
+  agent runs it.
 - **There is no `ask` yet.** `continue` sends a task more work, but a read-only
   probe of a finished task's session is not built. A task can be continued only
   from the conversation that made it.

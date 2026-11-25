@@ -524,3 +524,30 @@ describe('worktree documentation', () => {
     expect(CHANGELOG).toMatch(/Git worktrees for parallel writers/);
   });
 });
+
+describe('agent list documentation', () => {
+  const agents = flat(sectionOfDoc('`agents`: what you can ask for by name'));
+
+  it('explains what the parent sees, with the bounds, the omissions, the refresh and the prompt exposure', () => {
+    expect(agents).toContain('### What the parent sees');
+    expect(agents).toMatch(/Every agent except `general` and `fallback`/);
+    expect(agents).toMatch(/The global file cannot define agents/);
+    expect(agents).toMatch(/At most 10 agents are listed, each description is cut to 100 characters and each name to 40/);
+    expect(agents).toMatch(/last line says how many are not shown/);
+    expect(agents).toMatch(/Claude Code rebuilds the text at every tool listing/);
+    expect(agents).toMatch(/pi rebuilds it at the start of a session and after an init write/);
+    expect(agents).toMatch(/The text reaches the parent's prompt/);
+  });
+
+  it('no longer says that Claude does not see the agents, or that workspace is an unsupported agent field', () => {
+    expect(DOC).not.toMatch(/Claude does not see your agents/);
+    expect(DOC).not.toMatch(/not shown to Claude in this preview/);
+    const unsupported = flat(sectionOfDoc('Not supported yet'));
+    expect(unsupported).toMatch(/\*\*Agent fields\*\* `instructions`/);
+    expect(unsupported).not.toMatch(/`workspace`/);
+  });
+
+  it('records the change in the changelog', () => {
+    expect(CHANGELOG).toMatch(/The parent sees your agents/);
+  });
+});
