@@ -144,8 +144,8 @@ describe('docs/configuration.md', () => {
       expect(() => loadCatalog(projectWith('routing: { hook: true }\n'), { starterAgents: STARTER })).toThrow(LoadError);
     });
 
-    it('holds only models.tiers, models.parallel, routing and hosts.pi.extensions, and an error names the file and the key', () => {
-      for (const key of ['models.tiers', 'models.parallel', 'routing', 'hosts.pi.extensions']) expect(sectionOfDoc(GLOBAL_SECTION)).toContain(key);
+    it('holds only models.tiers, models.parallel, routing, hosts.pi.extensions and hosts.pi.named_extensions, and an error names the file and the key', () => {
+      for (const key of ['models.tiers', 'models.parallel', 'routing', 'hosts.pi.extensions', 'hosts.pi.named_extensions']) expect(sectionOfDoc(GLOBAL_SECTION)).toContain(key);
       const file = useGlobalConfig('agents:\n  a: { tools: [read], timeout: 5 }\n');
       expect(() => loadCatalog(projectWith(MINIMAL), { starterAgents: STARTER })).toThrow(`not "agents": ${file}`);
       for (const [yaml, fragment] of [
@@ -197,9 +197,43 @@ describe('docs/configuration.md', () => {
       expect(text).toMatch(/Whether the file exists is not checked when the config loads/);
       expect(text).toMatch(/Subzero\s+trusts the process environment as a whole/);
       expect(text).toMatch(/no sandbox against an extension/);
-      expect(DOC).toMatch(/Only `models.tiers`, `models.parallel`, `routing` and `hosts.pi.extensions`/);
+      expect(DOC).toMatch(/Only `models.tiers`, `models.parallel`,\s+`routing`, `hosts.pi.extensions` and `hosts.pi.named_extensions`/);
       expect(CHANGELOG).toContain('`hosts.pi.extensions`');
       expect(flat(read('docs/target-claude-pi.md'))).toContain('`hosts.pi.extensions` of the global file');
+    });
+
+    it('documents named_extensions with examples that load, resolve an agent by name and fail for a name nobody defines', () => {
+      const named = yamlBlocks(GLOBAL_SECTION).find((block) => block.includes('named_extensions:'))!;
+      const agentBlock = yamlBlocks(GLOBAL_SECTION).find((block) => block.includes('extensions: [egg-memory]'))!;
+      expect(named).toBe('# ~/.agents/subzero.yaml\nhosts:\n  pi:\n    named_extensions:\n      egg-memory: ~/.pi/pi-egg-memory/index.ts\n');
+      const home = tempDir('subzero-confighome-');
+      mkdirSync(path.join(home, '.pi', 'pi-egg-memory'), { recursive: true });
+      writeFileSync(path.join(home, '.pi', 'pi-egg-memory', 'index.ts'), '');
+      const homedir = vi.spyOn(os, 'homedir').mockReturnValue(home);
+      try {
+        const fileAtDefaultPlace = path.join(home, '.agents', 'subzero.yaml');
+        mkdirSync(path.dirname(fileAtDefaultPlace), { recursive: true });
+        writeFileSync(fileAtDefaultPlace, `${globalYaml!}${named}`);
+        vi.stubEnv('SUBZERO_GLOBAL_CONFIG', '');
+        // The agent example adds `critic` to the project's agents.
+        const root = projectWith(MINIMAL + agentBlock.split('agents:\n')[1]!);
+        const catalog = loadCatalog(root, { starterAgents: STARTER });
+        const critic = resolveAgent(catalog, 'critic');
+        expect(critic.extensions).toEqual(['egg-memory']);
+        const egg = path.join(home, '.pi', 'pi-egg-memory', 'index.ts');
+        expect(piExtensionsOf(catalog.childHostOptions.pi, critic.extensions).files).toEqual([egg]);
+        // An agent that lists no name loads none of them, and a name nobody defines fails with a message that names it.
+        expect(piExtensionsOf(catalog.childHostOptions.pi, resolveAgent(catalog, 'general').extensions).files).toEqual([]);
+        expect(piExtensionsOf(catalog.childHostOptions.pi, ['nobody']).problem).toContain('"nobody"');
+      } finally {
+        vi.unstubAllEnvs();
+        homedir.mockRestore();
+      }
+      const text = flat(sectionOfDoc(GLOBAL_SECTION));
+      expect(text).toMatch(/The project file is committed and shared, so it can only pick from the entries in your global file and can never give a path/);
+      expect(text).toMatch(/pi's `--tools` filters extension tools|applies that list to the tools an extension registers/);
+      expect(text).toMatch(/can bypass the extension/);
+      expect(CHANGELOG).toContain('`hosts.pi.named_extensions`');
     });
 
     it('merges limits by model, ignores an inherited limit nothing uses, and keeps an own unused limit an error', () => {

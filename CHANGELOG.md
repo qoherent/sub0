@@ -2,6 +2,28 @@
 
 ## Unreleased (v0.2)
 
+- Every pi child of a task starts with `SUBZERO_AGENT_NAME` (the agent's name,
+  never with a tier), `SUBZERO_TASK_ID` and `SUBZERO_PROJECT_ROOT`, so an
+  extension can tell which agent it runs inside. Processes that belong to no
+  task, such as the model listing and the model check, carry none of them, and
+  `subzero attach` and `/subzero attach` set them with the child variables and
+  print them before the command. A task record written before this change uses
+  its recorded agent name.
+- Per-agent extensions: the global file may hold `hosts.pi.named_extensions`, a
+  map from a name to a path, and an agent in the project file may list
+  `extensions: [name]`. A child loads the always-on `extensions` list plus its
+  agent's named files. The project file picks names and never paths, so a
+  repository still cannot load code into your children. A name the global file
+  lacks, or a missing file, fails that agent's tasks with an error that names the
+  extension. pi's `--tools` filters extension tools too, so list each one in the
+  agent's `tools`. Older subzero builds reject the new keys, so a Claude Code
+  plugin and a pi package that share these files must both be updated.
+- Behavior change: the global file is read at the start of every run of a task,
+  so a queued turn and a turn that opens on its own use your current
+  `hosts.pi` options too, as a continued turn did. A global file that stops
+  loading fails the run with its load error.
+- Documented what `--offline` stops (pi's own start-up jobs) and that extension
+  and `bash` network calls still work in a child.
 - `continue` on both parents: the Claude Code tool `continue` and the pi tool
   `subzero_continue` take a task id and a self-contained message. A task whose
   child has not started holds the message and delivers it right after the

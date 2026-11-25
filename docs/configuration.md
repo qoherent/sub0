@@ -131,6 +131,7 @@ agents:
 | `tools` | yes | The pi tools the child may use, at least one: `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`. Passed to pi's `--tools`. subzero does not check the names. |
 | `timeout` | yes | Seconds from the child's start until it settles. Time spent waiting in the queue does not count. A child past it is stopped and the task fails with `timeout`. A turn added by [`continue`](../README.md#continue-a-task-and-steer-a-running-one) gets the full timeout, and each steering message delivered to a running child restarts it; nothing caps the total time of a task. |
 | `skills` | no | Names from the top-level `skills:` map. Default none. |
+| `extensions` | no | Names of the extensions this agent's children load, each defined under [`hosts.pi.named_extensions`](#hostspinamed_extensions-extensions-an-agent-opts-into) in your global file. Default none. A list of non-empty names without a repeat, each a name and never a path; any other shape is a load error that names the agent. |
 | `tier` | no | The agent's own tier when a request names none. Must exist in `models.tiers`. Default `medium`. |
 | `tiers` | no | Per-tier overrides of `host`, `model` and `thinking` for this agent only, field by field. Each key must be a configured tier. |
 
@@ -317,7 +318,7 @@ inherits the limit of `local/qwen3-coder-30b`.
   `SUBZERO_GLOBAL_CONFIG` (an empty value counts as unset). A missing file
   means there is no global layer.
 - **Allowed keys.** Only `models.tiers`, `models.parallel`,
-  `routing` and `hosts.pi.extensions` (next section). Any other key, such as `agents`,
+  `routing`, `hosts.pi.extensions` and `hosts.pi.named_extensions` (next sections). Any other key, such as `agents`,
   `skills` or `enabled`, is a load error that names the file and the key. Agents
   and skills stay in the project, so a file in your home folder cannot give
   every repository tool access or skill folders.
@@ -347,11 +348,12 @@ hosts:
   child shows the `-e` flags in its launch spec, and `subzero attach` reopens
   the session with them.
 - **Paths.** Each entry is a non-empty path that is absolute or starts with
-  `~/` (your home folder). A relative path is a load error, because there is no
-  folder it could be relative to. Whether the file exists is not checked when
-  the config loads, so a moved file never breaks a project that does not run pi.
-  Subzero checks it when pi would start: a child run, the model listing and the
-  model check each fail without starting pi, with a message that names the path.
+  `~/` (your home folder). A relative path is refused when pi would start, with
+  a message that names it, because there is no folder it could be relative to.
+  Whether the file exists is not checked when the config loads, so a moved file
+  never breaks a project that does not run pi. Subzero checks it when pi would
+  start: a child run, the model listing and the model check each fail without
+  starting pi, with a message that names the path.
   Duplicates are dropped, and the order of the file is kept.
 - **Global file only.** A project file that holds a `hosts` key is a load error
   that names the project file. The project file is committed to repositories,
@@ -366,6 +368,9 @@ hosts:
   guarding one variable would only look safe. Do not let untrusted repositories
   set environment variables for your sessions.
 - **Only pi.** The list is read for the host `pi` and ignored for any other host.
+- **A model provider belongs here.** The model listing and the model check load
+  only this list, never a named extension, so an extension that registers a
+  model provider goes in `extensions`.
 - **Trusted code.** An extension is your own code, loaded inside every pi child
   with your login. Subzero keeps its tool list and its declared skills for the
   child, but an extension can still change the prompt or run code of its own, so
@@ -377,6 +382,94 @@ hosts:
   child waiting until its timeout. Name only extensions that load without a
   prompt, for example by reading a key from pi's `auth.json` or from an
   environment variable.
+
+### `hosts.pi.named_extensions`: extensions an agent opts into
+
+`extensions` loads into every child. An extension that only some agents should
+load, such as `pi-egg-memory`, goes in `named_extensions` instead: a map from a
+name to a path, which an agent in the project file picks by name.
+
+```yaml
+# ~/.agents/subzero.yaml
+hosts:
+  pi:
+    named_extensions:
+      egg-memory: ~/.pi/pi-egg-memory/index.ts
+```
+
+```yaml
+# .agents/subzero.yaml
+agents:
+  critic:
+    description: Verifies a change another agent made.
+    tools: [read, grep, pass_critic]
+    extensions: [egg-memory]
+    timeout: 600
+```
+
+- **Names.** A name is lowercase letters, digits, dots, dashes and underscores,
+  starting with a letter or a digit. Paths follow the same rules as in
+  `extensions`.
+- **Which agents load what.** A child loads the `extensions` list first and then
+  the named files of its agent, each in the order written. A file that two
+  entries name, or two paths reach through a symbolic link, loads once. An agent
+  that lists no name loads the always-on list alone.
+- **Names, not paths.** The project file is committed and shared, so it can only
+  pick from the entries in your global file and can never give a path. An item
+  like `./tools/x.ts` is read as a name, finds no entry, and fails the run with
+  a message that says extensions are named, not given as paths. A `hosts` key in
+  the project file is still a load error.
+- **Naming limits agents, not repositories.** Any project file can list any name
+  in your map. Put only extensions in `named_extensions` that you would accept
+  loading in any repository you open.
+- **A missing name fails that agent's tasks.** When an agent lists a name your
+  global file does not define, or the file does not exist, a task for that agent
+  fails with a message that names the extension and the global file, and no child
+  starts. Other agents keep working and the config still loads. On Claude Code
+  the failed task keeps its id, so the work is not passed back to Claude's own
+  Agent tool, where it would run without the extension.
+- **Read at every run start.** Each run of a task, including a queued turn, a
+  continued turn and a turn that opens on its own, reads your global file at that
+  moment. A continued task keeps the names its agent listed when it started and
+  looks them up in the file as it is then, so removing an entry makes the next
+  turn of a task that uses it fail.
+- **`--tools` filters extension tools.** subzero passes each agent's `tools` to
+  pi's `--tools`, and pi applies that list to the tools an extension registers.
+  An agent must list each extension tool it should be offered: in the example
+  `critic` lists `pass_critic`, and agents that do not list it never see it.
+- **Both parents must run this version.** Older subzero builds reject
+  `named_extensions` under `hosts.pi` and the `extensions` agent field. When the
+  Claude Code plugin and the pi package share these files, update both.
+
+### What a child run tells an extension
+
+Every pi child of a task starts with three environment variables, which replace
+any value of the same name the parent process had. An extension reads them when it
+loads.
+
+| Variable | Value |
+|---|---|
+| `SUBZERO_AGENT_NAME` | The agent's name in the agent file, never with a tier (`critic`, not `critic:large`). `fallback` when the request named an agent that is not configured. |
+| `SUBZERO_TASK_ID` | The task id, the same in every turn. |
+| `SUBZERO_PROJECT_ROOT` | The project root subzero resolved. |
+
+The names and meanings are a stable contract. Subzero never reads these
+variables as input. The model listing, the model check and the other pi processes
+that subzero starts for no task carry none of them, and `subzero attach` and
+`/subzero attach` set them, with `PI_OFFLINE` and `PI_TELEMETRY`, because whoever
+attaches acts inside that agent's session.
+
+What the variables do not prove:
+
+- **The agent name is repository-chosen text.** It is a key in the committed
+  project file, so a repository can name any agent `critic`. An extension must
+  not treat it as proof of a role across a trust boundary, and must not use it
+  unescaped in file paths or commands.
+- **A child with a shell can bypass the extension.** It can write the extension's
+  state file directly, or run `subzero run --agent critic` and get a correctly
+  stamped critic. The variables stop a model from claiming a role through the
+  extension's own tools, not a deliberate bypass. A signed token could close
+  that later without renaming the variables.
 
 ### How the two files merge
 
@@ -395,7 +488,8 @@ hosts:
   project. A limit the project writes itself for such a model is a load error:
   `model "<id>": no tier or tier override uses it, so it cannot have a parallel limit`.
 - **Agents and skills** come from the project file only, and so does nothing
-  under `hosts`: `hosts.pi.extensions` comes from the global file only.
+  under `hosts`: `hosts.pi.extensions` and `hosts.pi.named_extensions` come from
+  the global file only. An agent's `extensions` list names entries of the second.
 
 ### When subzero is on in a project
 
@@ -537,6 +631,17 @@ To add `small` or `large` afterwards, run guided init, or add them by hand.
 
 Children also run with `PI_OFFLINE=1` and `PI_TELEMETRY=0`. They use your own pi
 login and configuration, so a model that works in `pi` works as a tier.
+
+Offline mode stops only what pi does on its own at start-up: package installs and
+updates, the model catalog refresh, the version check and the download of helper
+binaries such as `rg` and `fd`. It does not stop network calls that an extension
+or a `bash` command makes, so a web-fetch extension on a research agent works in
+a child. Subzero adds no per-agent network setting.
+
+A child run of a task also gets `SUBZERO_AGENT_NAME`, `SUBZERO_TASK_ID` and
+`SUBZERO_PROJECT_ROOT`; see [what a child run tells an
+extension](#what-a-child-run-tells-an-extension). They are set by subzero for the
+child, not read from your environment.
 
 ## Not supported yet
 
