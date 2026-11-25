@@ -69,6 +69,15 @@ component TaskCore {
     TaskCore to record that the stop of a turn was reported to the parent model, so
     that no front end reports it twice.
 
+    The result of a turn of a worktree task also holds the workspace facts that
+    the workspace port reports when the child run ended: the branch, the commit
+    it made, the start commit, the worktree path, whether anything changed, and
+    a note when the port could not commit or found the worktree on another
+    branch. A failed, timed out or cancelled result holds them too, so that
+    partial work is never read as nothing. A turn that a forced cancel ended,
+    which ends a child run without waiting for the child to exit, asks the port
+    for no capture.
+
     A session usage is the token count, the cost and the context use at settle
     of a
     child run, as its driver reports them. Each field is optional, and a field
@@ -84,6 +93,14 @@ component TaskCore {
     program, the skill folder paths and the thinking level that the driver set
     for
     the child run. A field that the driver cannot report is unavailable.
+
+    A task has a *workspace*, shared or worktree, which its caller chose when
+    it made the task request and which TaskCore keeps in the task record. A
+    shared task runs its child in the project root. A worktree task runs its
+    child in the *working directory* that the *workspace port* prepares for it
+    before each child run starts, and the port also hands back the *workspace
+    facts* of the task: the path, the branch, the start commit and whether the
+    project root held uncommitted changes. TaskCore reads into none of these.
 
     A *domain event* is one step of a child run, such as run started, skills
     verified, prompt sent, tool activity, agent message, follow-up message,
@@ -266,6 +283,9 @@ component TaskCore {
     snapshot or copy *workspace files* and must not gate writes. The child run is
     limited only by its tool list, and what it writes is for the user to review
     with git, including when a parent model and a child write the same files.
+    The one commit that the workspace port makes on the task branch of a
+    worktree task when a child run ends is git's own record and not a copy, and
+    TaskCore only asks the port for it and carries its facts in the result.
 
     A cancelled child run that is still Pending must never start a child. It
     has the status cancelled, no failure kind, no session usage and no summary.
@@ -340,6 +360,17 @@ component TaskCore {
   }
 
   interface {
+    Accept in the task request the workspace of the task and the workspace
+    port, which TaskCore holds like the child port and never reads into. Before
+    it starts each child run of a worktree task, ask the port to prepare the
+    workspace and hand the child port the working directory it returns, with
+    the project root unchanged. A cancel while the port prepares stops the
+    preparation and ends the turn cancelled with no child started. When the
+    child run ends, ask the port to capture the workspace and put its facts in
+    the result, unless a forced cancel ended it. A failure of the port to
+    prepare fails that turn with the reason and its facts say that nothing
+    remains.
+
     Accept a task request made of an agent definition, a brief, the child port
     of
     the child host of the agent definition, a *child host options source* for

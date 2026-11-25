@@ -31,6 +31,12 @@ component TaskStore {
     child driver writes or removes a driver file, and TaskStore provides the
     folder that holds them.
 
+    task.json also holds the workspace of the task and, once its workspace port
+    has prepared a worktree, the *workspace facts* of that worktree: the path,
+    the branch and the start commit. A later process loads them to continue,
+    attach to or discard the task, and a record written before they existed
+    reads as a shared task.
+
     A new turn opens by an exclusive create of its turn file, which holds
     the owner process of the process that claims it. The latest turn is the
     turn file with the highest turn number, a turn file with no result is a

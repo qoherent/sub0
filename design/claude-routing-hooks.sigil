@@ -439,8 +439,9 @@ component ClaudeRoutingHooks {
     supported
     shows up as a tool error of the delegate tool, and the pass-back answers
     it.
-    Worktree and
-    fork spawns stay on Claude until delegate has a worktree mode. The
+    Worktree-isolated and
+    fork Agent spawns stay on Claude: the worktree option of delegate is its
+    own option and does not answer an Agent spawn with isolation. The
     routing text
     is added at session start and not written to CLAUDE.md so that no
     committed file changes, nothing goes stale when the model tier set

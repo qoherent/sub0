@@ -235,13 +235,15 @@ component Cli {
   }
 
   interface {
-    Offer six commands: *subzero init* with a model and the named options
+    Offer seven commands: *subzero init* with a model and the named options
     host, which names the child host,
     timeout and thinking, *subzero config*, *subzero run* with a brief and
     the named option agent,
     which may be left out,
     *subzero tasks*, *subzero attach* with a task id,
-    and *subzero show* with a task id.
+    *subzero show* with a task id,
+    and *subzero discard* with a task id and the option force, which
+    reaches any task.
 
     Offer the *config commands* subzero config models, show, check, preview
     and apply, each with the option host, for the init command of the

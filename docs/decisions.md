@@ -507,3 +507,41 @@ by name only.
       refresh, the version check and helper binary downloads; it does not stop network calls by extensions or bash,
       so no per-agent network setting is added. `--tools` is an allowlist that also filters extension-registered
       tools, so an agent lists each extension tool it should be offered.
+
+## Decisions for per-child worktree isolation (2026-11-25)
+
+These were decided one at a time with the user while planning parallel `pi-egg-memory` (`egg_mind`) builders; the plan is
+[plans/2026-11-25-1805-feat-per-child-git-worktree-isolation-plan.md](plans/2026-11-25-1805-feat-per-child-git-worktree-isolation-plan.md).
+They implement D8's `workspace: worktree` for parallel writers and narrow its "no snapshots" sentence.
+
+64. **A task can run in its own git worktree, and subzero commits what the child left onto a task branch.**
+    - **Opt-in.** An agent entry sets `workspace: worktree` (default `shared`), and a delegate call overrides it in either
+      direction (`workspace` on Claude Code's `delegate`, `worktree` on pi's `subagent`). The project file may set it
+      because it only narrows where a child writes. Chosen over agent-only and call-only. `fork` and `isolation`
+      requests stay refused on pi, and Claude's own `isolation: worktree` Agent spawns stay on Claude's Agent tool.
+    - **Layout and start.** The worktree is `<store folder>/worktrees/<task id>` on the branch `subzero/<task id>`, cut
+      from the project root's HEAD when the child starts and locked while a run uses it. Uncommitted edits in the
+      root are not carried over, and the reply and the Result say so. A root that is a folder inside the repository
+      maps to the same folder in the worktree. Chosen over the OS temp directory (it does not survive a reboot, so a
+      crashed run would lose its uncommitted files), over refusing a dirty root, and over snapshotting it.
+    - **Identity.** `SUBZERO_PROJECT_ROOT` keeps naming the shared project root, so a child in a worktree still writes
+      the one shared state file. The attach command takes that root from the task, not from the launch spec's working
+      directory.
+    - **Capture.** When a run ends in any end state except a forced cancel, subzero stages everything not ignored and
+      commits it as `subzero` with signing and hooks off, but only while the worktree is still on the task branch. The
+      Result names the branch, the commit, the start commit, the path and whether anything changed. This narrows D8:
+      subzero still keeps no copies or snapshots of workspace files; the settle commit is git's own record.
+    - **Removal.** A task that changed nothing (branch still at its start commit, tree clean) has its worktree and
+      branch removed at settle. Any other worktree stays until discarded. A crash, an abandoned task or a forced
+      shutdown commits nothing and leaves the worktree, and the task's status shows where it is. Continue recreates a
+      missing directory on the task branch, or a fresh one from HEAD when the branch is gone.
+    - **Discard.** A discard action on both parents removes a settled task's worktree and branch. It refuses a running
+      task, and refuses unmerged commits (not reachable from the root's HEAD) or uncommitted changes unless the caller
+      passes force. A parent's tools accept force, so an unattended parent can drop the builder it did not merge; the
+      output names the loss. Chosen over a person-only force, which would leave that parent unable to clean up. A squash
+      or rebase merge is not seen as merged and needs force.
+    - **Failure.** A worktree that cannot be created (not a git repository, a bare one, no commits, git missing) fails
+      that task with the reason, and never falls back to the shared root.
+    - **Limits.** A worktree holds tracked files only, so there is no `node_modules`, build output or `.env`; submodules,
+      LFS and sparse checkouts are not supported; `git add -A` commits whatever is not ignored; each parallel builder
+      costs a full checkout. Setting up untracked files is deferred until real swarms show what is needed.

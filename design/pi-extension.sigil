@@ -124,8 +124,9 @@ component PiExtension {
 
     The *isolation error* is the error that says isolation is not supported
     yet,
-    which the subagent tool returns for a request for a worktree, for worktree
-    isolation or for a fork.
+    which the subagent tool returns for a request for worktree isolation or
+    for a fork. The worktree field of the tool is not isolation: it chooses
+    the worktree workspace.
 
     The *parallel execution mode* of pi runs the tool calls of one message at
     the
@@ -154,8 +155,7 @@ component PiExtension {
     brief text. The flow ends there.
 
     On a subagent tool call, refuse it with the isolation error when it asks
-    for a
-    worktree, for worktree isolation or for a fork, and refuse a call that sets
+    for worktree isolation or for a fork, and refuse a call that sets
     a
     management field, such as action or a workflow field, with a message that
     points
@@ -455,6 +455,12 @@ component PiExtension {
   }
 
   interface {
+    Map the worktree field of the subagent tool to the workspace of the
+    delegation: true is worktree, false is shared and none leaves it to the
+    agent. Offer a *discard tool*, subzero_discard, with a task id and an
+    optional force, for the tasks of this session, and the slash command
+    /subzero discard with a task id and an optional --force for the person.
+
     Give the pi parent host the subagent tool, which takes a brief text and an
     optional agent name, tier text, async flag, files and expected output, and
     returns

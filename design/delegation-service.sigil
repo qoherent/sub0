@@ -43,6 +43,13 @@ component DelegationService {
     a
     result gives one, and DelegationService holds no size of its own.
 
+    A delegation also holds an optional *workspace*, shared or worktree, which
+    overrides the workspace of its agent definition in either direction. The
+    workspace of a task is the delegation, else the agent definition, else
+    shared, decided once when the task is made. A *discard* is the request of a
+    front end to remove the worktree and the task branch of a task, with a task
+    id, an optional *force* and the optional parent session id of its caller.
+
     The *live task registry* holds the tasks that this process has started or
     continued, by their task id and by the parent session id of their
     delegation.
@@ -396,6 +403,18 @@ component DelegationService {
   }
 
   constraints {
+    A discard must refuse a task that is running, in this process or in another
+    process, and a task with no worktree, with the reason. It must refuse a
+    task whose branch holds commits that the head of the project root cannot
+    reach, and a worktree with uncommitted changes, unless the discard carries
+    force, and in both cases it must name what would be lost. A discard with a
+    parent session id must reach only a task of that parent session, and one
+    without reaches any task. A discard must run on the same queue as the
+    continuations of its task, so that a discard and a continuation of one task
+    never run at once, and it must be idempotent: a directory that a person
+    deleted, a branch already gone or a stale registration each end with every
+    step reported.
+
     DelegationService must create no task or task record when no child driver
     is
     registered for the child host of the agent definition, when AgentConfig
@@ -649,6 +668,13 @@ component DelegationService {
   }
 
   interface {
+    Accept a discard and return a report of each step it took, and refuse a
+    continuation for a task whose worktree was discarded with that reason. Show
+    the path and branch of the worktree of a task in its status and listing
+    while it exists, and say when it was removed or its directory is missing. A
+    delegate reply for a worktree task says that the child starts from the head
+    of the project root without its uncommitted changes.
+
     Accept a delegation with an optional agent name, an optional model tier and
     an optional reply budget, which the brief tells the child, refuse it when
     its brief text is empty, and return the result with the task id first once

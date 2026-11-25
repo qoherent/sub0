@@ -503,6 +503,12 @@ component ClaudeMcpServer {
   }
 
   interface {
+    Let the delegate tool accept an optional workspace, shared or worktree,
+    which it passes to the delegation. Offer a *discard tool*,
+    mcp__plugin_subzero_subzero__discard, with a task id and an optional force,
+    which reaches only the tasks of the current parent session id and whose
+    description says that force loses the unmerged commits of the task branch.
+
     Let the *delegate tool*, mcp__plugin_subzero_subzero__delegate, accept a
     call with an optional agent name, an optional model tier written as medium
     or tier:medium, a brief text, optional files, an optional expected output

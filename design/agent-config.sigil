@@ -70,6 +70,11 @@ component AgentConfig {
     and the names of the named extensions of the entry, in the order the
     entry lists them, which the child driver of its child host resolves.
 
+    An agent entry may also name its *workspace*, shared or worktree, where
+    shared is the default, and the agent definition carries it beside the entry
+    name. The agent file of a project may name it, because it only narrows
+    where a child writes.
+
     The parallel map gives the *parallel limit* of a model, keyed by the whole
     model, a positive whole number that is the most child runs that one
     process runs at the same time on that model. Every agent definition whose
@@ -267,6 +272,9 @@ component AgentConfig {
   }
 
   constraints {
+    An agent entry must be rejected, naming it, when its workspace is anything
+    other than shared or worktree.
+
     A model tier must be rejected with a load error that names it when it has
     no child host, no model or no thinking level. A tier override must be
     rejected with a load error that names its agent and its model tier when it

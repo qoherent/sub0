@@ -54,7 +54,8 @@ component PiDriver {
     Hand the launch spec to the caller in the run started domain event before
     spawning, which ends that branch. Spawn pi from the launch spec as the
     leader
-    of its own process group, with the project root as child working directory as
+    of its own process group, with the working directory that the request
+    gives, else the project root, as child working directory as
     the
     constraints require. Send get_state, whose reply means pi is ready, and
     then
@@ -115,8 +116,15 @@ component PiDriver {
   }
 
   constraints {
+    The identity variable SUBZERO_PROJECT_ROOT must name the project root also
+    when the child working directory is a worktree, so that a child in a
+    worktree reaches the shared project state. The attach command must take
+    that project root from its caller and never from the child working
+    directory of the launch spec.
+
     The driver must start a child run with exactly this flag set in its
-    launch spec, with the project root as child working directory and with
+    launch spec, with the working directory that the request gives, else the
+    project root, as child working directory and with
     PI_OFFLINE=1
     and PI_TELEMETRY=0 in its environment, and for a child run of a task with
     the identity variables of the next constraint. It must not add
