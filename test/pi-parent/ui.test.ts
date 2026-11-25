@@ -122,7 +122,7 @@ describe('pi session UI', () => {
     const id = (await service.list('pi-session'))[0]!.taskId;
     const command = fake.commands.get('subzero') as { handler: (args: string, ctx: unknown) => Promise<void> };
     await command.handler(`attach ${id}`, fake.context);
-    expect(fake.notifications.at(-1)).toMatch(new RegExp(`^PI_OFFLINE=1 PI_TELEMETRY=0 SUBZERO_AGENT_NAME=\\S+ SUBZERO_TASK_ID=${id} SUBZERO_PROJECT_ROOT=\\S+ .*--session-dir.*--session-id ${id}`));
+    expect(fake.notifications.at(-1)).toMatch(new RegExp(`^PI_OFFLINE=1 PI_TELEMETRY=0 SUBZERO_AGENT_NAME=general SUBZERO_TASK_ID=${id} SUBZERO_PROJECT_ROOT=\\S+ .*--session-dir.*--session-id ${id}`));
     await command.handler('cancel sz-xxxxxx', fake.context);
     expect(fake.notifications.at(-1)).toMatch(/not found|no such task/i);
   });

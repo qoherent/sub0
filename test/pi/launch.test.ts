@@ -175,6 +175,14 @@ describe('piExtensionsOf with named extensions (the agent opts in by name)', () 
     expect(piExtensionsOf(options, ['same', 'via-link', 'one', 'two'], GLOBAL)).toEqual({ files: [always, other] });
   });
 
+  it('does not check the file of a named entry that the agent does not list', () => {
+    const dir = tempDir();
+    const ok = fileIn(dir, 'ok.ts');
+    const options = { named_extensions: { listed: ok, unlisted: path.join(dir, 'gone.ts') } };
+    expect(piExtensionsOf(options, ['listed'], GLOBAL)).toEqual({ files: [ok] });
+    expect(piExtensionsOf(options, [], GLOBAL)).toEqual({ files: [] });
+  });
+
   it('refuses a malformed map for every run, also one that lists no name', () => {
     const dir = tempDir();
     const ok = fileIn(dir, 'ok.ts');

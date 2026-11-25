@@ -1183,4 +1183,33 @@ describe('DelegationService child host options at every run start', () => {
     expect(launches()[1].argv).toContain(e2);
     expect(launches()[1].env).toMatchObject({ SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: first.result.taskId });
   });
+  it('fails the first turn with the extension error, and spawns nothing, when the agent lists a name no entry defines', async () => {
+    useDefaultGlobalConfig(GLOBAL_MEDIUM_YAML);
+    const yaml = DEFAULT_YAML.replace('    tools: [read, write]\n    timeout: 30\n  other:', '    tools: [read, write]\n    extensions: [egg-memory]\n    timeout: 30\n  other:');
+    const fake = fakePiEnv();
+    const svc = new DelegationService({
+      env: { SUBZERO_PROJECT_DIR: makeProject(yaml) },
+      warn: () => {},
+      kernel: piKernel({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir() }).kernel,
+    });
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'go', parentSessionId: 'A' }, { wait: true });
+    if (reply.kind !== 'result') throw new Error('expected a result');
+    expect(reply.result).toMatchObject({ status: 'failed', failureKind: 'error' });
+    expect(JSON.stringify(reply.result)).toContain('egg-memory');
+    expect(fake.log().filter((l) => l.argv)).toHaveLength(0);
+  });
+
+  it('gives a run at a model tier the bare agent name as its identity, while the task keeps the tiered name', async () => {
+    useDefaultGlobalConfig(GLOBAL_MEDIUM_YAML);
+    const fake = fakePiEnv();
+    const svc = new DelegationService({
+      env: { SUBZERO_PROJECT_DIR: makeProject(TIERED_YAML) },
+      warn: () => {},
+      kernel: piKernel({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir() }).kernel,
+    });
+    const reply = await svc.delegate({ agent: 'helper', tier: 'large', briefText: 'go', parentSessionId: 'A' }, { wait: true });
+    if (reply.kind !== 'result') throw new Error('expected a result');
+    expect(svc.store.readTask(reply.result.taskId)!.task!.agent).toMatchObject({ name: 'helper:large', entryName: 'helper' });
+    expect(fake.log().find((l) => l.argv).env.SUBZERO_AGENT_NAME).toBe('helper');
+  });
 });
