@@ -229,8 +229,9 @@ component DelegationService {
     driver registry is asked, and no task is made.
     Otherwise render the files, the expected output and the reply budget after
     the brief text into one brief, start the task in TaskCore with that
-    agent definition, that brief, that child port, those child host options
-    and the parent session id,
+    agent definition, that brief, that child port, a source of the child host
+    options for that child host, which reads the global file each time a child
+    run of the task starts, and the parent session id,
     and add the task to the live task registry, which a later collect or
     cancel reads. When the child runs of its model in this process
     that are Starting or Live have reached its parallel limit, keep the
@@ -703,7 +704,8 @@ component DelegationService {
     it can describe each routable tier without being given a child driver.
 
     Give a front end the attach command of a settled task from its task record
-    and the child driver registered for its child host. Refuse the attach
+    and the child driver registered for its child host, with the environment
+    assignments it gives. Refuse the attach
     command while the task is running or when its task record has no launch spec.
 
     Keep a delegation, or a new turn of a continuation, Pending while its

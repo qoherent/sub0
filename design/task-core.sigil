@@ -342,8 +342,9 @@ component TaskCore {
   interface {
     Accept a task request made of an agent definition, a brief, the child port
     of
-    the child host of the agent definition, the child host options for that
-    child host and an optional parent session id.
+    the child host of the agent definition, a *child host options source* for
+    that child host, which TaskCore asks each time it starts a child run of
+    the task, and an optional parent session id.
     Return the
     result, which never carries the transcript, tool output or skill content, with
     the task id first once the child run settles, or let the caller leave the
@@ -398,7 +399,8 @@ component TaskCore {
     reopens the
     child session of a task in the terminal interface of its child program,
     built
-    from the launch spec of the task, a *session export* that writes the
+    from the launch spec of the task, given with the environment assignments
+    that the child program needs there, a *session export* that writes the
     child session of a task as a document that a person can read, and its
     *starter tools*, which are the tool list that suits a general agent on its
     child host

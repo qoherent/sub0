@@ -462,3 +462,48 @@ Checked on Claude Code 2.1.330 on 2026-11-23 (spike-results.md): a PreToolUse ho
 `tool_use_id`, and `agent_id` and `agent_type` only when a subagent made the call; the MCP server receives the same id
 as `params._meta["claudecode/toolUseId"]`. So the call marker of 59 is keyed by the tool-use id alone, and no
 input-hash fallback is needed.
+
+## Decisions for per-agent child launch settings (2026-11-25)
+
+These were decided one at a time with the user while planning `pi-egg-memory` (`egg_mind`) support; the plan is
+[plans/2026-11-25-1557-feat-per-agent-child-launch-settings-plan.md](plans/2026-11-25-1557-feat-per-agent-child-launch-settings-plan.md).
+They extend decision 14's "passed down via env" idea to identity, and relax the global-only rule for `hosts.pi.extensions`
+by name only.
+
+63. **Every pi child of a task knows who it is, and an agent opts into extensions by name.**
+    - **Identity.** Every pi child run of a task starts with `SUBZERO_AGENT_NAME`, `SUBZERO_TASK_ID` and
+      `SUBZERO_PROJECT_ROOT`, replacing any inherited value of the same name. `SUBZERO_AGENT_NAME` is the bare agent
+      entry name (`critic`, never `critic:large`; `fallback` when an unknown agent fell back), a key from the committed
+      project file, so it is repository-chosen free text. Runs that belong to no task (model listing and check,
+      prerequisites, version check, session export) have all three removed from their environment. Subzero never
+      reads the three as inputs. The names are a stable contract for extension authors, and a signed integrity token
+      can be added later without renaming them. Why: egg_mind's `critic != author` rule must not depend on a model
+      passing `actor: "critic"` itself. Chosen over a signed token or brokered state writes now: a child with bash can
+      still write the state file or run `subzero run --agent critic`, which is accepted and named in the docs.
+    - **Named extensions.** The global file may hold `named_extensions` under `hosts.pi`, a map from a name
+      (`[a-z0-9][a-z0-9._-]*`) to an absolute path, beside the unchanged always-on `extensions` list. An agent in the
+      project file may list `extensions: [name, …]`. The project file never holds a path, so a cloned repository can
+      only pick code the user already trusts, and a `hosts` key in the project file stays a load error. Chosen over
+      project-file paths behind the unbuilt trust step (P16) and over project-file paths with no gate.
+      Chosen over a per-entry `always` flag and over opt-in only: existing global files keep working.
+    - **Resolution.** The pi driver resolves the names at the start of every child run, before spawn: always-on files
+      first, then the agent's named files in its order, duplicates removed by real path. A name the map lacks, or a
+      file that does not exist, fails that run with the failure kind `error` and a message that names the extension
+      and the global file; a task id is returned, so Claude Code never passes the work back to its own Agent tool,
+      and other agents keep working. Chosen over refusing the `delegate` call itself. Child host options are read
+      fresh from the global file at each run start (first, queued, continued and auto-opened turns alike), so a
+      continued task keeps the extension names of the agent it started with and resolves them against the global file
+      as it is at each turn. This also fixes auto-opened and queued turns reading stale always-on options.
+    - **Models.** Named extensions take no part in the model listing or model check. An extension that registers a
+      model provider belongs in the always-on list.
+    - **Attach.** `subzero attach` and `/subzero attach` use the task's identity and the `CHILD_ENV` variables: the
+      attach capability returns the command with its environment assignments, which the CLI sets and prints in its
+      non-interactive mode and the pi parent prints. Chosen over stripping identity: whoever attaches acts inside that
+      agent's session.
+    - **Versions.** Older builds reject `named_extensions` under `hosts.pi` and the `extensions` agent field, and no
+      key placement exists that they would tolerate, so a Claude Code plugin and a pi package that share these files
+      must both run this version or later.
+    - **Network.** Children stay offline. pi's offline mode stops only package installs and updates, the model catalog
+      refresh, the version check and helper binary downloads; it does not stop network calls by extensions or bash,
+      so no per-agent network setting is added. `--tools` is an allowlist that also filters extension-registered
+      tools, so an agent lists each extension tool it should be offered.

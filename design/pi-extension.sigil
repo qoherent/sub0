@@ -90,7 +90,8 @@ component PiExtension {
     parent host has a user interface.
 
     The */subzero command* lists the tasks of the session core, prints the
-    attach command of one task, cancels every task of the session core or
+    attach command of one task with its environment assignments, cancels every
+    task of the session core or
     one
     by its task id, and sets subzero up with init.
 

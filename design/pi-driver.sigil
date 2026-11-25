@@ -118,7 +118,9 @@ component PiDriver {
     The driver must start a child run with exactly this flag set in its
     launch spec, with the project root as child working directory and with
     PI_OFFLINE=1
-    and PI_TELEMETRY=0 in its environment. It must not add --session, because
+    and PI_TELEMETRY=0 in its environment, and for a child run of a task with
+    the identity variables of the next constraint. It must not add
+    --session, because
     pi
     exits when that is combined with --session-id:
     ```
@@ -132,18 +134,57 @@ component PiDriver {
     PiDriver owns the meaning of the child host options for pi: a list under
     the key extensions of paths to the files of a *pi extension*, each path
     absolute or starting with ~/, which the driver expands from the home folder
-    and de-duplicates, keeping the first. The driver adds one -e flag with its
-    path for each pi extension, in the order given, and no -e flag when the
+    and de-duplicates, keeping the first, and a map under the key
+    named_extensions from a name, which matches [a-z0-9][a-z0-9._-]*, to such a
+    path. The extensions list is the *always-on* list: its files load into every
+    child run. The names that the agent definition lists, in its order, choose
+    the named pi extensions that load into the child runs of that agent only.
+    The driver adds one -e flag with its
+    path for each pi extension, the always-on files first and then the named
+    ones, each list in the order given, with a file that two entries name, or
+    that two paths reach through a symbolic link, loaded once at its first
+    place, and no -e flag when the
     caller gives none. The attach command carries the same -e flags. Before it
-    starts pi for a child run, a model listing or a model check, the driver must
-    check the child host options for pi, and when they hold a key other than
-    extensions, the list is malformed or one pi extension names no file it must
+    starts pi for a model listing or a model check, the driver must
+    check the always-on list and the named map, and before it starts pi for a
+    child run it must check them and the names of the agent definition,
+    and when they hold a key other than
+    extensions or named_extensions, the list or the map is malformed, one pi
+    extension names no file, or the agent definition lists a name that the map
+    does not hold, it must
     fail without starting pi, with a one-line message that names the problem
-    and the path, so that a misspelled key is not ignored, because pi gives no
+    and the extension or the path and, for a name that the map lacks or whose
+    file is missing, the global file, and, for a name that holds a
+    slash or starts with a dot or a tilde, says that extensions are named, not
+    given as paths, so that a misspelled key is not ignored, because pi gives no
     warning of a missing path and the models of that pi extension would then
     show only as unknown. A map that holds nothing counts as no pi extension. For a
     child run it makes that check right after the check of the
-    skill folders and before it hands over the launch spec.
+    skill folders and before it hands over the launch spec. The model listing and
+    the model check load the always-on files only, so a pi extension that
+    provides a model belongs in the always-on list.
+
+    A child run of a task must start with three identity variables in its
+    environment, which replace any value of the same name that the driver
+    inherited: SUBZERO_AGENT_NAME, the name of the agent entry without any
+    model tier, or fallback when the request named an agent that the agent
+    file does not hold;
+    SUBZERO_TASK_ID, the task id; and SUBZERO_PROJECT_ROOT, the project root.
+    Every other pi process that the driver starts, the model listing, the model
+    check, the prerequisites check, the version check and the session export
+    included, must have all three removed from the environment it inherited.
+    One function builds the environment of every pi process of the driver and
+    of the attach command, from the inherited environment, the variables of a
+    child run and the identity if given. The launch spec keeps the names of the
+    three variables with the other names and never their values. The driver
+    never reads the three variables as input. Their names and meanings are a
+    stable contract for the authors of a pi extension, so that a later integrity
+    token can be added without renaming them. The name of the agent entry is
+    a key of the agent file, which the repository chooses as free text, so a
+    pi extension must not take it as proof of a role across a trust
+    boundary. A child with a shell tool can still reach the files of a pi
+    extension or start subzero itself, and the identity variables do not
+    prevent that.
 
     A pi extension is code of the user, which the user named in the child host
     options, and PiDriver treats it as trusted. Against a pi extension the driver
@@ -243,7 +284,8 @@ component PiDriver {
     error
     that pi reports through its stop reason, an unknown model, or a precondition
     that the driver found missing before it started pi, such as a pi extension
-    that names no file.
+    that names no file or a name of the agent definition that the map of named
+    pi extensions does not hold.
 
     The driver must not remove the skill overlay of a task while its
     task record
@@ -331,7 +373,10 @@ component PiDriver {
 
     Build the attach command from the launch spec of a task, without --mode rpc
     and without --session, so that the child session can be reopened in the pi
-    terminal interface.
+    terminal interface, and give with it the environment assignments of a
+    child run of that task, the variables of a child run and the identity of
+    the task from its agent definition, its task id and its project root, so
+    that whoever attaches acts inside the session of that agent.
 
     Hand the launch spec of every child run to the caller in the run started
     domain event, so that the task record keeps it.
@@ -345,9 +390,10 @@ component PiDriver {
     pi and run subzero init again.
 
     Offer a model listing that asks pi for get_available_models with the
-    configured pi command, the environment, the isolation flags of a
-    child run and the pi extensions in the child host options that the caller
-    gives, and no saved
+    configured pi command, the environment without the identity variables,
+    the isolation flags of a
+    child run and the always-on pi extensions in the child host options that
+    the caller gives, and no saved
     session, so that a model that a child run cannot reach is not listed and a
     model that a pi extension provides is. Give each model the thinking levels
     it accepts: only off for a model that does not reason, and otherwise each level

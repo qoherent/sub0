@@ -52,7 +52,8 @@ component AgentConfig {
     so the merged configuration must hold it.
 
     An agent entry has a *description*, the names of its skills, a *tool list*
-    and a *timeout*, and may name a model tier as its own tier and hold a
+    and a *timeout*, and may list the names of *named extensions* for its
+    children, and may name a model tier as its own tier and hold a
     *tier override* for any model tier. The entries named general and fallback
     have
     no description. A tier override replaces, for that agent only, any of the
@@ -65,7 +66,9 @@ component AgentConfig {
     timeout of the entry, and the child host, the model and the thinking level
     of that model tier after the entry's tier override for it. It is named
     after the entry, and named <entry>:<tier> when the request names a
-    model tier.
+    model tier. It also keeps the *entry name*, the name of the entry alone,
+    and the names of the named extensions of the entry, in the order the
+    entry lists them, which the child driver of its child host resolves.
 
     The parallel map gives the *parallel limit* of a model, keyed by the whole
     model, a positive whole number that is the most child runs that one
@@ -270,7 +273,14 @@ component AgentConfig {
     names a model tier that is not configured or holds anything other than a
     child host, a model or a thinking level. An agent entry must be rejected,
     naming it, when its own tier is not a configured model tier, or when it
-    holds a child host, a model or a thinking level directly.
+    holds a child host, a model or a thinking level directly. An agent entry
+    must also be rejected, naming it, when its named extensions are not a list
+    of non-empty strings without a repeated name. The entries named general
+    and fallback may list named extensions like any other entry, and a
+    built-in one lists none. The load checks no name against the global
+    file, because the child driver of the child host resolves it when it
+    would start a child, and a name that is not a name, such as a path, is
+    reported then too.
 
     The merged configuration must be rejected with a load error that names the
     medium tier when the agent file exists and neither file holds a model tier

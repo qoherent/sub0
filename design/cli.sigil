@@ -97,10 +97,13 @@ component Cli {
     driver registry for
     the attach command of the child driver of the child host of the
     agent definition of
-    the task, start it, and refuse with a message that names the child host
+    the task, start it with the environment assignments that the attach
+    command gives, and refuse with a message that names the child host
     when
     that
-    child driver offers none. On subzero show, export the child session of the
+    child driver offers none. In its non-interactive form, print those
+    assignments before the command. On subzero show, export the child
+    session of the
     task
     through the session export of the child driver of the child host of the
     task,
@@ -177,7 +180,8 @@ component Cli {
     it
     asks the driver registry for the attach command of the child driver of its
     child host
-    and builds it from the launch spec, and on a task with no recorded
+    and builds it from the launch spec, with the environment assignments that
+    it gives, and on a task with no recorded
     launch spec
     it is refused. When the child driver of its child host offers no
     attach command, it
