@@ -480,3 +480,47 @@ describe('docs/configuration.md', () => {
     expect(DOC_RAW).not.toMatch(/\b(seamless(ly)?|powerful|robust|leverage|supercharge|effortless(ly)?|cutting-edge)\b/i);
   });
 });
+
+describe('worktree documentation', () => {
+  const worktrees = flat(sectionOfDoc('Worktrees: a child in a git worktree of its own'));
+
+  it('documents the workspace key in the agents table, with its values and the load error', () => {
+    const agents = flat(sectionOfDoc('`agents`: what you can ask for by name'));
+    expect(agents).toMatch(/`workspace` \| no \| Where the agent's children work: `shared` \(the project root, the default\) or `worktree`/);
+    expect(agents).toMatch(/Any other value is a load error that names the agent/);
+  });
+
+  it('explains how to ask for a worktree, what happens, the discard rules and the failure', () => {
+    expect(worktrees).toMatch(/`workspace: "worktree"` \(or `"shared"`\) on Claude Code's `delegate`, `worktree: true` \(or `false`\) on pi's `subagent`/);
+    expect(worktrees).toMatch(/A request wins over the agent in either direction/);
+    expect(worktrees).toContain('`subzero/<task id>`');
+    expect(worktrees).toContain('.agents/subzero/worktrees/<task id>/');
+    expect(worktrees).toMatch(/does not see the root's uncommitted edits/);
+    expect(worktrees).toMatch(/`SUBZERO_PROJECT_ROOT` still names the shared project root/);
+    expect(worktrees).toMatch(/A task that changed nothing .* removed at once/);
+    expect(worktrees).toMatch(/A crash, an abandoned task or a forced shutdown commits nothing/);
+    expect(worktrees).toMatch(/never falls back to the shared root/);
+    expect(worktrees).toMatch(/`subzero discard <task id> \[--force\]`/);
+    expect(worktrees).toMatch(/A squash or rebase merge is not seen as merged/);
+    expect(worktrees).toMatch(/A parent's tools reach only the tasks of their own conversation; the command line reaches any task/);
+  });
+
+  it('lists every limit a person needs before relying on a worktree', () => {
+    expect(worktrees).toMatch(/tracked files only: no `node_modules`, build output or `.env`/);
+    expect(worktrees).toMatch(/Submodules, Git LFS and sparse checkouts are not supported/);
+    expect(worktrees).toMatch(/use relative paths/);
+    expect(worktrees).toMatch(/`git add -A` commits anything git does not ignore/);
+    expect(worktrees).toMatch(/Each parallel builder costs a full checkout/);
+    expect(worktrees).toMatch(/`git clean -ffdx` in the root deletes them/);
+    expect(worktrees).toMatch(/stale lock .* Remove the lock file/);
+    expect(worktrees).toMatch(/Running subzero itself inside a worktree is not supported/);
+    expect(worktrees).toMatch(/let a cloned repository make subzero create branches and commits in your repository/);
+  });
+
+  it('is announced in the README, the status page and the CHANGELOG, and the README still keeps Claude worktree spawns on Claude', () => {
+    expect(README).toMatch(/worktree[^.]*fork[^.]*(stay|stays) on Claude/is);
+    expect(README).toContain('/subzero discard <id>');
+    expect(read('docs/status.md')).toMatch(/Per-child git worktree isolation \| Built on both parents/);
+    expect(CHANGELOG).toMatch(/Git worktrees for parallel writers/);
+  });
+});

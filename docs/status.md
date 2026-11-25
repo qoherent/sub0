@@ -36,6 +36,7 @@ do, what it deferred, and how it was checked.
 | pi parent, pi child | Built (planned for v0.3, done early). The two-parent acceptance checks are still to be run by a person. |
 | Guided init and the global config file | Built: `init` with no model in both parents, `~/.agents/subzero.yaml` under the project file, `enabled: false`, pi extensions for every pi run. Init now asks a limit per model and repairs an `endpoints:` file. |
 | Per-agent child launch settings | Built on both parents: `SUBZERO_AGENT_NAME`, `SUBZERO_TASK_ID` and `SUBZERO_PROJECT_ROOT` in every child run of a task (and in attach), named extensions under `hosts.pi.named_extensions` that an agent picks with `extensions:`, and the global file read at every run start. Documented in the configuration reference; decision 63. Not yet done: the live checks L1 to L4 of [the plan](plans/2026-11-25-1557-feat-per-agent-child-launch-settings-plan.md) (a person runs them on both parents) and the `sigil-align` run on the changed components. |
+| Per-child git worktree isolation | Built on both parents and the command line: `workspace: worktree` on an agent, `workspace` on `delegate` and `worktree` on `subagent`, a settle commit on `subzero/<task id>` reported in the result, and a discard action with force. Documented in the configuration reference; decision 64. Not yet done: the live checks L1 to L5 of [the plan](plans/2026-11-25-1805-feat-per-child-git-worktree-isolation-plan.md) (a person runs them on both parents) and the `sigil-align` run on the changed components. |
 | Tiered subagent routing for compound-engineering | Built and accepted in the R17 live run and its probes. |
 | Plugin distribution (`subzero@qoherent`) | Built and tested locally. A previous `plugin` branch is published; these changes and the pi package branch have not been published. The release workflow, first tag and model-backed walkthroughs are still to do. |
 | Spike experiment (A/B on sigil-evaluate) | Partly run. Planned passes are missing; the go decision for v0.2 is written (2026-11-23). |
@@ -56,7 +57,7 @@ The test suite, typecheck and release build are run locally for this branch.
 | DelegationService | [delegation-service.sigil](../design/delegation-service.sigil) | `src/service/` | Project root, start-up sweep, agent lookup per delegation, live task registry, per-model parallel limit counted per turn (queued vs started), `continue` (held, steered or new turn), takeover of another process's task, status and result wording. |
 | TaskStore | [task-store.sigil](../design/task-store.sigil) | `src/store/` | `.agents/subzero/` (owner-only, self-ignoring), `index.jsonl`, task records, one store file per turn, `abandoned` status. |
 | PiDriver | [pi-driver.sigil](../design/pi-driver.sigil) | `src/pi/` | `pi --mode rpc` with skill isolation (`--no-skills --skill`, `-ne`, `-nc`), skill verification, timeouts (restarted by each delivered steering message), typed failures, cancel, `steer`, session resume for a new turn, attach, HTML export, `pi --version` prerequisite check. |
-| ClaudeMcpServer | [claude-mcp-server.sigil](../design/claude-mcp-server.sigil) | `src/mcp/` | Five MCP tools (`delegate`, `tasks`, `await`, `continue`, `cancel`), waits that end when a prompt marker or call marker shows the user typed, progress notifications, the 48,000-character reply budget, parent session id per session. It reports the `package.json` version, which the build stamps into the bundle. |
+| ClaudeMcpServer | [claude-mcp-server.sigil](../design/claude-mcp-server.sigil) | `src/mcp/` | Six MCP tools (`delegate`, `tasks`, `await`, `continue`, `cancel`, `discard`), waits that end when a prompt marker or call marker shows the user typed, progress notifications, the 48,000-character reply budget, parent session id per session. It reports the `package.json` version, which the build stamps into the bundle. |
 | PiExtension | [pi-extension.sigil](../design/pi-extension.sigil) | `src/pi-parent/` | pi as a second parent host: `subagent`, `subzero_await`, `subzero_continue`, `subzero_tasks`, `subzero_cancel`, a message typed during a wait ends it, the notice after a reload or resume, `/subzero`, `/subzero init` with its run-scoped init tools, and a session core for each pi session. |
 | ClaudePluginCommands | [claude-plugin-commands.sigil](../design/claude-plugin-commands.sigil) | `skills/cancel/` | The user-only `/subzero:cancel` plugin skill. |
 | ClaudeRoutingHooks | [claude-routing-hooks.sigil](../design/claude-routing-hooks.sigil) | `src/routing/` | SessionStart routing text; PreToolUse redirect on `Agent\|Task` with readiness marker, deny memory, pass-back, fork and `isolation` exemptions; the UserPromptSubmit prompt hook and the PreToolUse call markers keyed by tool-use id that end a waited call early. |
@@ -193,7 +194,8 @@ These are listed on the install page and are not fixed:
 - The routing hook needs `lockf` (macOS) or `flock` (Linux) for its per-session
   locks. Without it every Agent call goes through to Claude; the session-start
   text then says routing is off and names the missing utility.
-- Worktree-isolated and fork spawns always stay on Claude.
+- Worktree-isolated and fork Agent spawns always stay on Claude; `delegate` has its own
+  worktree option.
 - The agent file is not gated by a trust step (design.md §4.2 asks for one).
 - pi is the only child host, Claude Code and pi are the only parents, and
   Windows is not supported.
@@ -201,7 +203,6 @@ These are listed on the install page and are not fixed:
 ### 3. Deferred by the plans
 
 From the tiered routing plan:
-- a worktree mode for `delegate`, so worktree-isolated spawns can route;
 - a plain model id on `delegate` beside tiers;
 - cancelling several tasks in one call;
 - a model queue shared across processes;
@@ -271,7 +272,6 @@ narrowed on 2026-11-23.
 
 **v0.4**
 - A generic ACP child driver.
-- Worktree mode.
 - Structured outputs on every host.
 - Compiling to native features where it pays (D12).
 

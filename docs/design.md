@@ -621,7 +621,7 @@ its probes, [spike-results.md](spike-results.md)). The contract is `design/claud
   from the current agent file: each compound-engineering tier word (`small`, `medium`, `large`) whose tier
   is configured goes to `delegate` with that tier; the others stay on the Agent tool. The text also gives
   the batch pattern (`delegate` in one message, each running in the background, then `await` up to 600 seconds), says a
-  queued task has not launched, keeps fork and worktree spawns on the Agent tool, and explains the
+  queued task has not launched, keeps fork and worktree-isolated Agent spawns on the Agent tool, and explains the
   pass-back. No routable tier word means no text; an agent file that fails to load gives a one-line warning.
 - **The redirect hook.** A PreToolUse hook on `Agent|Task` denies a generic spawn (no agent type,
   `general-purpose` or `claude`) whose model alias maps to a configured tier (`haiku` → small, `sonnet` →
@@ -673,7 +673,7 @@ pi is the second parent host. The contract is `design/pi-extension.sigil`; the p
   output) takes the name compound-engineering asks for, so subzero replaces pi-subagents for CE and warns when
   pi-subagents is still loaded. `subzero_await` (30 s default wait, 600 s cap), `subzero_tasks` and
   `subzero_cancel` mean what `await`, `tasks` and `cancel` mean on Claude; `/subzero` lists, attaches and
-  cancels. Worktree and fork requests are refused with a clear error. Several `subagent` calls in one message
+  cancels and discards. The `worktree` field chooses a worktree workspace; `isolation` and fork requests are refused with a clear error. Several `subagent` calls in one message
   start together, up to each endpoint's parallel limit.
 - **Models.** There is no session-model fallback. A subagent call with no `model` runs the agent on its own
   tier or on `medium`; the CE tier words map as on Claude (`cheapest capable` → `small`, `mid-tier` →

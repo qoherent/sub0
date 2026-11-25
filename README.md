@@ -36,8 +36,9 @@ limits before you use it:
   shell access); use routing only in repositories you trust.**
 - If the subzero server fails to start, the session-start text still says routing
   is on, but the hook denies nothing and every subagent runs on Claude.
-- Worktree-isolated and fork spawns always stay on Claude, because a subzero child
-  works in the shared checkout.
+- Worktree-isolated and fork Agent spawns always stay on Claude. A subzero child
+  works in the shared checkout unless you ask for a worktree with the `workspace`
+  option of `delegate` (see [Worktrees](docs/configuration.md#worktrees-a-child-in-a-git-worktree-of-its-own)).
 
 The plugin's hooks run in every project where it is installed: one when a session
 starts, one on every Agent call, and a background completion hook at Stop. In a project
@@ -101,7 +102,8 @@ extension with `pi -e ./dist-pi-package/dist/pi-extension.js`. Set up the
 project from inside pi with `/subzero init` (see
 [Set up a model](#set-up-a-model)). The pi `subagent` tool runs in the background
 by default and reports completed results; `/subzero` shows tasks and
-`/subzero cancel` stops a task or the session's tasks. On Claude, use
+`/subzero cancel` stops a task or the session's tasks, and `/subzero discard <id>`
+removes a finished worktree task's worktree and branch. On Claude, use
 `/subzero:cancel` to stop the current session's tasks.
 
 ## Set up a model

@@ -132,6 +132,7 @@ agents:
 | `timeout` | yes | Seconds from the child's start until it settles. Time spent waiting in the queue does not count. A child past it is stopped and the task fails with `timeout`. A turn added by [`continue`](../README.md#continue-a-task-and-steer-a-running-one) gets the full timeout, and each steering message delivered to a running child restarts it; nothing caps the total time of a task. |
 | `skills` | no | Names from the top-level `skills:` map. Default none. |
 | `extensions` | no | Names of the extensions this agent's children load, each defined under [`hosts.pi.named_extensions`](#hostspinamed_extensions-extensions-an-agent-opts-into) in your global file. Default none. A list of non-empty names without a repeat, each a name and never a path; any other shape is a load error that names the agent. |
+| `workspace` | no | Where the agent's children work: `shared` (the project root, the default) or `worktree` (a git worktree of their own, see [Worktrees](#worktrees-a-child-in-a-git-worktree-of-its-own)). Any other value is a load error that names the agent. A request can override it either way. |
 | `tier` | no | The agent's own tier when a request names none. Must exist in `models.tiers`. Default `medium`. |
 | `tiers` | no | Per-tier overrides of `host`, `model` and `thinking` for this agent only, field by field. Each key must be a configured tier. |
 
@@ -168,6 +169,87 @@ For a request, the tier is the first of:
 Then the agent's `tiers.<tier>` override, if any, is laid over that tier's
 fields. The result is the host, model and thinking of the child. A request that
 names a tier records the task as `<agent>:<tier>`, for example `general:medium`.
+
+## Worktrees: a child in a git worktree of its own
+
+Two children that write the same project at once overwrite each other's files. A
+`worktree` task runs in a git worktree of its own instead, so parallel writers
+(two builders trying competing implementations, say) stay apart.
+
+**Asking for one.** Set `workspace: worktree` on an agent, so every task of that
+agent gets a worktree, or ask per request: `workspace: "worktree"` (or `"shared"`)
+on Claude Code's `delegate`, `worktree: true` (or `false`) on pi's `subagent`. A
+request wins over the agent in either direction. The project file may set
+`workspace` because it only narrows where a child writes, but it does let a cloned
+repository make subzero create branches and commits in your repository, which is
+what the settle commit below does. Claude Code's own `isolation: "worktree"`
+Agent spawns still stay on Claude's Agent tool, and pi's `isolation` and `fork`
+requests are still refused.
+
+**What happens.**
+- When the child starts, subzero cuts a worktree from the project root's `HEAD`
+  on a branch `subzero/<task id>`, in `.agents/subzero/worktrees/<task id>/` (the
+  store folder ignores itself, so the root's `git status` stays clean). The child's
+  working directory is that worktree, or the same folder inside it when the
+  project root is a folder inside the repository. The worktree is locked while a
+  child run uses it.
+- The child does not see the root's uncommitted edits. The `delegate` reply says
+  so, and the result says so when the root had changes at that moment.
+- `SUBZERO_PROJECT_ROOT` still names the shared project root, not the worktree, so
+  an extension such as `egg_mind` keeps writing one shared state file there.
+- When a run ends in any state but a forced cancel (done, failed, timed out,
+  cancelled), subzero stages everything the child left that git does not ignore and
+  commits it onto the task branch as `subzero`, with signing and every git hook off,
+  but only while the worktree is still on that branch. The result and the
+  completion notice name the branch, the commit, the start commit, the worktree
+  path and whether anything changed, also after a failure, so partial work is not
+  read as nothing. A failed commit, or a child that switched branches, keeps the
+  result's status and says what was left where.
+- A task that changed nothing (its branch is still at its start commit and its tree
+  is clean) has its worktree and branch removed at once, and the result says so. A
+  later `continue` cuts a fresh worktree from the then-current `HEAD`. Every other
+  worktree stays until you discard it.
+- `continue` and steering reuse the worktree and its branch. If the directory was
+  lost, `continue` adds it again on the task branch. `subzero attach` opens the
+  session in the worktree and refuses, naming the path, when the directory is
+  missing.
+- A crash, an abandoned task or a forced shutdown commits nothing and leaves the
+  worktree where it is. `subzero tasks` and `/subzero` show its path and branch, and
+  say when it was removed, discarded, or its directory is missing.
+
+**If a worktree cannot be made** (the project root is not inside a git repository,
+a bare repository, a repository with no commits, git missing) the task fails with
+the reason and says no worktree or branch remains. It never falls back to the
+shared root. A git lock held by another process is retried three times, then
+reported as retryable.
+
+**Discarding.** Merge what you want with plain git, then discard: the `discard`
+tool on Claude Code, `subzero_discard` and `/subzero discard <id> [--force]` on
+pi, and `subzero discard <task id> [--force]` on the command line. It removes the
+worktree and its branch, and refuses a task that is running (in this process or
+another), a branch whose commits the project root's `HEAD` does not reach, and a
+worktree with uncommitted changes, unless you pass `force`. Force loses those
+commits and changes for good, and the reply names them. A squash or rebase merge is
+not seen as merged, so the merged branch needs force. A parent's tools reach only
+the tasks of their own conversation; the command line reaches any task. Discard
+also deletes ignored files in the worktree, and running it twice is harmless.
+
+**Limits.**
+- A worktree holds tracked files only: no `node_modules`, build output or `.env`.
+  Put what a child needs in its prompt or its skills. Submodules, Git LFS and
+  sparse checkouts are not supported.
+- Tell the child to use relative paths: a brief that names an absolute path inside
+  the project root makes the child write into the shared root.
+- `git add -A` commits anything git does not ignore, including a secret or a large
+  file the child wrote, so keep such files in `.gitignore`.
+- Each parallel builder costs a full checkout. The copies sit under the project
+  root, so a tool that ignores `.gitignore` can see them, and `git clean -ffdx` in
+  the root deletes them.
+- After a hard kill during the commit a stale lock can remain; the next commit
+  then fails and says so. Remove the lock file named in the message, which sits in
+  the worktree's git directory (`git -C <worktree> rev-parse --absolute-git-dir`),
+  then discard or continue.
+- Running subzero itself inside a worktree is not supported.
 
 ## `skills`: folders an agent loads
 

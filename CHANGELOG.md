@@ -2,6 +2,19 @@
 
 ## Unreleased (v0.2)
 
+- Git worktrees for parallel writers: set `workspace: worktree` on an agent, or
+  pass `workspace` to `delegate` (Claude Code) or `worktree` to `subagent` (pi),
+  and the task runs in its own worktree on a branch `subzero/<task id>` cut from
+  the project root's `HEAD`. When the run ends subzero commits what the child
+  left onto that branch and the result names the branch, the commit, the start
+  commit and the worktree path. A task that changed nothing has its worktree
+  removed; any other stays until you discard it with the new `discard` tool,
+  `subzero_discard` and `/subzero discard` (pi) or `subzero discard <task id>`,
+  which refuse unmerged commits and uncommitted changes unless you pass `force`.
+  `SUBZERO_PROJECT_ROOT` still names the shared project root. A worktree holds
+  tracked files only, and submodules, LFS and sparse checkouts are not
+  supported. Claude Code's own `isolation: "worktree"` Agent spawns still stay on
+  Claude. pi's `isolation` and `fork` requests are still refused.
 - Every pi child of a task starts with `SUBZERO_AGENT_NAME` (the agent's name,
   never with a tier), `SUBZERO_TASK_ID` and `SUBZERO_PROJECT_ROOT`, so an
   extension can tell which agent it runs inside. Processes that belong to no

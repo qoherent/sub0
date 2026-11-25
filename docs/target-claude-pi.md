@@ -101,6 +101,7 @@ characters, always in context) load at start. Full schemas load on demand throug
 | `ask(task, question)` | deferred, `readOnlyHint` | Answers from a read-only probe fork; the main session is untouched |
 | `tasks(task?, scope?, detail?)` | deferred, `readOnlyHint` | Lists this conversation's tasks, or returns one task's report (no LLM) |
 | `await(tasks, timeout_s)` / `cancel(task)` | deferred (`await` is `readOnlyHint`) | Used by subagents, `-p` runs and explicit background mode |
+| `discard(task, force?)` | deferred | Removes the worktree and branch of a finished `workspace: worktree` task of this conversation; refuses unmerged commits and uncommitted changes unless `force` |
 
 `delegate` also covers fork and rerun through `from: {task, mode}`, so a new session always means a new
 task id. The task model is in [design.md](design.md) §3.1, §3.5 and §3.6.
