@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { isMap, parse as parseYaml, parseDocument, stringify as stringifyYaml, type Document } from 'yaml';
 import { z } from 'zod';
 import type { ChildHostOptions, StarterTools } from '../core/types.js';
+import type { ListedAgent } from './agent-list.js';
 
 export const AGENT_FILE = path.join('.agents', 'subzero.yaml');
 
@@ -887,6 +888,24 @@ const lookup = (projectRoot: string): AgentCatalog => loadCatalog(projectRoot, {
 
 export function listAgentNames(projectRoot: string): string[] {
   return [...lookup(projectRoot).entries.keys()];
+}
+
+/**
+ * The agents a parent can name, for the description of its delegate tool: every entry of the loaded catalog
+ * except `general` and `fallback`, in the order the project file holds them. The global file cannot define
+ * agents, so these are the project file's. A load error is raised as it is.
+ */
+export function describedAgents(projectRoot: string): ListedAgent[] {
+  const out: ListedAgent[] = [];
+  for (const entry of lookup(projectRoot).entries.values()) {
+    if (entry.name === GENERAL_AGENT || entry.name === FALLBACK_AGENT) continue;
+    out.push({
+      name: entry.name,
+      description: entry.description ?? '',
+      ...(entry.workspace !== undefined ? { workspace: entry.workspace } : {}),
+    });
+  }
+  return out;
 }
 
 /** Every configured model tier name, routable or not. */

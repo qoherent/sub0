@@ -11,6 +11,7 @@ import {
   getRouting,
   globalFile,
   LoadError,
+  describedAgents,
   listAgentNames,
   loadAgentFile,
   loadChildHostOptions,
@@ -911,6 +912,36 @@ describe('AgentConfig global file', () => {
     expect(getRouting(root)).toEqual({ hook: true });
     expect(listAgentNames(root)).toEqual(['general', 'fallback']);
     expect(listAgentNames(projectWith(`skills:\n  alpha: ./skills/alpha\nagents:\n${VALID}`)).sort()).toEqual(['a', 'fallback', 'general']);
+  });
+
+  it('lists the described agents in file order and leaves out general and fallback (the agent list)', () => {
+    withGlobal(GLOBAL_TIERS);
+    const root = projectWith(
+      `agents:\n${GENERAL}${FALLBACK}  zed:\n    description: Z does z\n    tools: [read]\n    timeout: 10\n  builder:\n    description: Builds\n    tools: [read, write]\n    timeout: 10\n    workspace: worktree\n`,
+    );
+    expect(describedAgents(root)).toEqual([
+      { name: 'zed', description: 'Z does z' },
+      { name: 'builder', description: 'Builds', workspace: 'worktree' },
+    ]);
+  });
+
+  it('has no listed agent for a file with only the starter entries, and none for a project with no file', () => {
+    withGlobal(GLOBAL_TIERS);
+    expect(describedAgents(projectWith(`agents:\n${GENERAL}${FALLBACK}`))).toEqual([]);
+    expect(describedAgents(projectWith(null))).toEqual([]);
+  });
+
+  it('leaves general out even when it names a tier override, and takes agents from the project file only', () => {
+    withGlobal(GLOBAL_TIERS);
+    const root = projectWith(`agents:\n  general:\n    tools: [read]\n    timeout: 20\n    tier: small\n${FALLBACK}  a:\n    description: d\n    tools: [read]\n    timeout: 10\n`);
+    expect(describedAgents(root).map((a) => a.name)).toEqual(['a']);
+  });
+
+  it('raises the load error for a global file that holds agents, and for a broken project file', () => {
+    withGlobal(`${GLOBAL_TIERS}agents:\n${VALID}`);
+    expect(() => describedAgents(projectWith(null))).toThrow(/the global file holds only .*not "agents"/);
+    withGlobal(GLOBAL_TIERS);
+    expect(() => describedAgents(projectWith('agents: [not, a, map]\n'))).toThrow(LoadError);
   });
 
   it('builds a catalog from text with no file on disk', () => {
