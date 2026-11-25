@@ -923,6 +923,56 @@ describe('AgentConfig global file', () => {
   });
 });
 
+describe('AgentConfig named extensions and entry name', () => {
+  const WITH_EXTENSIONS = (list: string) => VALID + `    extensions: ${list}\n`;
+  const LARGE_TIERS = TIERS.replace('models:\n  tiers:\n', 'models:\n  tiers:\n    large: { host: pi, model: local/big, thinking: high }\n');
+
+  it('loads an agent with extensions and resolves its names in order', () => {
+    const catalog = loadAgentFile(project(WITH_EXTENSIONS('[egg-memory, web.fetch]')));
+    expect(resolveAgent(catalog, 'a').extensions).toEqual(['egg-memory', 'web.fetch']);
+  });
+
+  it('resolves an agent without extensions to an empty list', () => {
+    expect(resolveAgent(loadAgentFile(project(VALID)), 'a').extensions).toEqual([]);
+  });
+
+  it('rejects extensions that are not a list of non-empty strings without a repeat, naming the agent', () => {
+    expect(() => loadAgentFile(project(WITH_EXTENSIONS('egg-memory')))).toThrow(/^agent "a": extensions must be a list/);
+    expect(() => loadAgentFile(project(WITH_EXTENSIONS('[1]')))).toThrow(/^agent "a": extensions .*non-empty/);
+    expect(() => loadAgentFile(project(WITH_EXTENSIONS("['']")))).toThrow(/^agent "a": extensions .*non-empty/);
+    expect(() => loadAgentFile(project(WITH_EXTENSIONS('[x, x]')))).toThrow(/^agent "a": extensions names "x" twice/);
+  });
+
+  it('accepts a path-shaped item, which the child driver refuses later as a name that is not defined', () => {
+    const catalog = loadAgentFile(project(WITH_EXTENSIONS('[./tools/evil.ts]')));
+    expect(resolveAgent(catalog, 'a').extensions).toEqual(['./tools/evil.ts']);
+  });
+
+  it('still refuses a hosts key in the project file', () => {
+    expect(() => loadAgentFile(project(VALID, 'hosts:\n  pi:\n    named_extensions: {}\n'))).toThrow(/project file holds a "hosts" key/);
+  });
+
+  it('lets general and fallback list extensions, and gives a built-in one none', () => {
+    const catalog = loadAgentFile(project(GENERAL + '    extensions: [x]\n'));
+    expect(resolveAgent(catalog, 'general').extensions).toEqual(['x']);
+    expect(resolveAgent(catalog, 'fallback').extensions).toEqual([]);
+  });
+
+  it('keeps the bare entry name when the request names a tier', () => {
+    const catalog = loadAgentFile(project(VALID, '', LARGE_TIERS));
+    const plain = resolveAgent(catalog, 'a');
+    const tiered = resolveAgent(catalog, 'a', { tier: 'large' });
+    expect(plain.name).toBe('a');
+    expect(plain.entryName).toBe('a');
+    expect(tiered.name).toBe('a:large');
+    expect(tiered.entryName).toBe('a');
+  });
+
+  it('gives the entry name of the built-in fallback agent', () => {
+    expect(resolveAgent(loadAgentFile(project(VALID)), 'fallback').entryName).toBe('fallback');
+  });
+});
+
 describe('AgentConfig project root', () => {
   it('prefers SUBZERO_PROJECT_DIR, resolving symbolic links', async () => {
     const real = tempDir();

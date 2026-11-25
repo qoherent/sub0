@@ -47,6 +47,8 @@ export interface AgentEntry {
   description?: string;
   skills: SkillRef[];
   tools: string[];
+  /** The names of the named extensions the entry's children load, in order; resolved by the child driver. */
+  extensions: string[];
   /** Seconds from spawn to settlement; time spent Pending does not count. */
   timeout: number;
   /** The entry's own tier, when it names one. */
@@ -72,6 +74,11 @@ export interface LegacyEndpointLimit {
 export interface AgentDefinition {
   /** The entry's name, or `<entry>:<tier>` when the request named a tier. */
   name: string;
+  /**
+   * The entry's name alone, which a child gets as its identity. Absent in a task record written before it existed;
+   * read it with `entryNameOf`.
+   */
+  entryName?: string;
   /** Absent on `general` and `fallback`. */
   description?: string;
   host: string;
@@ -79,6 +86,8 @@ export interface AgentDefinition {
   thinking: ThinkingLevel;
   skills: SkillRef[];
   tools: string[];
+  /** The names of the named extensions the agent's children load, in order. Absent in an older task record: none. */
+  extensions?: string[];
   /** Seconds from spawn to settlement; time spent Pending does not count. */
   timeout: number;
   /** Most child runs one process runs at once on this model, or null for no limit. */
@@ -228,7 +237,7 @@ export function modelEndpoint(model: string): string {
 }
 
 const TIER_KEYS = ['host', 'model', 'thinking'] as const;
-const AGENT_KEYS = ['description', 'skills', 'tools', 'timeout', 'tier', 'tiers'];
+const AGENT_KEYS = ['description', 'skills', 'tools', 'extensions', 'timeout', 'tier', 'tiers'];
 const ROUTING_KEYS = ['hook', 'generic_agents'];
 
 const agentSchema = z.object({
@@ -544,7 +553,7 @@ function fillBuiltInAgents(entries: Map<string, AgentEntry>, host: string, start
     throw new LoadError(`the child driver of the host "${host}" offers no starter tools, so the built-in ${missing.join(' and ')} agent cannot be filled`);
   }
   for (const name of missing) {
-    entries.set(name, { name, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, timeout: BUILT_IN_TIMEOUT, overrides: new Map() });
+    entries.set(name, { name, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, extensions: [], timeout: BUILT_IN_TIMEOUT, overrides: new Map() });
   }
 }
 
@@ -669,6 +678,19 @@ function agentLabel(name: string): string {
   return name === GENERAL_AGENT || name === FALLBACK_AGENT ? name : `agent "${name}"`;
 }
 
+/** The `extensions` of one agent: a list of non-empty strings without a repeat; whether each names an extension is the child driver's check. */
+function validateExtensionNames(label: string, raw: unknown): string[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new LoadError(`${label}: extensions must be a list of extension names`);
+  const names: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || item === '') throw new LoadError(`${label}: extensions must hold only non-empty extension names`);
+    if (names.includes(item)) throw new LoadError(`${label}: extensions names "${item}" twice`);
+    names.push(item);
+  }
+  return names;
+}
+
 function validateAgent(
   name: string,
   raw: unknown,
@@ -698,6 +720,8 @@ function validateAgent(
   if (typeof raw.timeout !== 'number' || !(raw.timeout > 0)) {
     throw new LoadError(`${label}: timeout must be a positive number of seconds`);
   }
+
+  const extensions = validateExtensionNames(label, raw.extensions);
 
   const parsed = agentSchema.safeParse(raw);
   if (!parsed.success) {
@@ -742,6 +766,7 @@ function validateAgent(
     ...(def.description !== undefined ? { description: def.description } : {}),
     skills,
     tools: def.tools,
+    extensions,
     timeout: def.timeout,
     ...(def.tier !== undefined ? { tier: def.tier } : {}),
     overrides,
@@ -781,6 +806,11 @@ function validateRouting(raw: unknown): Partial<RoutingSettings> {
   return { ...(raw.hook !== undefined ? { hook: raw.hook } : {}), ...(list !== undefined ? { genericAgents: list as string[] } : {}) };
 }
 
+/** The identity name of a definition: its entry name, or its name for a task record written before the entry name was kept. */
+export function entryNameOf(agent: Pick<AgentDefinition, 'name' | 'entryName'>): string {
+  return agent.entryName ?? agent.name;
+}
+
 /** Resolve one agent entry at a tier: the one named, else its own, else the default. */
 export function resolveAgent(catalog: AgentCatalog, name: string | undefined, options: ResolveOptions = {}): AgentDefinition {
   const entryName = name ?? GENERAL_AGENT;
@@ -799,12 +829,14 @@ export function resolveAgent(catalog: AgentCatalog, name: string | undefined, op
 
   return {
     name: options.tier !== undefined ? `${entryName}:${options.tier}` : entryName,
+    entryName,
     ...(entry.description !== undefined ? { description: entry.description } : {}),
     host: resolved.host,
     model: resolved.model,
     thinking: resolved.thinking,
     skills: entry.skills,
     tools: entry.tools,
+    extensions: entry.extensions,
     timeout: entry.timeout,
     parallel: catalog.limits.get(resolved.model) ?? null,
   };
