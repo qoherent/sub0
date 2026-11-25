@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_DESCRIPTION, MAX_LISTED_AGENTS, MAX_NAME, agentListText, type ListedAgent } from '../../src/config/agent-list.js';
 
-const agent = (name: string, description = 'does a thing', workspace?: 'shared' | 'worktree'): ListedAgent => ({
+const agent = (name: string, description = 'does a thing', workspace?: ListedAgent['workspace']): ListedAgent => ({
   name,
   description,
   ...(workspace !== undefined ? { workspace } : {}),
@@ -33,7 +33,7 @@ describe('agentListText', () => {
     const long = 'x'.repeat(300);
     const line = agentListText([agent('a', long)]).split('\n')[1]!;
     expect(line).toBe(`- a: ${'x'.repeat(MAX_DESCRIPTION - 1)}…`);
-    expect(agentListText([agent('a', 'y'.repeat(MAX_DESCRIPTION))])).toContain(`- a: ${'y'.repeat(MAX_DESCRIPTION)}\n`.trimEnd());
+    expect(agentListText([agent('a', 'y'.repeat(MAX_DESCRIPTION))])).toContain(`- a: ${'y'.repeat(MAX_DESCRIPTION)}`);
   });
 
   it('cuts a name over its bound, and folds whitespace in a name', () => {
@@ -68,7 +68,7 @@ describe('agentListText', () => {
   });
 
   it('lists a name alone when the description folds to nothing', () => {
-    expect(agentListText([agent('a', ' \n\t ')])).toContain('\n- a\n'.trimEnd());
+    expect(agentListText([agent('a', ' \n\t ')])).toContain('\n- a');
   });
 
   it('is bounded: the worst case for ten agents and the tail stays under 2 KB', () => {

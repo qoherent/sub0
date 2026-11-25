@@ -7,6 +7,9 @@ import { commitAll, git } from '../workspace/helpers.js';
 import { fakePi } from './fake-pi-api.js';
 import { FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, GLOBAL_MEDIUM_YAML, makeProject, manualPort, piKernel, tempDir, TIERED_YAML, until, useGlobalConfig } from '../helpers.js';
 
+/** The tiered project plus a `builder` agent whose default workspace is a worktree. */
+const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
+
 describe('pi extension', () => {
   it('registers subagent and starts a background child on the requested tier', async () => {
     const root = makeProject(TIERED_YAML);
@@ -26,7 +29,7 @@ describe('pi extension', () => {
 });
 
 describe('pi extension worktrees', () => {
-  const YAML = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
+  const YAML = WITH_BUILDER;
 
   async function setup() {
     const root = makeProject(YAML);
@@ -561,7 +564,6 @@ describe('pi subzero_continue and early end of a wait', () => {
 });
 
 describe('pi extension agent list', () => {
-  const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
 
   async function start(yaml: string) {
     const root = makeProject(yaml);

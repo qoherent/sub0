@@ -5,7 +5,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { configuredTierNames, describedAgents, LoadError, MissingAgentFileError, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, isWorkspace, WORKSPACES, type Workspace } from '../config/agent-config.js';
-import { agentListText } from '../config/agent-list.js';
+import { AGENT_PARAM_DESCRIPTION, agentListText } from '../config/agent-list.js';
 import { mapRequest } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { ChildRunState } from '../core/types.js';
@@ -36,7 +36,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        agent: { type: 'string', description: 'Name of an agent in .agents/subzero.yaml, listed in the description of this tool; none runs the general agent' },
+        agent: { type: 'string', description: AGENT_PARAM_DESCRIPTION },
         tier: { type: 'string', description: 'A model tier, medium or tier:medium; the tiers this server can run are listed in the description of this tool' },
         brief: { type: 'string', description: 'A self-contained brief; the child cannot see this conversation' },
         files: { type: 'array', items: { type: 'string' }, description: 'Paths the child should read' },
@@ -227,10 +227,11 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
       const root = service.projectRoot;
       if (root === undefined) return DELEGATE_DESCRIPTION;
       const tiers = routableTiers(root, service.supportedHosts());
-      const agents = agentListText(describedAgents(root));
+      const agentBlock = agentListText(describedAgents(root));
       const parts = [DELEGATE_DESCRIPTION];
       if (tiers.length > 0) parts.push(`Tiers you can pass as tier: ${tiers.map((t) => `${t.tier} → ${t.model} (host ${t.host})`).join('; ')}.`);
-      return agents === '' ? parts.join(' ') : `${parts.join(' ')}\n${agents}`;
+      const head = parts.join(' ');
+      return agentBlock === '' ? head : `${head}\n${agentBlock}`;
     } catch {
       return DELEGATE_DESCRIPTION;
     }

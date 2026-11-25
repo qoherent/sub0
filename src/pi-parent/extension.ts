@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
 import { configuredTierNames, describedAgents } from '../config/agent-config.js';
-import { agentListText } from '../config/agent-list.js';
+import { AGENT_PARAM_DESCRIPTION, agentListText } from '../config/agent-list.js';
 import { TIER_WORDS } from '../config/tier-words.js';
 import type { Kernel } from '../kernel/kernel.js';
 import type { DelegationService, TaskListing } from '../service/delegation-service.js';
@@ -167,7 +167,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     executionMode: 'parallel',
     prepareLoadout: () => ({ descriptions: { subagent: description } }),
     parameters: Type.Object({
-      task: Type.String(), agent: Type.Optional(Type.String({ description: 'Name of an agent in .agents/subzero.yaml, listed in the description of this tool; none runs the general agent' })), model: Type.Optional(Type.String()),
+      task: Type.String(), agent: Type.Optional(Type.String({ description: AGENT_PARAM_DESCRIPTION })), model: Type.Optional(Type.String()),
       async: Type.Optional(Type.Boolean()), files: Type.Optional(Type.Array(Type.String())),
       expected_output: Type.Optional(Type.String()), worktree: Type.Optional(Type.Boolean()),
       isolation: Type.Optional(Type.String()), context: Type.Optional(Type.String()),

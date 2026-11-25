@@ -78,9 +78,11 @@ function wakeDone(dataDir: string, root: string, session: string, key: string): 
   try { return JSON.parse(readFileSync(path.join(wakeFolder(dataDir, root, session, key), 'done'), 'utf8')); } catch { return undefined; }
 }
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The tiered project plus a `builder` agent whose default workspace is a worktree. */
+const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
 
 describe('ClaudeMcpServer workspace', () => {
-  const YAML = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
+  const YAML = WITH_BUILDER;
 
   /** A manual-port server whose project root is a git repository with one commit. */
   async function connectGit(sessionId = 'A') {
@@ -1045,7 +1047,6 @@ describe('ClaudeMcpServer continue, early end and wake markers by turn', () => {
 });
 
 describe('ClaudeMcpServer agent list', () => {
-  const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
   const STARTER_ONLY = TIERED_YAML.slice(0, TIERED_YAML.indexOf('  helper:\n'));
   const delegateTool = async (client: Awaited<ReturnType<typeof connect>>['client']) => (await client.listTools()).tools.find((t) => t.name === 'delegate')!;
 
