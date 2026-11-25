@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { completionNotice, describeContinueReply, describeTaskReply, formatAttachInvocation, formatElapsed, formatResult, statusFacts, stopNotice } from '../../src/service/status-text.js';
+import { completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatResult, listingStatus, statusFacts, stopNotice } from '../../src/service/status-text.js';
 
 describe('status text', () => {
   it('prints an attach invocation as environment assignments before the command, quoted for a shell', () => {
@@ -29,6 +29,37 @@ describe('status text', () => {
     const noted = formatResult({ ...base, workspace: { ...facts, changed: true, note: 'could not commit the changes of the worktree: locked' } });
     expect(noted).toContain('note: could not commit the changes of the worktree: locked');
     expect(noted).not.toMatch(/ · commit /);
+  });
+
+  it('R12: describes where a worktree is while its directory exists, and what became of it after', () => {
+    const worktree = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-aaaaaa', startCommit: 'a1' };
+    expect(describeWorkspace(worktree, true)).toBe('worktree /wt on subzero/sz-aaaaaa');
+    expect(describeWorkspace(worktree, false)).toMatch(/directory is missing \(\/wt\); branch subzero\/sz-aaaaaa holds the committed work/);
+    expect(describeWorkspace({ kind: 'worktree', removed: true }, false)).toMatch(/removed/);
+    expect(describeWorkspace({ kind: 'worktree', discarded: true }, false)).toBe('worktree discarded');
+    expect(describeWorkspace({ kind: 'worktree' }, false)).toBeUndefined();
+    expect(describeWorkspace({ kind: 'shared' }, true)).toBeUndefined();
+    expect(describeWorkspace(undefined, false)).toBeUndefined();
+  });
+
+  it('R12 and R17: a listing row and an abandoned task show the worktree, and a discard reply lists its steps or its refusal', () => {
+    const row = { taskId: 'sz-aaaaaa', agent: 'builder', status: 'abandoned' as const, createdAt: 'x', enqueuedAt: 'x', updatedAt: 'x', workspace: 'worktree /wt on subzero/sz-aaaaaa' };
+    expect(listingStatus(row)).toBe('abandoned · worktree /wt on subzero/sz-aaaaaa');
+    expect(listingStatus({ ...row, workspace: undefined })).toBe('abandoned');
+    expect(describeTaskReply({ kind: 'abandoned', taskId: 'sz-aaaaaa', workspace: 'worktree /wt on subzero/sz-aaaaaa' }, undefined, { collect: 'c', cancel: 'x' })).toMatch(
+      /abandoned: its owner process died, so it has no result; worktree \/wt on subzero\/sz-aaaaaa/,
+    );
+    expect(describeDiscardReply({ kind: 'discarded', taskId: 'sz-aaaaaa', steps: ['removed the worktree', 'deleted the branch subzero/sz-aaaaaa'] })).toBe(
+      'task: sz-aaaaaa · discarded: removed the worktree; deleted the branch subzero/sz-aaaaaa',
+    );
+    expect(describeDiscardReply({ kind: 'refused', taskId: 'sz-aaaaaa', reason: 'pass force' })).toBe('task: sz-aaaaaa · not discarded: pass force');
+  });
+
+  it('R16: the completion notice of a worktree task names its branch, commit and path, and says nothing of a removed one', () => {
+    const facts = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-aaaaaa', startCommit: 'a1', commit: 'e4f5' };
+    expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await', undefined, undefined, facts)).toContain('Its work is on branch subzero/sz-aaaaaa at commit e4f5, in /wt.');
+    expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await', undefined, undefined, { ...facts, removed: true })).not.toContain('Its work is on');
+    expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await')).not.toContain('Its work is on');
   });
 
   it('prints no workspace line for a shared task', () => {

@@ -4,7 +4,7 @@
 // or a person whether a child has started, and every result text, comes through
 // here, so that no front end imports another front end for it.
 import type { StarterResult } from '../config/agent-config.js';
-import { isUnavailable, type AttachInvocation, type DomainEvent, type Measure, type Result, type SessionUsage, type WorkspaceFacts } from '../core/types.js';
+import { isUnavailable, type AttachInvocation, type DomainEvent, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
 import type { CollectReply, ContinueReply, DelegateReply, TaskListing } from './delegation-service.js';
 
 /** The running or queued status a collect reply ends in, or undefined when none of its turns is unsettled. */
@@ -45,7 +45,9 @@ function describeReply(reply: DelegateReply | CollectReply, view: { agent: strin
   if (reply.kind === 'delivered') return `task: ${reply.taskId} · turn ${reply.turn} already reached you (${reply.status}); read it again with ${tools.read ?? tools.collect}`;
   const id = `task: ${reply.taskId}`;
   const lead = view !== undefined ? `${id} · ${view.agent}` : id;
-  if (reply.kind === 'abandoned') return `${lead} · abandoned: its owner process died, so it has no result`;
+  if (reply.kind === 'abandoned') {
+    return `${lead} · abandoned: its owner process died, so it has no result${reply.workspace !== undefined ? `; ${reply.workspace}` : ''}`;
+  }
   if (reply.kind === 'not_found') return `${id} · no such task`;
   const line = reply.kind === 'started' || reply.kind === 'running'
     ? formatStatusLine({ state: 'running', startedAt: reply.startedAt }, now)
@@ -120,6 +122,27 @@ function shellWord(word: string): string {
 export function formatAttachInvocation(invocation: AttachInvocation): string {
   const assignments = Object.entries(invocation.env).map(([name, value]) => `${name}=${shellWord(value)}`);
   return [...assignments, ...invocation.command.map(shellWord)].join(' ');
+}
+
+/**
+ * Where the worktree of a task is, for a listing or a status: its path and branch while the directory exists, and
+ * what became of it otherwise. Nothing for a shared task or a worktree that was never prepared.
+ */
+export function describeWorkspace(workspace: WorkspaceRecord | undefined, directoryExists: boolean): string | undefined {
+  if (workspace === undefined || workspace.kind !== 'worktree') return undefined;
+  if (workspace.discarded === true) return 'worktree discarded';
+  if (workspace.removed === true) return 'worktree removed (nothing changed)';
+  if (workspace.path === undefined || workspace.branch === undefined) return undefined;
+  return directoryExists
+    ? `worktree ${workspace.path} on ${workspace.branch}`
+    : `worktree directory is missing (${workspace.path}); branch ${workspace.branch} holds the committed work`;
+}
+
+/** What `discard` answers: the steps it took, or why it took none. */
+export function describeDiscardReply(reply: { kind: 'discarded'; taskId: string; steps: string[] } | { kind: 'refused'; taskId: string; reason: string }): string {
+  return reply.kind === 'discarded'
+    ? `task: ${reply.taskId} · discarded: ${reply.steps.join('; ')}`
+    : `task: ${reply.taskId} · not discarded: ${reply.reason}`;
 }
 
 /** What a worktree task tells its parent: where its work is, and what the workspace did with it. */
@@ -197,12 +220,24 @@ export function withNotice(text: string, notice: string | undefined): string {
 
 /** The row of a listing: queued or running by its status line, anything else by its stored status. */
 export function listingStatus(t: TaskListing, now = Date.now()): string {
-  return t.status === 'running' ? formatStatusLine(statusFacts(t), now) : t.status;
+  const status = t.status === 'running' ? formatStatusLine(statusFacts(t), now) : t.status;
+  return t.workspace !== undefined ? `${status} · ${t.workspace}` : status;
 }
 
-export function completionNotice(taskId: string, status: string, live: TaskListing[], collectTool: string, turn?: number, now = Date.now()): string {
+export function completionNotice(
+  taskId: string,
+  status: string,
+  live: TaskListing[],
+  collectTool: string,
+  turn?: number,
+  now = Date.now(),
+  workspace?: WorkspaceFacts,
+): string {
   const named = turn !== undefined && turn >= 2 ? `task ${taskId} turn ${turn}` : `task ${taskId}`;
   const lines = [`${named} ${status}; collect its result with ${collectTool}.`];
+  if (workspace !== undefined && workspace.removed !== true) {
+    lines.push(`Its work is on branch ${workspace.branch}${workspace.commit !== undefined ? ` at commit ${workspace.commit}` : ''}, in ${workspace.path}.`);
+  }
   if (live.length > 0) {
     lines.push('Still running:');
     for (const task of live) lines.push(`- ${task.taskId} · ${task.agent} · ${listingStatus(task, now)}`);

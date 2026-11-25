@@ -1,5 +1,6 @@
 // @sigil implements design/delegation-service.sigil DelegationService
 
+import { existsSync } from 'node:fs';
 import {
   FALLBACK_AGENT,
   DEFAULT_TIER,
@@ -13,12 +14,14 @@ import {
   type AgentCatalog,
   type AgentDefinition,
   type RootSources,
+  type Workspace,
 } from '../config/agent-config.js';
 import { Task, TaskCore, type Turn } from '../core/task-core.js';
-import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result } from '../core/types.js';
+import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result, type WorkspaceRecord } from '../core/types.js';
+import { Worktrees } from '../workspace/worktree.js';
 import type { Kernel } from '../kernel/kernel.js';
 import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
-import { completionNotice, formatResult, formatStatusLine, statusFacts, stopNotice } from './status-text.js';
+import { completionNotice, describeWorkspace, formatResult, formatStatusLine, statusFacts, stopNotice } from './status-text.js';
 
 /** The request of a front end. */
 export interface Delegation {
@@ -34,8 +37,21 @@ export interface Delegation {
    * front end knows from how it returns a result; none tells the child no size.
    */
   replyBudgetChars?: number;
+  /** Where the child works, which overrides the agent's own setting in either direction; none leaves it to the agent. */
+  workspace?: Workspace;
   parentSessionId?: string;
 }
+
+/** The request of a front end to remove the worktree and branch of a task. */
+export interface Discard {
+  taskId: string;
+  /** Without force, unmerged commits and uncommitted changes are refused. */
+  force?: boolean;
+  /** The conversation of a parent that asks; it reaches only its own tasks. None, as on the command line, reaches any task. */
+  parentSessionId?: string;
+}
+
+export type DiscardReply = { kind: 'discarded'; taskId: string; steps: string[] } | { kind: 'refused'; taskId: string; reason: string };
 
 export class EmptyBriefError extends Error {
   readonly code = 'empty_brief';
@@ -122,7 +138,7 @@ export type CollectReply =
   | { kind: 'delivered'; taskId: string; turn: number; status: Result['status'] }
   | { kind: 'running'; taskId: string; startedAt: string }
   | ({ kind: 'queued' } & QueuedStatus)
-  | { kind: 'abandoned'; taskId: string }
+  | { kind: 'abandoned'; taskId: string; workspace?: string }
   | { kind: 'other_process'; taskId: string; model?: string; enqueuedAt: string; startedAt?: string }
   | { kind: 'not_found'; taskId: string };
 
@@ -131,6 +147,8 @@ export interface TaskListing extends TaskView {
   queuePlace?: number;
   model?: string;
   tier?: string;
+  /** Where its worktree is, or what became of it; none for a shared task. */
+  workspace?: string;
 }
 
 export interface DelegationServiceOptions extends RootSources {
@@ -144,6 +162,23 @@ interface Connected {
   projectRoot: string;
   store: TaskStore;
   core: TaskCore;
+  worktrees: Worktrees;
+}
+
+/** What a delegate reply says about a worktree task, which cannot yet know whether the root has uncommitted changes. */
+const WORKTREE_NOTICE = 'workspace: worktree; the child starts from the HEAD of the project root without its uncommitted changes';
+
+/**
+ * Why a task cannot be attached because its working directory is gone, or undefined when it can. A worktree
+ * directory that was removed, deleted or discarded is named, since the command would fail at spawn without a reason.
+ */
+export function attachDirectoryProblem(taskId: string, workspace: WorkspaceRecord | undefined, cwd: string): string | undefined {
+  if (existsSync(cwd)) return undefined;
+  if (workspace?.kind === 'worktree') {
+    const why = workspace.discarded === true ? 'was discarded' : 'is missing';
+    return `the worktree directory of task ${taskId} ${why} (${cwd}); continue the task to create it again`;
+  }
+  return `the working directory of task ${taskId} is missing (${cwd})`;
 }
 
 /** Render the files, the expected output and the reply size after the brief text, into one brief. */
@@ -323,8 +358,9 @@ export class DelegationService {
         if (root instanceof UnresolvedRootError) throw root;
         const store = new TaskStore(root, { warn: this.warn, ...this.options.store });
         store.sweep();
-        const core = new TaskCore({ projectRoot: root, store, warn: this.warn, onTurnOpened: (task, turn) => this.adoptAutoTurn(task, turn) });
-        this.connected = { projectRoot: root, store, core };
+        const worktrees = new Worktrees({ projectRoot: root, storeFolder: store.storeFolder });
+        const core = new TaskCore({ projectRoot: root, store, workspace: worktrees, warn: this.warn, onTurnOpened: (task, turn) => this.adoptAutoTurn(task, turn) });
+        this.connected = { projectRoot: root, store, core, worktrees };
         return this.connected;
       })();
       this.starting.catch(() => (this.starting = null));
@@ -398,9 +434,11 @@ export class DelegationService {
     const { agent, notice, tier } = this.chooseAgent(projectRoot, delegation);
     const port = this.options.kernel.childPort(agent.host);
 
+    const workspace = delegation.workspace ?? agent.workspace ?? 'shared';
     const task = core.start({
       agent,
       port,
+      workspace,
       childHostOptionsSource: this.childHostOptionsSource(agent.host),
       tier,
       brief: renderBrief(delegation),
@@ -409,8 +447,9 @@ export class DelegationService {
     const turn = task.latest;
     this.attachTurn(task, turn, options, agent.parallel, delegation.parentSessionId);
 
+    const notices = [notice, workspace === 'worktree' ? WORKTREE_NOTICE : undefined].filter((text): text is string => text !== undefined);
     const flags = {
-      ...(notice !== undefined ? { notice } : {}),
+      ...(notices.length > 0 ? { notice: notices.join('; ') } : {}),
       ...(delegation.parentSessionId === undefined ? { continuable: false as const } : {}),
     };
     const withFlags = <T extends DelegateReply>(reply: T): T => ({ ...reply, ...flags });
@@ -600,6 +639,7 @@ export class DelegationService {
     if (record === null) throw new Error(`no task ${taskId}`);
     if (record.parentSessionId === undefined) return refuse('this conversation could not be identified: the task has no conversation recorded');
     if (record.parentSessionId !== parentSessionId) return refuse('this task belongs to another conversation', this.undeliveredStatus(record));
+    if (record.task?.workspace?.discarded === true) return refuse('its worktree was discarded, so the task takes no more turns', this.undeliveredStatus(record));
 
     let task = this.registry.get(taskId);
     if (task === undefined) {
@@ -730,7 +770,10 @@ export class DelegationService {
       const reply = this.liveReply(live);
       return reply.kind === 'started' ? { kind: 'running', taskId, startedAt: reply.startedAt } : reply;
     }
-    if (record.status === 'abandoned') return { kind: 'abandoned', taskId };
+    if (record.status === 'abandoned') {
+      const workspace = this.workspaceText(record.task?.workspace);
+      return { kind: 'abandoned', taskId, ...(workspace !== undefined ? { workspace } : {}) };
+    }
     return {
       kind: 'other_process',
       taskId,
@@ -826,7 +869,8 @@ export class DelegationService {
     return store.list(parentSessionId).map((view) => {
       const live = this.registry.get(view.taskId);
       const place = live !== undefined ? this.limiter.place(live.latest) : null;
-      return place !== null ? { ...view, queuePlace: place } : view;
+      const workspace = this.workspaceText(store.readTaskJson(view.taskId)?.workspace);
+      return { ...view, ...(place !== null ? { queuePlace: place } : {}), ...(workspace !== undefined ? { workspace } : {}) };
     });
   }
 
@@ -847,6 +891,8 @@ export class DelegationService {
     if (record.status === 'running') return { kind: 'error', message: `task ${taskId} is still running; wait until it ends before attaching` };
     const spec = record.task?.launchSpec;
     if (!spec) return { kind: 'error', message: `no launch spec was recorded for task ${taskId}` };
+    const missing = attachDirectoryProblem(taskId, record.task?.workspace, spec.cwd);
+    if (missing !== undefined) return { kind: 'error', message: missing };
     const host = record.task?.agent.host ?? '(not recorded)';
     try {
       const attach = this.options.kernel.attachCommand(host);
@@ -858,9 +904,44 @@ export class DelegationService {
     }
   }
 
+  /** The path and branch of a task's worktree, or what became of it, as a listing shows them. */
+  private workspaceText(workspace: WorkspaceRecord | undefined): string | undefined {
+    return describeWorkspace(workspace, workspace?.path !== undefined && existsSync(workspace.path));
+  }
+
+  /**
+   * Remove the worktree and branch of a settled worktree task. A running task, a task of another conversation
+   * and, without force, unmerged commits or uncommitted changes are refused. It runs on the queue of its task,
+   * so it never overlaps a continuation.
+   */
+  async discard(request: Discard): Promise<DiscardReply> {
+    const { taskId, parentSessionId } = request;
+    const { store, worktrees } = await this.connect();
+    return this.serial(taskId, async () => {
+      const refuse = (reason: string): DiscardReply => ({ kind: 'refused', taskId, reason });
+      store.sweep();
+      const record = store.readTask(taskId);
+      if (record === null) return refuse(`no such task ${taskId}`);
+      if (parentSessionId !== undefined && record.parentSessionId !== parentSessionId) return refuse('this task belongs to another conversation');
+      if (record.task?.workspace?.kind !== 'worktree') return refuse(`task ${taskId} has no worktree`);
+      if (record.status === 'running') {
+        return refuse(`task ${taskId} is still running (queued, or running in this or another process); wait for it to end, or cancel it, first`);
+      }
+      const report = await worktrees.discard(taskId, request.force === true ? { force: true } : {});
+      if (!report.ok) return refuse(report.refused ?? report.steps.join('; '));
+      const discarded: WorkspaceRecord = { kind: 'worktree', discarded: true };
+      const live = this.registry.get(taskId);
+      if (live !== undefined) live.recordWorkspace(discarded);
+      else store.writeWorkspace(taskId, discarded);
+      return { kind: 'discarded', taskId, steps: report.steps };
+    });
+  }
+
   async notice(taskId: string, status: Result['status'], parentSessionId: string, collectTool: string, turn?: number): Promise<string> {
     if (status === 'cancelled') return stopNotice(taskId);
-    return completionNotice(taskId, status, (await this.listLiveSession(parentSessionId)).filter((task) => task.taskId !== taskId), collectTool, turn);
+    const { store } = await this.connect();
+    const workspace = store.readTask(taskId)?.result?.workspace;
+    return completionNotice(taskId, status, (await this.listLiveSession(parentSessionId)).filter((task) => task.taskId !== taskId), collectTool, turn, undefined, workspace);
   }
 
   /**
