@@ -559,3 +559,53 @@ describe('pi subzero_continue and early end of a wait', () => {
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 });
+
+describe('pi extension agent list', () => {
+  const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
+
+  async function start(yaml: string) {
+    const root = makeProject(yaml);
+    const { port } = manualPort();
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const subagent = fake.tools.get('subagent')!;
+    return { root, fake, subagent, text: () => subagent.prepareLoadout?.({} as any)?.descriptions?.subagent as string };
+  }
+
+  it('covers AE1: lists each defined agent after the tier phrases, marks the worktree one and leaves out general and fallback', async () => {
+    const { text } = await start(WITH_BUILDER);
+    const description = text();
+    expect(description).toMatch(/cheapest capable \(small\).*model: "small"/);
+    expect(description).toContain('Agents you can pass as agent:');
+    expect(description).toContain('- builder (worktree): builds in a worktree');
+    expect(description).toContain('- reviewer: A reviewer with its own model for large');
+    expect(description).toMatch(/\(worktree\) means the agent runs in its own git worktree/);
+    expect(description).not.toMatch(/^- (general|fallback)\b/m);
+    expect(description.indexOf('model: "small"')).toBeLessThan(description.indexOf('Agents you can pass as agent:'));
+  });
+
+  it('covers AE4: lists no agents for a file with only the starter entries, and keeps the base text for a switched-off project', async () => {
+    const starterOnly = TIERED_YAML.slice(0, TIERED_YAML.indexOf('  helper:\n'));
+    expect((await start(starterOnly)).text()).not.toMatch(/Agents you can pass/);
+    const off = (await start('enabled: false\n')).text();
+    expect(off).toMatch(/^Delegate an isolated task\./);
+    expect(off).not.toMatch(/Agents you can pass|model: "/);
+  });
+
+  it('covers AE5: shows an agent added to the file from the next session start', async () => {
+    const { root, fake, text } = await start(WITH_BUILDER);
+    expect(text()).not.toContain('- scout:');
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), WITH_BUILDER.replace(/^agents:\n/m, 'agents:\n  scout:\n    description: Scouts the repository\n    tools: [read]\n    timeout: 30\n'));
+    // A hand edit shows in the description when the session starts again, as the tiers do.
+    expect(text()).not.toContain('- scout:');
+    await fake.emit('session_start');
+    expect(text()).toContain('- scout: Scouts the repository');
+  });
+
+  it('points the agent field at the list', async () => {
+    const { subagent } = await start(WITH_BUILDER);
+    const agent = (subagent.parameters as any).properties.agent;
+    expect(agent.description).toMatch(/listed in the description of this tool/);
+  });
+});

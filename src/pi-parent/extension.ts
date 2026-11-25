@@ -2,7 +2,8 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
-import { configuredTierNames } from '../config/agent-config.js';
+import { configuredTierNames, describedAgents } from '../config/agent-config.js';
+import { agentListText } from '../config/agent-list.js';
 import { TIER_WORDS } from '../config/tier-words.js';
 import type { Kernel } from '../kernel/kernel.js';
 import type { DelegationService, TaskListing } from '../service/delegation-service.js';
@@ -24,14 +25,19 @@ const USAGE = `Usage: /subzero [attach <id> | cancel [id] | discard <id> [--forc
 const CONTINUE_HINT = 'When the user gives information that a running or finished task needs, subzero_continue sends that task a follow-up message, written self-contained like a brief.';
 const BASE_DESCRIPTION = `Delegate an isolated task. Await background tasks with subzero_await before using their results. ${CONTINUE_HINT}`;
 
-/** The `subagent` description: each tier phrase, configured or not, from the project's agent file. */
-function tierDescription(root: string): string {
+/**
+ * The `subagent` description: each tier phrase, configured or not, then the agents the project's agent file
+ * defines. A file that does not load gives the base text alone, with neither.
+ */
+function subagentDescription(root: string): string {
   try {
     const tiers = configuredTierNames(root);
+    const agents = agentListText(describedAgents(root));
     return [BASE_DESCRIPTION,
       ...TIER_WORDS.map(({ tier, phrase }) => tiers.includes(tier)
         ? `${phrase} (${tier}): pass model: "${tier}".`
         : `${phrase} (${tier}): not configured, omit model.`),
+      ...(agents === '' ? [] : [agents]),
     ].join('\n');
   } catch {
     return BASE_DESCRIPTION;
@@ -125,7 +131,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         if (report !== undefined) sendReloadReport(pi, report);
       } catch { /* A report that cannot be built must not stop the session from starting. */ }
     }
-    description = tierDescription(ctx.cwd);
+    description = subagentDescription(ctx.cwd);
     pi.setActiveTools(pi.getActiveTools());
     warning = clashWarning(pi, ownFile);
     if (warning) {
@@ -161,7 +167,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     executionMode: 'parallel',
     prepareLoadout: () => ({ descriptions: { subagent: description } }),
     parameters: Type.Object({
-      task: Type.String(), agent: Type.Optional(Type.String()), model: Type.Optional(Type.String()),
+      task: Type.String(), agent: Type.Optional(Type.String({ description: 'Name of an agent in .agents/subzero.yaml, listed in the description of this tool; none runs the general agent' })), model: Type.Optional(Type.String()),
       async: Type.Optional(Type.Boolean()), files: Type.Optional(Type.Array(Type.String())),
       expected_output: Type.Optional(Type.String()), worktree: Type.Optional(Type.Boolean()),
       isolation: Type.Optional(Type.String()), context: Type.Optional(Type.String()),
@@ -341,7 +347,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       return svc.projectRoot ?? projectRoot;
     },
     refreshTierText: () => {
-      description = tierDescription(projectRoot);
+      description = subagentDescription(projectRoot);
       pi.setActiveTools(pi.getActiveTools());
     },
   });
