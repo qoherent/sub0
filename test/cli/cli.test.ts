@@ -1,12 +1,14 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runCli } from '../../src/cli/cli.js';
 import { getAgent } from '../../src/config/agent-config.js';
 import { unavailableUsage } from '../../src/core/types.js';
 import { Kernel } from '../../src/kernel/kernel.js';
+import { DelegationService } from '../../src/service/delegation-service.js';
 import { TaskStore } from '../../src/store/task-store.js';
-import { DEFAULT_YAML, FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, makeProject, piKernel, tempDir } from '../helpers.js';
+import { git } from '../workspace/helpers.js';
+import { DEFAULT_YAML, FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, makeProject, manualPort, piKernel, tempDir, until } from '../helpers.js';
 
 function cli(root: string, scenario: Record<string, unknown> = {}) {
   const fake = fakePiEnv(scenario);
@@ -484,5 +486,85 @@ writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NA
       expect(await run('show', 'sz-settle')).toBe(1);
       expect(err.at(-1)).toMatch(/"pi".*supported hosts: \(none\)/);
     });
+  });
+});
+
+describe('Cli worktrees', () => {
+  const YAML =
+    DEFAULT_YAML +
+    `  builder:
+    description: Builds in a worktree of its own
+    tools: [read, write]
+    timeout: 30
+    workspace: worktree
+`;
+
+  /** A git project root with one commit, and a worktree task of the builder agent settled on a manual port. */
+  async function builtTask(options: { directory?: boolean } = {}) {
+    const root = makeProject(YAML);
+    git(root, 'init', '-q', '-b', 'main');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'init');
+    const { port, started } = manualPort();
+    const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, warn: () => {}, kernel: kernelWithPort(port) });
+    const reply = await service.delegate({ agent: 'builder', briefText: 'build', parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected a live task');
+    await until(() => started.length === 1);
+    const run = started[0]!;
+    const working = run.request.workingDirectory!;
+    run.emit({ kind: 'run_started', launchSpec: { command: ['pi', '--mode', 'rpc', '--session-id', reply.taskId], cwd: working, envNames: [], version: '1', skillFolders: [], thinkingLevel: 'low' } });
+    run.emit({ kind: 'prompt_sent' });
+    writeFileSync(path.join(working, 'out.txt'), 'built\n');
+    run.settle();
+    await service.waitFor(reply.taskId, 5000);
+    if (options.directory === false) rmSync(path.join(root, '.agents', 'subzero', 'worktrees', reply.taskId), { recursive: true, force: true });
+    return { root, taskId: reply.taskId, working };
+  }
+
+  it('prints the workspace of a worktree task that changed nothing, and lists discard in the usage', async () => {
+    const root = makeProject(YAML);
+    git(root, 'init', '-q', '-b', 'main');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'init');
+    const { run, out, err } = cli(root);
+    expect(await run('run', '--agent', 'builder', 'go')).toBe(0);
+    expect(out.join('\n')).toContain('workspace: nothing changed, so the worktree and its branch were removed');
+    expect(await run('nonsense')).toBe(2);
+    expect(err.join('\n')).toMatch(/subzero discard <task id> \[--force\]/);
+  });
+
+  it('AE7: subzero discard refuses unmerged commits and names them, and --force removes the worktree and branch', async () => {
+    const { root, taskId, working } = await builtTask();
+    const { run, out, err } = cli(root);
+    expect(await run('discard', taskId)).toBe(1);
+    expect(err.join('\n')).toMatch(/1 commit.*force/);
+    expect(existsSync(working)).toBe(true);
+    expect(await run('discard', taskId, '--force')).toBe(0);
+    expect(out.join('\n')).toMatch(/discarded/);
+    expect(existsSync(working)).toBe(false);
+    expect(git(root, 'branch', '--list', `subzero/${taskId}`)).toBe('');
+  });
+
+  it('subzero discard of a merged branch needs no force, reaches a task of any conversation, and rejects an unknown id', async () => {
+    const { root, taskId } = await builtTask();
+    git(root, 'merge', '-q', '--ff-only', `subzero/${taskId}`);
+    const { run, err } = cli(root);
+    expect(await run('discard', taskId)).toBe(0);
+    expect(await run('discard', 'sz-nosuch')).toBe(1);
+    expect(err.join('\n')).toMatch(/no such task/);
+    expect(await run('discard')).toBe(2);
+  });
+
+  it('AE12: subzero attach for a worktree task whose directory is gone fails naming the path, and otherwise runs in the worktree with the shared root', async () => {
+    const gone = await builtTask({ directory: false });
+    const lost = cli(gone.root);
+    expect(await lost.run('attach', gone.taskId)).toBe(1);
+    expect(lost.err.join('\n')).toContain(gone.working);
+
+    const { root, taskId, working } = await builtTask();
+    const { run, out } = cli(root);
+    expect(await run('attach', taskId)).toBe(0);
+    expect(out.join('\n')).toContain(`SUBZERO_PROJECT_ROOT=${root}`);
+    expect(out.join('\n')).not.toContain(`SUBZERO_PROJECT_ROOT=${working}`);
   });
 });

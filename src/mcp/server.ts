@@ -4,13 +4,13 @@
 // names them mcp__plugin_subzero_subzero__<tool>.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { configuredTierNames, LoadError, MissingAgentFileError, routableTiers, TierError, UnknownAgentError, UnresolvedRootError } from '../config/agent-config.js';
+import { configuredTierNames, LoadError, MissingAgentFileError, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, type Workspace } from '../config/agent-config.js';
 import { mapRequest } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { ChildRunState } from '../core/types.js';
 import { UnsupportedHostError } from '../kernel/kernel.js';
 import { EmptyBriefError, type DelegationService } from '../service/delegation-service.js';
-import { describeContinueReply, pendingOf } from '../service/status-text.js';
+import { describeContinueReply, describeDiscardReply, pendingOf } from '../service/status-text.js';
 import { deliveredTurns, describeReply, formatAwaitWithShown, formatListing, MCP_TOOL_NAMES, REPLY_BUDGET_CHARS } from './format.js';
 import { readCallMarker, readPromptMarker } from './parent-session.js';
 import { ProgressReporter, type ProgressOptions } from './progress.js';
@@ -40,6 +40,12 @@ const TOOLS = [
         brief: { type: 'string', description: 'A self-contained brief; the child cannot see this conversation' },
         files: { type: 'array', items: { type: 'string' }, description: 'Paths the child should read' },
         expected_output: { type: 'string', description: 'What the result should contain' },
+        workspace: {
+          type: 'string',
+          enum: ['shared', 'worktree'],
+          description:
+            'Where the child works: shared is the project root, worktree is a git worktree of its own on a branch subzero/<task id>, so parallel writers do not overwrite each other. It starts from the HEAD of the project root without its uncommitted changes, and its work is committed to the branch when it ends. Overrides the agent\'s own setting; none uses it.',
+        },
         wait: { type: 'boolean', description: 'Wait for the result; defaults to false, which runs it in the background' },
       },
       required: ['brief'],
@@ -84,6 +90,19 @@ const TOOLS = [
     name: 'cancel',
     description: 'Cancel one task, or all tasks of this session when no task is given.',
     inputSchema: { type: 'object', properties: { task: { type: 'string' } } },
+  },
+  {
+    name: 'discard',
+    description:
+      'Remove the worktree and branch of a finished worktree task of this conversation. It refuses a running task, a branch whose commits the HEAD of the project root does not reach (a squash or rebase merge is not seen as merged) and a worktree with uncommitted changes, unless force is true. Force loses those commits and changes for good.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'The task id' },
+        force: { type: 'boolean', description: 'Discard even though unmerged commits or uncommitted changes would be lost' },
+      },
+      required: ['task'],
+    },
   },
 ];
 
@@ -234,6 +253,8 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
           const tier = stringArg(args, 'tier');
           const files = Array.isArray(args.files) ? args.files.filter((f): f is string => typeof f === 'string') : undefined;
           const expectedOutput = stringArg(args, 'expected_output');
+          const workspace: Workspace | undefined = args.workspace === 'shared' || args.workspace === 'worktree' ? args.workspace : undefined;
+          if (args.workspace !== undefined && workspace === undefined) return text('workspace must be shared or worktree', true);
           const wait = options.nonInteractive === true || args.wait === true ||
             (options.wakeDataDir !== undefined && currentSession === undefined);
           // Connect first, so the parent session id is read for the resolved root.
@@ -265,6 +286,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
             briefText: brief,
             ...(files !== undefined ? { files } : {}),
             ...(expectedOutput !== undefined ? { expectedOutput } : {}),
+            ...(workspace !== undefined ? { workspace } : {}),
             replyBudgetChars: REPLY_BUDGET_CHARS,
             ...(parentSessionId !== undefined ? { parentSessionId } : {}),
           };
@@ -435,6 +457,15 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
               : text(`${cancelled.count} tasks cancelled${cancelled.count ? `: ${cancelled.taskIds.join(', ')}` : ''}`);
           }
           return text(describeReply(await service.cancel(task)));
+        }
+
+        case 'discard': {
+          const task = stringArg(args, 'task');
+          if (task === undefined) return text('discard needs a task id', true);
+          if (currentSession === undefined) return text('this conversation could not be identified, so no task was discarded', true);
+          await service.start();
+          const reply = await service.discard({ taskId: task, ...(args.force === true ? { force: true } : {}), parentSessionId: currentSession });
+          return text(describeDiscardReply(reply), reply.kind === 'refused');
         }
 
         default:

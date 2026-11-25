@@ -30,9 +30,10 @@ import {
 import type { Change, SetupScope } from '../config/agent-setup.js';
 import { isTaskId } from '../core/ids.js';
 import { UnsupportedHostError } from '../kernel/kernel.js';
-import { DelegationService, EmptyBriefError, type DelegationServiceOptions } from '../service/delegation-service.js';
+import { attachDirectoryProblem, DelegationService, EmptyBriefError, type DelegationServiceOptions } from '../service/delegation-service.js';
 import { isSetupError, parseStarterOptions, SetupService, setupRefusalBody, type ModelCheckInput } from '../service/setup-service.js';
 import {
+  describeDiscardReply,
   describeEvent,
   formatAttachInvocation,
   formatResult,
@@ -60,6 +61,7 @@ const USAGE = `usage:
   subzero run [--agent <agent>] <brief...>
   subzero tasks
   subzero attach <task id>
+  subzero discard <task id> [--force]
   subzero show <task id> [-o <file.html>]
 thinking levels: ${THINKING_LEVELS.join(', ')}; a model and its level split at the last colon`;
 
@@ -100,6 +102,8 @@ export async function runCli(argv: string[], io: CliIo, options: CliOptions): Pr
         return await tasks(service, io);
       case 'attach':
         return await attach(service, rest, io, options);
+      case 'discard':
+        return await discard(service, rest, io);
       case 'show':
         return await show(service, rest, io, options);
       default:
@@ -392,6 +396,20 @@ function taskArg(args: string[], io: CliIo): string | null {
   return id;
 }
 
+/** Remove the worktree and branch of a settled worktree task; --force loses unmerged commits and uncommitted changes. */
+async function discard(service: DelegationService, args: string[], io: CliIo): Promise<number> {
+  const force = args.includes('--force');
+  const id = taskArg(args.filter((arg) => arg !== '--force'), io);
+  if (id === null) return 2;
+  const reply = await service.discard({ taskId: id, ...(force ? { force: true } : {}) });
+  if (reply.kind === 'refused') {
+    io.err(`subzero: ${reply.reason}`);
+    return 1;
+  }
+  io.out(describeDiscardReply(reply));
+  return 0;
+}
+
 async function attach(
   service: DelegationService,
   args: string[],
@@ -415,6 +433,11 @@ async function attach(
   const spec = record.task?.launchSpec;
   if (spec === undefined) {
     io.err(`subzero: no launch spec was recorded for task ${id}, so it cannot be attached`);
+    return 1;
+  }
+  const missing = attachDirectoryProblem(id, record.task?.workspace, spec.cwd);
+  if (missing !== undefined) {
+    io.err(`subzero: ${missing}`);
     return 1;
   }
   const host = recordedHost(record.task?.agent);
@@ -458,7 +481,10 @@ async function show(
     io.err(`subzero: no task ${id}`);
     return 1;
   }
-  if (record.status === 'abandoned') io.out(`task ${id} was abandoned: its owner process died, so it has no result.`);
+  if (record.status === 'abandoned') {
+    const workspace = (await service.list()).find((task) => task.taskId === id)?.workspace;
+    io.out(`task ${id} was abandoned: its owner process died, so it has no result${workspace !== undefined ? `; ${workspace}` : ''}.`);
+  }
 
   const sessionFile = record.sessionFile;
   if (sessionFile === undefined) {
