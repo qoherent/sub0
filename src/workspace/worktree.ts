@@ -121,12 +121,15 @@ export class Worktrees {
       }
       mkdirSync(path.dirname(wt), { recursive: true });
       const hadBranch = await this.hasBranch(branch);
-      createdWorktree = true;
+      // A directory that was already there is not ours to delete if the add fails.
+      const existedBefore = existsSync(wt);
+      createdWorktree = !existedBefore;
       createdBranch = !hadBranch;
       const added = hadBranch
         ? await this.git(root.top, ['worktree', 'add', wt, branch])
         : await this.git(root.top, ['worktree', 'add', '-b', branch, wt, root.head]);
       if (added.code !== 0) throw this.creationFailure(added);
+      createdWorktree = true;
       if (!hadBranch) startCommit = root.head;
       if (signal?.aborted) throw aborted();
       await this.lock(taskId, wt);
@@ -134,6 +137,7 @@ export class Worktrees {
       return this.prepared(root, wt, branch, startCommit);
     } catch (err) {
       if (createdWorktree) await this.removeWithBranch(root.top, wt, createdBranch ? branch : undefined);
+      else if (createdBranch) await this.git(root.top, ['branch', '-D', branch]);
       throw err;
     }
   }
@@ -165,6 +169,15 @@ export class Worktrees {
       };
     }
     const status = await this.git(wt, ['status', '--porcelain']);
+    if (status.code !== 0) {
+      // A failed status says nothing about the tree, so it must not read as clean and lead to its removal.
+      await this.unlock(wt);
+      return {
+        changed: true,
+        removed: false,
+        note: `could not read the status of the worktree (${firstLine(status.stderr)}), so nothing was committed`,
+      };
+    }
     const dirty = status.stdout.trim() !== '';
     let note: string | undefined;
     if (dirty) {
@@ -182,13 +195,21 @@ export class Worktrees {
       if (committed.code !== 0) note = `could not commit the changes of the worktree: ${firstLine(committed.stderr)}`;
     }
     const tip = await this.tip(wt, 'HEAD');
-    const changed = dirty || (tip !== undefined && tip !== startCommit);
+    if (tip === undefined) {
+      await this.unlock(wt);
+      return {
+        changed: true,
+        removed: false,
+        note: note ?? 'could not read the tip of the worktree, so nothing was recorded and the worktree was kept',
+      };
+    }
+    const changed = dirty || tip !== startCommit;
     if (!changed) {
       await this.removeWithBranch(root.top, wt, branch);
       return { changed: false, removed: true };
     }
     await this.unlock(wt);
-    return { ...(note === undefined && tip !== undefined ? { commit: tip } : {}), changed: true, removed: false, ...(note !== undefined ? { note } : {}) };
+    return { ...(note === undefined ? { commit: tip } : {}), changed: true, removed: false, ...(note !== undefined ? { note } : {}) };
   }
 
   /**
@@ -206,27 +227,37 @@ export class Worktrees {
       return { ok: true, steps: [`nothing to remove: ${taskId} has no worktree and no branch`] };
     }
 
-    if (options.force !== true) {
-      const reasons: string[] = [];
-      if (hasBranch) {
-        const merged = await this.git(root.top, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD']);
-        if (merged.code !== 0) {
-          const count = (await this.git(root.top, ['rev-list', '--count', `HEAD..refs/heads/${branch}`])).stdout.trim() || 'some';
-          reasons.push(
-            `the branch ${branch} holds ${count} commit${count === '1' ? '' : 's'} that the project root's HEAD does not reach ` +
-              `(a squash or rebase merge is not seen as merged)`,
-          );
-        }
-      }
-      if (directory && (await this.git(wt, ['status', '--porcelain'])).stdout.trim() !== '') {
-        reasons.push('the worktree has uncommitted changes');
-      }
-      if (reasons.length > 0) {
-        return { ok: false, refused: `${reasons.join('; ')}; pass force to discard it and lose them`, steps: [] };
+    const force = options.force === true;
+    const reasons: string[] = [];
+    const lost: string[] = [];
+    if (hasBranch) {
+      const merged = await this.git(root.top, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD']);
+      if (merged.code !== 0) {
+        const count = (await this.git(root.top, ['rev-list', '--count', `HEAD..refs/heads/${branch}`])).stdout.trim() || 'some';
+        const plural = `commit${count === '1' ? '' : 's'}`;
+        reasons.push(
+          `the branch ${branch} holds ${count} ${plural} that the project root's HEAD does not reach ` +
+            `(a squash or rebase merge is not seen as merged)`,
+        );
+        const tip = (await this.tip(root.top, `refs/heads/${branch}`))?.slice(0, 7);
+        lost.push(
+          `lost ${count} ${plural} that the project root's HEAD does not reach` + (tip !== undefined ? ` (the branch tip was ${tip})` : ''),
+        );
       }
     }
+    if (directory) {
+      const status = await this.git(wt, ['status', '--porcelain']);
+      if (status.code !== 0) reasons.push('the status of the worktree could not be read');
+      else if (status.stdout.trim() !== '') {
+        reasons.push('the worktree has uncommitted changes');
+        lost.push('lost the uncommitted changes of the worktree');
+      }
+    }
+    if (!force && reasons.length > 0) {
+      return { ok: false, refused: `${reasons.join('; ')}; pass force to discard it and lose them`, steps: [] };
+    }
 
-    const steps: string[] = [];
+    const steps: string[] = force ? [...lost] : [];
     let ok = true;
     if (registered?.locked === true) {
       await this.unlock(wt);

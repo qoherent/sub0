@@ -11,6 +11,11 @@ function worktreesOf(repo: TestRepo): Worktrees {
   return new Worktrees({ projectRoot: repo.root, storeFolder: repo.store, retryDelayMs: 1 });
 }
 
+/** Fills the index of a worktree with garbage, so that git cannot read the status of it. */
+function corruptIndex(wt: string): void {
+  writeFileSync(path.join(git(wt, 'rev-parse', '--absolute-git-dir'), 'index'), 'not an index\n');
+}
+
 function branchExists(repo: TestRepo, taskId: string): boolean {
   return git(repo.repo, 'branch', '--list', `subzero/${taskId}`) !== '';
 }
@@ -166,6 +171,18 @@ describe('Worktrees prepare', () => {
     expect(git(repo.repo, 'worktree', 'list', '--porcelain').split('\n\n').length).toBe(ids.length + 1);
   });
 
+  it('a creation that fails on a directory git does not list leaves that directory and its files, and no branch', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const dir = ws.pathOf(A);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'keep.txt'), 'mine\n');
+    const error = await failure(ws.prepare(A));
+    expect(error.message).toMatch(/could not create the worktree/);
+    expect(existsSync(path.join(dir, 'keep.txt'))).toBe(true);
+    expect(branchExists(repo, A)).toBe(false);
+  });
+
   it('an aborted preparation removes what it made and rejects', async () => {
     const repo = makeRepo();
     const controller = new AbortController();
@@ -246,6 +263,20 @@ describe('Worktrees capture', () => {
     expect(existsSync(prepared.path)).toBe(true);
   });
 
+  it('a worktree whose status cannot be read is kept with its branch and says so', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    corruptIndex(prepared.path);
+    const captured = await ws.capture(A, prepared.startCommit);
+    expect(captured.changed).toBe(true);
+    expect(captured.removed).toBe(false);
+    expect(captured.commit).toBeUndefined();
+    expect(captured.note).toMatch(/could not read the status/);
+    expect(existsSync(prepared.path)).toBe(true);
+    expect(branchExists(repo, A)).toBe(true);
+  });
+
   it('AE6: a worktree with no changes is removed with its branch, and one the child committed itself with a clean tree is kept', async () => {
     const repo = makeRepo();
     const ws = worktreesOf(repo);
@@ -312,6 +343,8 @@ describe('Worktrees discard', () => {
     const forced = await ws.discard(A, { force: true });
     expect(forced.ok).toBe(true);
     expect(forced.steps.length).toBeGreaterThan(1);
+    expect(forced.steps.join('\n')).toMatch(/lost 1 commit that the project root's HEAD does not reach \(the branch tip was [0-9a-f]{7}\)/);
+    expect(forced.steps.join('\n')).toMatch(/lost the uncommitted changes of the worktree/);
     expect(existsSync(prepared.path)).toBe(false);
     expect(branchExists(repo, A)).toBe(false);
     expect(git(repo.repo, 'worktree', 'list', '--porcelain')).not.toMatch(/worktrees/);
@@ -335,6 +368,36 @@ describe('Worktrees discard', () => {
     expect(squashed.ok).toBe(false);
     expect(squashed.refused).toMatch(/squash/);
     expect((await ws.discard(B, { force: true })).ok).toBe(true);
+  });
+
+  it('a forced discard of a clean merged branch names nothing as lost', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    writeFileSync(path.join(prepared.workingDirectory, 'src', 'app.ts'), 'export const a = 2;\n');
+    await ws.capture(A, prepared.startCommit);
+    git(repo.repo, 'merge', '-q', '--ff-only', `subzero/${A}`);
+    const forced = await ws.discard(A, { force: true });
+    expect(forced.ok).toBe(true);
+    expect(forced.steps.join('\n')).not.toMatch(/lost/);
+  });
+
+  it('a worktree whose status cannot be read is refused without force and removed with it', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    corruptIndex(prepared.path);
+    const refused = await ws.discard(A);
+    expect(refused.ok).toBe(false);
+    expect(refused.refused).toMatch(/status of the worktree could not be read/);
+    expect(refused.refused).toMatch(/force/);
+    expect(existsSync(prepared.path)).toBe(true);
+    expect(branchExists(repo, A)).toBe(true);
+
+    const forced = await ws.discard(A, { force: true });
+    expect(forced.ok).toBe(true);
+    expect(existsSync(prepared.path)).toBe(false);
+    expect(branchExists(repo, A)).toBe(false);
   });
 
   it('is idempotent: a deleted directory, a branch already gone and a stale registration each finish, and a task with nothing says so', async () => {
