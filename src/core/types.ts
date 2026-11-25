@@ -125,6 +125,13 @@ export interface ChildOutcome {
 export type ChildHostOptions = Readonly<Record<string, unknown>>;
 
 /**
+ * Where a task gets the child host options of each child run it starts. It is asked at each run start, for a first,
+ * a queued, a continued and an opened turn alike, so a change of the global file reaches the next run. It throws
+ * the load error when the global file does not load, and that fails the run.
+ */
+export type ChildHostOptionsSource = () => ChildHostOptions;
+
+/**
  * What a child driver receives on each start. It resolves none of these itself
  * and reads no task record.
  */

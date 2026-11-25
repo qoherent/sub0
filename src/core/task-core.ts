@@ -13,6 +13,7 @@ import {
   ENDED_STATES,
   SessionMissingError,
   type ChildHostOptions,
+  type ChildHostOptionsSource,
   type ChildOutcome,
   type ChildPort,
   type ChildRun,
@@ -32,6 +33,8 @@ export interface TaskRequest {
   port: ChildPort;
   /** The global file's options for the child host of the agent definition, handed to the child port on start. */
   childHostOptions?: ChildHostOptions;
+  /** Asked at each run start in place of `childHostOptions` when given. */
+  childHostOptionsSource?: ChildHostOptionsSource;
   parentSessionId?: string;
   /** The model tier the task was delegated at; kept in the task record. */
   tier?: string;
@@ -388,10 +391,12 @@ export class Task {
   /** True once any child of the task was sent its prompt, which means the task has a child session. */
   promptEver = false;
 
-  /** The child host options the next start hands the port; the service sets them before it releases a turn. */
-  setChildHostOptions(options: ChildHostOptions): void {
-    this.childHostOptions = options;
+  /** From now on each run start asks the source for the child host options it hands the port. */
+  setChildHostOptionsSource(source: ChildHostOptionsSource): void {
+    this.childHostOptionsSource = source;
   }
+
+  private childHostOptionsSource: ChildHostOptionsSource | undefined;
 
   constructor(
     readonly core: TaskCore,
@@ -458,6 +463,7 @@ export class Task {
 
   /** What each start hands the port. The brief is part of it, but a resume prompts with its message. */
   requestFor(): ChildRunRequest {
+    const childHostOptions = this.childHostOptionsSource !== undefined ? this.childHostOptionsSource() : this.childHostOptions;
     return {
       taskId: this.taskId,
       agent: this.agent,
@@ -465,7 +471,7 @@ export class Task {
       projectRoot: this.core.projectRoot,
       sessionsFolder: this.core.store.sessionsFolder,
       driverFilesFolder: this.core.store.driverFilesFolder(this.taskId),
-      ...(Object.keys(this.childHostOptions).length > 0 ? { childHostOptions: this.childHostOptions } : {}),
+      ...(Object.keys(childHostOptions).length > 0 ? { childHostOptions } : {}),
     };
   }
 
@@ -618,6 +624,7 @@ export class TaskCore {
       this.warn(`could not record the brief of ${taskId}: ${(err as Error).message}`);
     }
     const task = new Task(this, taskId, agent, request.brief, request.port, createdAt, request.childHostOptions);
+    if (request.childHostOptionsSource !== undefined) task.setChildHostOptionsSource(request.childHostOptionsSource);
     task.turns.push(new Turn(task, 1, createdAt, { kind: 'brief' }));
     return task;
   }

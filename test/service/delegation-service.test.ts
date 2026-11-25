@@ -1047,3 +1047,140 @@ describe('DelegationService continue', () => {
     expect(svc.store.readTask('sz-abandn')!.owner!.pid).toBe(process.pid);
   });
 });
+
+describe('DelegationService child host options at every run start', () => {
+  const live = () => manualPort({ steers: true, resume: true });
+  const ids = (reply: DelegateReply) => (reply.kind === 'result' ? reply.result.taskId : reply.taskId);
+  const extension = (name: string) => {
+    const file = path.join(tempDir(), name);
+    writeFileSync(file, '');
+    return file;
+  };
+  const globalWith = (file: string) => `hosts:\n  pi:\n    named_extensions:\n      egg-memory: ${file}\n${GLOBAL_MEDIUM_YAML}`;
+
+  it('reads the global file when a queued turn starts, not when it was delegated', async () => {
+    const [e1, e2] = [extension('e1.ts'), extension('e2.ts')];
+    const { file } = useDefaultGlobalConfig(globalWith(e1));
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    await svc.delegate({ agent: 'helper', briefText: 'a', parentSessionId: 'A' }, { wait: false });
+    await svc.delegate({ agent: 'helper', briefText: 'b', parentSessionId: 'A' }, { wait: false });
+    expect(started).toHaveLength(1);
+    expect(started[0]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e1 } });
+    writeFileSync(file, globalWith(e2));
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    expect(started[1]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e2 } });
+  });
+
+  it('starts a queued turn from the global file alone when the project file stopped loading meanwhile', async () => {
+    const e1 = extension('e1.ts');
+    useDefaultGlobalConfig(globalWith(e1));
+    const root = makeProject();
+    const { port, started } = live();
+    const svc = service(root, port);
+    await svc.delegate({ agent: 'helper', briefText: 'a', parentSessionId: 'A' }, { wait: false });
+    const queued = await svc.delegate({ agent: 'helper', briefText: 'b', parentSessionId: 'A' }, { wait: false });
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'agents: [broken');
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    expect(started[1]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e1 } });
+    expect(svc.store.readTask(ids(queued))?.status).not.toBe('failed');
+  });
+
+  it('fails a queued turn with the load error, and frees its slot, when the global file stopped loading', async () => {
+    const e1 = extension('e1.ts');
+    const { file } = useDefaultGlobalConfig(globalWith(e1));
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    await svc.delegate({ agent: 'helper', briefText: 'a', parentSessionId: 'A' }, { wait: false });
+    const queued = await svc.delegate({ agent: 'helper', briefText: 'b', parentSessionId: 'A' }, { wait: false });
+    const behind = await svc.delegate({ agent: 'helper', briefText: 'c', parentSessionId: 'A' }, { wait: false });
+    writeFileSync(file, 'hosts: [broken');
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    // Each queued turn reads the file at its own start: both fail with the load error and start no child.
+    await until(() => svc.store.readTask(ids(queued))?.status === 'failed' && svc.store.readTask(ids(behind))?.status === 'failed');
+    expect(JSON.stringify(await svc.collect(ids(queued)))).toMatch(/global file/);
+    expect(started).toHaveLength(1);
+    // Neither kept the slot: a delegation after the file is repaired starts at once.
+    writeFileSync(file, globalWith(e1));
+    await svc.delegate({ agent: 'helper', briefText: 'd', parentSessionId: 'A' }, { wait: false });
+    expect(started).toHaveLength(2);
+    expect(started[1]!.brief).toBe('d');
+  });
+
+  it('gives a continued turn the global file as it is at that turn', async () => {
+    const [e1, e2] = [extension('e1.ts'), extension('e2.ts')];
+    const { file } = useDefaultGlobalConfig(globalWith(e1));
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const first = await svc.delegate({ agent: 'helper', briefText: 'a', parentSessionId: 'A' }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => svc.store.readTask(ids(first))?.status === 'completed');
+    writeFileSync(file, globalWith(e2));
+    expect(await svc.continue({ taskId: ids(first), message: 'again', parentSessionId: 'A' }, { wait: false })).toMatchObject({ kind: 'new_turn' });
+    expect(started[1]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e2 } });
+  });
+
+  it('gives a task loaded from its record the global file as it is at its next turn, also for a turn that opens on its own', async () => {
+    const [e1, e2] = [extension('e1.ts'), extension('e2.ts')];
+    const { file } = useDefaultGlobalConfig(globalWith(e1));
+    const root = makeProject();
+    const { port, started } = live();
+    const svc = service(root, port);
+    const first = await svc.delegate({ agent: 'helper', briefText: 'a', parentSessionId: 'A' }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => svc.store.readTask(ids(first))?.status === 'completed');
+    const { port: port2, started: started2 } = live();
+    const fresh = service(root, port2);
+    writeFileSync(file, globalWith(e2));
+    expect(await fresh.continue({ taskId: ids(first), message: 'again', parentSessionId: 'A' }, { wait: false })).toMatchObject({ kind: 'new_turn' });
+    expect(started2[0]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e2 } });
+    // A message held for the turn and unread at its settle opens another turn on its own.
+    started2[0]!.emit({ kind: 'prompt_sent' });
+    const e3 = extension('e3.ts');
+    started2[0]!.steerAnswer = () => {
+      writeFileSync(file, globalWith(e3));
+      return 'delivered' as const;
+    };
+    await fresh.continue({ taskId: ids(first), message: 'late', parentSessionId: 'A' }, { wait: false });
+    started2[0]!.settle({ unreadSteers: ['late'] });
+    await until(() => started2.length === 2);
+    expect(started2[1]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e3 } });
+  });
+  it('fails the next turn with the extension error, and spawns nothing, when the named extension left the global file, then loads the new file', async () => {
+    const [e1, e2] = [extension('e1.ts'), extension('e2.ts')];
+    const { file } = useDefaultGlobalConfig(globalWith(e1));
+    const yaml = DEFAULT_YAML.replace('    tools: [read, write]\n    timeout: 30\n  other:', '    tools: [read, write]\n    extensions: [egg-memory]\n    timeout: 30\n  other:');
+    expect(yaml).not.toBe(DEFAULT_YAML);
+    const fake = fakePiEnv();
+    const svc = new DelegationService({
+      env: { SUBZERO_PROJECT_DIR: makeProject(yaml) },
+      warn: () => {},
+      kernel: piKernel({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir() }).kernel,
+    });
+    const first = await svc.delegate({ agent: 'helper', briefText: 'go', parentSessionId: 'A' }, { wait: true });
+    if (first.kind !== 'result') throw new Error('expected a result');
+    expect(first.result.status).toBe('completed');
+    const launches = () => fake.log().filter((l) => l.argv);
+    expect(launches()[0].argv).toContain(e1);
+    expect(launches()[0].env.SUBZERO_AGENT_NAME).toBe('helper');
+
+    writeFileSync(file, GLOBAL_MEDIUM_YAML);
+    const second = await svc.continue({ taskId: first.result.taskId, message: 'again', parentSessionId: 'A' }, { wait: true });
+    expect(JSON.stringify(second)).toContain('egg-memory');
+    expect(JSON.stringify(second)).toMatch(/failed/);
+    expect(launches()).toHaveLength(1);
+
+    writeFileSync(file, globalWith(e2));
+    await svc.continue({ taskId: first.result.taskId, message: 'once more', parentSessionId: 'A' }, { wait: true });
+    expect(launches()).toHaveLength(2);
+    expect(launches()[1].argv).toContain(e2);
+    expect(launches()[1].env).toMatchObject({ SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: first.result.taskId });
+  });
+});

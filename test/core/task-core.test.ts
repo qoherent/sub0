@@ -171,6 +171,62 @@ function prompted() {
   return { root, store, core, port, runs, task };
 }
 
+describe('TaskCore child host options source', () => {
+  function withSource(source: () => Record<string, unknown>) {
+    const root = makeProject();
+    const store = new TaskStore(root, { warn: () => {} });
+    const { port, runs } = steering();
+    const core = new TaskCore({ projectRoot: root, store, warn: () => {} });
+    const task = core.start({ agent: getAgent(root, 'helper'), port, brief: 'the brief', childHostOptionsSource: source });
+    return { task, runs };
+  }
+
+  it('asks the source each time a run of the task starts, for a first turn, a continued turn and an opened turn', async () => {
+    let version = 1;
+    const { task, runs } = withSource(() => ({ version }));
+    task.release();
+    expect(runs[0]!.request.childHostOptions).toEqual({ version: 1 });
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    runs[0]!.settle({ unreadSteers: ['unread'] });
+    await task.turns[0]!.result;
+    await until(() => runs.length === 2);
+    // The turn that settling opened on its own took the value at its start, not the one of the first turn.
+    expect(runs[1]!.request.childHostOptions).toEqual({ version: 1 });
+    version = 2;
+    runs[1]!.emit({ kind: 'prompt_sent' });
+    runs[1]!.settle();
+    await task.turns[1]!.result;
+    const reply = await task.followUp('again');
+    reply.turn!.release();
+    expect(runs[2]!.request.childHostOptions).toEqual({ version: 2 });
+  });
+
+  it('reads the source when a Pending run is released, not when the task was made', () => {
+    let version = 1;
+    const { task, runs } = withSource(() => ({ version }));
+    version = 2;
+    task.release();
+    expect(runs[0]!.request.childHostOptions).toEqual({ version: 2 });
+  });
+
+  it('fails the run with the message of the source when it throws, and starts no child', async () => {
+    const { task, runs } = withSource(() => {
+      throw new Error('the global file does not load');
+    });
+    task.release();
+    const result = await task.turns[0]!.result;
+    expect(runs).toHaveLength(0);
+    expect(result).toMatchObject({ status: 'failed' });
+    expect(JSON.stringify(result)).toContain('the global file does not load');
+  });
+
+  it('hands no childHostOptions when the source gives none', () => {
+    const { task, runs } = withSource(() => ({}));
+    task.release();
+    expect(runs[0]!.request.childHostOptions).toBeUndefined();
+  });
+});
+
 describe('TaskCore follow-up messages', () => {
   it('covers R2: a message to a Pending task answers queued and reaches steer right after prompt_sent', async () => {
     const { task, runs } = prompted();

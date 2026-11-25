@@ -5,6 +5,7 @@ import {
   DEFAULT_TIER,
   GENERAL_AGENT,
   loadAgentFile,
+  loadGlobalChildHostOptions,
   resolveAgent,
   resolveProjectRoot,
   UnknownAgentError,
@@ -14,7 +15,7 @@ import {
   type RootSources,
 } from '../config/agent-config.js';
 import { Task, TaskCore, type Turn } from '../core/task-core.js';
-import { ENDED_STATES, type ChildHostOptions, type ChildRunState, type DomainEvent, type Result } from '../core/types.js';
+import { ENDED_STATES, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result } from '../core/types.js';
 import type { Kernel } from '../kernel/kernel.js';
 import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
 import { completionNotice, formatResult, formatStatusLine, statusFacts, stopNotice } from './status-text.js';
@@ -368,6 +369,11 @@ export class DelegationService {
   }
 
   /** The agent file of the project, with the starter agents of the registry's hosts. */
+  /** What each child run of a task starts from: the global file as it is at that moment, never a project file. */
+  private childHostOptionsSource(host: string): ChildHostOptionsSource {
+    return () => loadGlobalChildHostOptions(host);
+  }
+
   private loadCatalog(projectRoot: string): AgentCatalog {
     return loadAgentFile(projectRoot, { starterAgents: (host) => this.options.kernel.starterTools(host) });
   }
@@ -389,13 +395,13 @@ export class DelegationService {
     const { projectRoot, core } = await this.connect();
     if (delegation.briefText.trim() === '') throw new EmptyBriefError();
     // The host of the definition comes from its tier; the registry's hosts are the only ones that run.
-    const { agent, notice, tier, childHostOptions } = this.chooseAgent(projectRoot, delegation);
+    const { agent, notice, tier } = this.chooseAgent(projectRoot, delegation);
     const port = this.options.kernel.childPort(agent.host);
 
     const task = core.start({
       agent,
       port,
-      childHostOptions,
+      childHostOptionsSource: this.childHostOptionsSource(agent.host),
       tier,
       brief: renderBrief(delegation),
       ...(delegation.parentSessionId !== undefined ? { parentSessionId: delegation.parentSessionId } : {}),
@@ -507,7 +513,7 @@ export class DelegationService {
   private chooseAgent(
     projectRoot: string,
     delegation: Delegation,
-  ): { agent: AgentDefinition; tier: string; childHostOptions: ChildHostOptions; notice?: string } {
+  ): { agent: AgentDefinition; tier: string; notice?: string } {
     const catalog = this.loadCatalog(projectRoot);
     const supportedHosts = this.options.kernel.supportedHosts();
     const tier = delegation.tier?.trim().replace(/^tier:/, '').trim();
@@ -518,7 +524,6 @@ export class DelegationService {
       return {
         agent,
         tier: options.tier ?? catalog.entries.get(named ?? GENERAL_AGENT)?.tier ?? DEFAULT_TIER,
-        childHostOptions: catalog.childHostOptions[agent.host] ?? {},
       };
     }
     if (!catalog.entries.has(FALLBACK_AGENT)) throw new UnknownAgentError(named, [...catalog.entries.keys()]);
@@ -526,7 +531,6 @@ export class DelegationService {
     return {
       agent,
       tier: options.tier ?? catalog.entries.get(FALLBACK_AGENT)?.tier ?? DEFAULT_TIER,
-      childHostOptions: catalog.childHostOptions[agent.host] ?? {},
       notice: `the agent "${named}" is not configured, so the ${FALLBACK_AGENT} agent ran instead; configured agents: ${[...catalog.entries.keys()].join(', ')}`,
     };
   }
@@ -613,6 +617,7 @@ export class DelegationService {
       }
       task = core.load(taskId, port) ?? undefined;
       if (task === undefined) return refuse('its task record could not be loaded');
+      task.setChildHostOptionsSource(this.childHostOptionsSource(record.task.agent.host));
     }
 
     // Steering and holding use the frozen record; only a turn that opens needs the configuration, and the
@@ -621,7 +626,6 @@ export class DelegationService {
     const beforeNewTurn = (): string | undefined => {
       try {
         catalog = this.loadCatalog(this.connected!.projectRoot);
-        task!.setChildHostOptions(catalog.childHostOptions[task!.agent.host] ?? {});
         return undefined;
       } catch (err) {
         return `the configuration does not load, so no new turn was opened: ${(err as Error).message}`;

@@ -315,6 +315,17 @@ export function loadCatalog(projectRoot: string, options: LoadOptions = {}): Age
  * missing medium tier, general or fallback is no error, and a project that is switched off still
  * has the global file's options. A refusal in either file is a load error.
  */
+/**
+ * The global file's options for one child host, read from the global file alone: no agent file is loaded, so a
+ * project file that does not load cannot fail it. The read of each child run's start; it throws the load error
+ * of the global file.
+ */
+export function loadGlobalChildHostOptions(host: string, env: NodeJS.ProcessEnv = process.env): ChildHostOptions {
+  const global = globalFile(env);
+  const options = { agentFile: global, globalFile: global, allowMissingStarter: true, allowUnusedLimits: true, allowLegacyEndpoints: true };
+  return buildCatalog(readGlobalText(global), null, options).childHostOptions[host] ?? {};
+}
+
 export function loadChildHostOptions(projectRoot: string, host: string): ChildHostOptions {
   const agentFile = path.join(projectRoot, AGENT_FILE);
   const global = globalFile();
