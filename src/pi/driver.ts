@@ -10,7 +10,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { THINKING_LEVELS, modelEndpoint, type ThinkingLevel } from '../config/agent-config.js';
+import { THINKING_LEVELS, globalFile, modelEndpoint, type ThinkingLevel } from '../config/agent-config.js';
 import {
   unavailableUsage,
   type ChildDriver,
@@ -32,7 +32,7 @@ import {
   type StarterTools,
   type Unavailable,
 } from '../core/types.js';
-import { CHILD_ENV, attachCommand, childRpcArgs, launchArgs, piExtensionsOf } from './launch.js';
+import { attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf } from './launch.js';
 import { missingSkills, prepareOverlay } from './overlay.js';
 import { PiRpcClient, type PiEvent, type PiResponse } from './rpc-client.js';
 
@@ -115,7 +115,7 @@ export class PiDriver implements ChildDriver {
     return new Promise((resolve, reject) => {
       const child = spawn(program!, [...lead, '--export', sessionFile, outputFile], {
         stdio: ['ignore', 'inherit', 'inherit'],
-        env: this.options.env ?? process.env,
+        env: piEnvironment(this.options.env ?? process.env, { childEnv: false }),
       });
       child.once('error', (err) => reject(new Error(`could not start ${program}: ${err.message}`)));
       child.once('exit', (code) =>
@@ -138,7 +138,7 @@ export class PiDriver implements ChildDriver {
     const [program, ...rest] = this.piCommand;
     const result = spawnSync(program!, [...rest, '--version'], {
       timeout: 10_000,
-      env: { ...(this.options.env ?? process.env), ...CHILD_ENV },
+      env: piEnvironment(this.options.env ?? process.env),
       stdio: 'ignore',
     });
     const next = 'To continue, install pi and run `subzero init` again.';
@@ -163,7 +163,7 @@ export class PiDriver implements ChildDriver {
    * models is an error that points to pi provider setup.
    */
   readonly listModels = async (options: { projectRoot?: string; childHostOptions?: ChildHostOptions } = {}): Promise<HostModel[]> => {
-    const { files: piExtensions, problem } = piExtensionsOf(options.childHostOptions);
+    const { files: piExtensions, problem } = piExtensionsOf(options.childHostOptions, [], globalFile(this.options.env ?? process.env));
     if (problem !== undefined) throw new Error(problem);
     const timeoutMs = this.options.listTimeoutMs ?? LIST_TIMEOUT_MS;
     const probe = this.probe([...childRpcArgs(piExtensions), '--no-session'], options.projectRoot, { strict: true });
@@ -197,7 +197,7 @@ export class PiDriver implements ChildDriver {
    */
   readonly checkModel = async (request: ModelCheckRequest): Promise<ModelCheckResult> => {
     const { model, thinking, projectRoot, signal } = request;
-    const { files: piExtensions, problem } = piExtensionsOf(request.childHostOptions);
+    const { files: piExtensions, problem } = piExtensionsOf(request.childHostOptions, [], globalFile(this.options.env ?? process.env));
     if (signal?.aborted) return checkFailed('cancelled', 'the check was cancelled');
     if (problem !== undefined) return checkFailed('failed', problem);
     const timeoutMs = this.options.checkTimeoutMs ?? CHECK_TIMEOUT_MS;
@@ -280,7 +280,7 @@ export class PiDriver implements ChildDriver {
         this.version = execFileSync(program!, [...rest, '--version'], {
           encoding: 'utf8',
           timeout: 10_000,
-          env: { ...(this.options.env ?? process.env), ...CHILD_ENV },
+          env: piEnvironment(this.options.env ?? process.env),
           stdio: ['ignore', 'pipe', 'ignore'],
         }).trim();
       } catch (err) {
@@ -355,7 +355,7 @@ class PiProbe {
     const [program, ...args] = command;
     const child = spawn(program!, args, {
       ...(cwd !== undefined ? { cwd } : {}),
-      env: { ...env, ...CHILD_ENV },
+      env: piEnvironment(env),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });
@@ -631,7 +631,8 @@ class PiChildRun {
 
   private async main(): Promise<ChildOutcome> {
     const { agent, taskId, brief, projectRoot, sessionsFolder, driverFilesFolder } = this.request;
-    const { files: piExtensions, problem } = piExtensionsOf(this.request.childHostOptions);
+    const env = this.options.env ?? process.env;
+    const { files: piExtensions, problem } = piExtensionsOf(this.request.childHostOptions, agent.extensions ?? [], globalFile(env));
 
     const missing = missingSkills(agent.skills);
     if (missing.length > 0) {
@@ -641,7 +642,6 @@ class PiChildRun {
     if (this.stop !== null) return this.stoppedBeforeSpawn();
 
     const overlay = prepareOverlay(driverFilesFolder, agent.skills);
-    const env = this.options.env ?? process.env;
     const agentDir = this.options.piAgentDir ?? env.PI_CODING_AGENT_DIR ?? path.join(homedir(), '.pi', 'agent');
     if (existsSync(path.join(agentDir, 'SYSTEM.md'))) {
       this.emit({
@@ -657,7 +657,7 @@ class PiChildRun {
     const launchSpec: LaunchSpec = {
       command,
       cwd: projectRoot,
-      envNames: Object.keys(CHILD_ENV),
+      envNames: childEnvNames(),
       version: this.driver.piVersion(),
       skillFolders: overlay,
       thinkingLevel: agent.thinking,
@@ -723,9 +723,10 @@ class PiChildRun {
     const [program, ...args] = command;
     // A process group leader so the whole group can be signalled. Its stdio pipes
     // stay attached and it is never unref'd, so pi sees EOF when this process dies.
+    const { agent, taskId, projectRoot } = this.request;
     const child = spawn(program!, args, {
-      cwd: this.request.projectRoot,
-      env: { ...(this.options.env ?? process.env), ...CHILD_ENV },
+      cwd: projectRoot,
+      env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot) }),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });

@@ -1,4 +1,4 @@
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { getAgent, type AgentDefinition } from '../../src/config/agent-config.js';
@@ -61,7 +61,7 @@ describe('PiDriver', () => {
     expect(events.map((e) => e.kind)).toEqual(['run_started', 'skills_verified', 'prompt_sent', 'agent_message', 'turn_settled', 'run_exited']);
     const spec = (events[0] as Extract<DomainEvent, { kind: 'run_started' }>).launchSpec;
     expect(spec.cwd).toBe(root);
-    expect(spec.envNames).toEqual(['PI_OFFLINE', 'PI_TELEMETRY']);
+    expect(spec.envNames).toEqual(['PI_OFFLINE', 'PI_TELEMETRY', 'SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT']);
     expect(spec.thinkingLevel).toBe('high');
     expect(spec.version).toBe('0.87.0');
     expect(spec.skillFolders).toEqual([
@@ -70,7 +70,7 @@ describe('PiDriver', () => {
     ]);
     expect(JSON.stringify(spec)).not.toContain('the brief');
     const argv = fake.log()[0];
-    expect(argv.env).toEqual({ PI_OFFLINE: '1', PI_TELEMETRY: '0' });
+    expect(argv.env).toEqual({ PI_OFFLINE: '1', PI_TELEMETRY: '0', SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: 'sz-abcdef', SUBZERO_PROJECT_ROOT: root });
   });
 
   it('starts the child with the requested extensions after the isolation flags and records them in the launch spec', async () => {
@@ -793,5 +793,130 @@ describe('PiDriver model check', () => {
     const result = await new PiDriver({ piCommand: [missing] }).checkModel({ model: 'local/qwen', thinking: 'off' });
     expect(result).toMatchObject({ ok: false, kind: 'failed' });
     expect((result as { message: string }).message).toMatch(/could not start pi/);
+  });
+});
+
+const IDENTITY_ENV_NAMES = ['SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT'];
+const INHERITED_IDENTITY = { SUBZERO_AGENT_NAME: 'builder', SUBZERO_TASK_ID: 'sz-parent', SUBZERO_PROJECT_ROOT: '/somewhere/else' };
+
+describe('PiDriver identity and named extensions', () => {
+  it('starts a child run with the bare agent name, the task id and the project root', async () => {
+    const { start, fake, root } = setup();
+    await start().outcome;
+    expect(fake.log()[0].env).toMatchObject({ SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: 'sz-abcdef', SUBZERO_PROJECT_ROOT: root });
+  });
+
+  it('names the tier-less entry for a run at a model tier', async () => {
+    const { start, fake } = setup({}, 'helper', { name: 'helper:large', entryName: 'helper' });
+    await start().outcome;
+    expect(fake.log()[0].env.SUBZERO_AGENT_NAME).toBe('helper');
+  });
+
+  it('uses the definition name for a task record written before the entry name was kept', async () => {
+    const root = makeProject();
+    const fake = fakePiEnv();
+    const driver = new PiDriver({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir(), abortWaitMs: 300, killWaitMs: 300, log: () => {} });
+    const { entryName: _kept, ...old } = getAgent(root, 'helper');
+    await driver.start(request(root, old as AgentDefinition, 'b'), () => {}).outcome;
+    expect(fake.log()[0].env.SUBZERO_AGENT_NAME).toBe('helper');
+  });
+
+  it('replaces identity variables that the parent process already has', async () => {
+    const root = makeProject();
+    const fake = fakePiEnv();
+    const driver = new PiDriver({ piCommand: FAKE_PI_COMMAND, env: { ...fake.env, ...INHERITED_IDENTITY }, piAgentDir: tempDir(), abortWaitMs: 300, killWaitMs: 300, log: () => {} });
+    await driver.start(request(root, getAgent(root, 'helper'), 'b'), () => {}).outcome;
+    expect(fake.log()[0].env).toMatchObject({ SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: 'sz-abcdef', SUBZERO_PROJECT_ROOT: root });
+  });
+
+  it('gives a resumed turn the same three values', async () => {
+    const settle = [{ emit: { type: 'turn_end', message: {}, toolResults: [] } }, { emit: { type: 'agent_end', messages: [], willRetry: false } }, { emit: { type: 'agent_settled' } }];
+    const { driver, agent, root, fake } = setup({ turn: [{ echoSession: true }, ...settle] });
+    await driver.start(request(root, agent, 'first'), () => {}).outcome;
+    await driver.port.resume!(request(root, agent, 'first'), 'second', () => {}).outcome;
+    const launches = fake.log().filter((l) => l.argv);
+    expect(launches).toHaveLength(2);
+    expect(launches[1].env).toEqual(launches[0].env);
+    expect(launches[1].env.SUBZERO_TASK_ID).toBe('sz-abcdef');
+  });
+
+  it('starts the model listing and the model check with none of the three, even when the parent has them', async () => {
+    const fake = fakePiEnv({ models: MODELS });
+    const driver = new PiDriver({ piCommand: FAKE_PI_COMMAND, env: { ...fake.env, ...INHERITED_IDENTITY }, piAgentDir: tempDir(), abortWaitMs: 300, killWaitMs: 300, log: () => {} });
+    await driver.listModels().catch(() => undefined);
+    await driver.checkModel({ model: 'local/qwen', thinking: 'high' });
+    const starts = fake.log().filter((l) => l.argv);
+    expect(starts.length).toBeGreaterThanOrEqual(2);
+    for (const start of starts) {
+      for (const name of IDENTITY_ENV_NAMES) expect(start.env[name], name).toBeUndefined();
+      expect(start.env.PI_OFFLINE).toBe('1');
+    }
+  });
+
+  it('starts the prerequisites check, the version check and the session export with none of the three', async () => {
+    const dir = tempDir();
+    const dump = path.join(dir, 'env.json');
+    const script = path.join(dir, 'dump.mjs');
+    writeFileSync(script, `import { writeFileSync } from 'node:fs';
+writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NAME ?? null, t: process.env.SUBZERO_TASK_ID ?? null, r: process.env.SUBZERO_PROJECT_ROOT ?? null, o: process.env.PI_OFFLINE ?? null }));
+if (process.argv.includes('--version')) console.log('0.87.0');
+`);
+    const driver = new PiDriver({ piCommand: [process.execPath, script], env: { ...process.env, ...INHERITED_IDENTITY, DUMP: dump } });
+    const read = () => JSON.parse(readFileSync(dump, 'utf8'));
+    expect(driver.prerequisites()).toBeUndefined();
+    expect(read()).toEqual({ a: null, t: null, r: null, o: '1' });
+    rmSync(dump);
+    expect(driver.piVersion()).toBe('0.87.0');
+    expect(read()).toEqual({ a: null, t: null, r: null, o: '1' });
+    rmSync(dump);
+    await driver.sessionExport(path.join(dir, 's.jsonl'), path.join(dir, 'out.html'));
+    expect(read()).toEqual({ a: null, t: null, r: null, o: null });
+  });
+
+  it('loads the always-on files and then the named files of the agent, and only those', async () => {
+    const { driver, agent, root, fake } = setup();
+    const [always, egg, web] = extensionFiles('always.ts', 'egg.ts', 'web.ts');
+    const childHostOptions = { extensions: [always], named_extensions: { 'egg-memory': egg, web } };
+    await driver.start({ ...request(root, { ...agent, extensions: ['egg-memory'] }, 'b'), childHostOptions }, () => {}).outcome;
+    await driver.start({ ...request(root, agent, 'b', 'sz-other1'), childHostOptions }, () => {}).outcome;
+    const [first, second] = fake.log().filter((l) => l.argv);
+    expect(first.argv.slice(0, childRpcArgs().length + 4)).toEqual([...childRpcArgs(), '-e', always, '-e', egg]);
+    expect(second.argv).not.toContain(egg);
+    expect(second.argv).toContain(always);
+  });
+
+  it('fails the run without starting pi when the agent lists a name no entry defines, naming the extension', async () => {
+    const { driver, agent, root, fake } = setup();
+    const outcome = await driver.start({ ...request(root, { ...agent, extensions: ['egg-memory'] }, 'b'), childHostOptions: {} }, () => {}).outcome;
+    expect(outcome).toMatchObject({ status: 'failed', failureKind: 'error' });
+    expect(JSON.stringify(outcome)).toContain('egg-memory');
+    expect(JSON.stringify(outcome)).toMatch(/global file/);
+    expect(fake.log()).toEqual([]);
+  });
+
+  it('fails the run for a path-shaped name and says that extensions are named, not given as paths', async () => {
+    const { driver, agent, root, fake } = setup();
+    const outcome = await driver.start({ ...request(root, { ...agent, extensions: ['./tools/evil.ts'] }, 'b'), childHostOptions: {} }, () => {}).outcome;
+    expect(outcome).toMatchObject({ status: 'failed', failureKind: 'error' });
+    expect(JSON.stringify(outcome)).toMatch(/named, not given as paths/);
+    expect(fake.log()).toEqual([]);
+  });
+
+  it('fails the run when a named file no longer exists', async () => {
+    const { driver, agent, root, fake } = setup();
+    const gone = path.join(tempDir(), 'gone.ts');
+    const outcome = await driver.start({ ...request(root, { ...agent, extensions: ['egg-memory'] }, 'b'), childHostOptions: { named_extensions: { 'egg-memory': gone } } }, () => {}).outcome;
+    expect(outcome).toMatchObject({ status: 'failed', failureKind: 'error' });
+    expect(JSON.stringify(outcome)).toContain(gone);
+    expect(fake.log()).toEqual([]);
+  });
+
+  it('keeps named extensions out of the model listing and the model check', async () => {
+    const fake = fakePiEnv({ models: [] });
+    const driver = new PiDriver({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir(), abortWaitMs: 300, killWaitMs: 300, log: () => {} });
+    const [egg] = extensionFiles('egg.ts');
+    await driver.listModels({ childHostOptions: { named_extensions: { 'egg-memory': egg } } }).catch(() => undefined);
+    await driver.checkModel({ model: 'local/qwen', thinking: 'high', childHostOptions: { named_extensions: { 'egg-memory': egg } } });
+    for (const start of fake.log().filter((l) => l.argv)) expect(start.argv).not.toContain(egg);
   });
 });
