@@ -6,7 +6,7 @@ import { configuredTierNames } from '../config/agent-config.js';
 import { TIER_WORDS } from '../config/tier-words.js';
 import type { Kernel } from '../kernel/kernel.js';
 import type { DelegationService, TaskListing } from '../service/delegation-service.js';
-import { describeContinueReply, describeTaskReply, formatAttachInvocation, listingStatus, pendingOf, withNotice } from '../service/status-text.js';
+import { describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, listingStatus, pendingOf, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
@@ -19,7 +19,8 @@ const describe = (reply: Parameters<typeof describeTaskReply>[0]) =>
   withNotice(describeTaskReply(reply, undefined, names), 'notice' in reply ? reply.notice : undefined);
 const formatSessionListing = (tasks: TaskListing[]) =>
   tasks.length ? tasks.map((task) => `${task.taskId} · ${task.agent} · ${listingStatus(task)}`).join('\n') : 'no tasks';
-const USAGE = `Usage: /subzero [attach <id> | cancel [id] | ${INIT_SYNTAX}]`;
+const DISCARD_USAGE = 'Usage: /subzero discard <id> [--force]';
+const USAGE = `Usage: /subzero [attach <id> | cancel [id] | discard <id> [--force] | ${INIT_SYNTAX}]`;
 const CONTINUE_HINT = 'When the user gives information that a running or finished task needs, subzero_continue sends that task a follow-up message, written self-contained like a brief.';
 const BASE_DESCRIPTION = `Delegate an isolated task. Await background tasks with subzero_await before using their results. ${CONTINUE_HINT}`;
 
@@ -319,6 +320,18 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       });
     },
   });
+  pi.registerTool({
+    name: 'subzero_discard', label: 'Discard a subzero worktree',
+    description: 'Remove the worktree and branch of a finished worktree task of this session. It refuses a running task, a branch whose commits the HEAD of the project root does not reach (a squash or rebase merge is not seen as merged) and a worktree with uncommitted changes, unless force is true. Force loses those commits and changes for good.',
+    parameters: Type.Object({ task: Type.String(), force: Type.Optional(Type.Boolean()) }),
+    async execute(_id, args) {
+      return respond(async () => {
+        const reply = await getService().discard({ taskId: args.task, ...(args.force === true ? { force: true } : {}), parentSessionId: sessionId });
+        if (reply.kind === 'refused') throw new Error(describeDiscardReply(reply));
+        return describeDiscardReply(reply);
+      });
+    },
+  });
   // Guided init and its quick path; the tier text is rebuilt after a write, so new tiers show at once.
   const init = kernel && registerPiInit(pi, {
     kernel,
@@ -340,6 +353,13 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       if (first === 'init') {
         if (!init) { ctx.ui.notify('subzero init is not available in this session'); return; }
         await init.command(rest, ctx);
+        return;
+      }
+      if (first === 'discard') {
+        const [, id, ...flags] = words;
+        if (!id || flags.some((flag) => flag !== '--force')) { ctx.ui.notify(DISCARD_USAGE); return; }
+        const reply = await getService().discard({ taskId: id, ...(flags.length ? { force: true } : {}), parentSessionId: sessionId });
+        ctx.ui.notify(describeDiscardReply(reply));
         return;
       }
       const [action, id, ...extra] = words;

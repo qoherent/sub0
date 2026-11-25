@@ -19,8 +19,8 @@ export interface PiRequest {
 export type PiRequestResult = { delegation: Delegation; notice?: string } | { error: string };
 
 export function mapPiRequest(request: PiRequest, tiers: readonly string[] | (() => readonly string[]), sessionId: string): PiRequestResult {
-  if (request.worktree || request.isolation || request.context === 'fork') {
-    return { error: 'subzero isolation is not supported yet; worktree and fork requests cannot run.' };
+  if (request.isolation || request.context === 'fork') {
+    return { error: 'subzero isolation is not supported yet; isolation and fork requests cannot run. The worktree field chooses a worktree workspace instead.' };
   }
   if (request.action !== undefined || Object.keys(request).some((key) => key.startsWith('workflow'))) {
     return { error: 'Use subzero_tasks, subzero_await or subzero_cancel to manage tasks.' };
@@ -33,6 +33,7 @@ export function mapPiRequest(request: PiRequest, tiers: readonly string[] | (() 
     ...(mapped.tier.kind === 'tier' ? { tier: mapped.tier.name } : {}),
     ...(request.files !== undefined ? { files: request.files } : {}),
     ...(request.expected_output !== undefined ? { expectedOutput: request.expected_output } : {}),
+    ...(request.worktree !== undefined ? { workspace: request.worktree ? ('worktree' as const) : ('shared' as const) } : {}),
   };
   return mapped.tier.kind === 'unmatched'
     ? { delegation, notice: `model "${mapped.tier.value}" was not used` }

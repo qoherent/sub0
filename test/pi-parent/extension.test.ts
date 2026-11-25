@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { registerPiExtension } from '../../src/pi-parent/extension.js';
 import { DelegationService } from '../../src/service/delegation-service.js';
+import { git } from '../workspace/helpers.js';
 import { fakePi } from './fake-pi-api.js';
 import { FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, GLOBAL_MEDIUM_YAML, makeProject, manualPort, piKernel, tempDir, TIERED_YAML, until, useGlobalConfig } from '../helpers.js';
 
@@ -13,7 +14,7 @@ describe('pi extension', () => {
     const fake = fakePi(root);
     registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
     await fake.emit('session_start');
-    expect([...fake.tools.keys()].sort()).toEqual(['subagent', 'subzero_await', 'subzero_cancel', 'subzero_continue', 'subzero_tasks']);
+    expect([...fake.tools.keys()].sort()).toEqual(['subagent', 'subzero_await', 'subzero_cancel', 'subzero_continue', 'subzero_discard', 'subzero_tasks']);
     const subagent = fake.tools.get('subagent')!;
     expect(subagent.executionMode).toBe('parallel');
     expect(subagent.prepareLoadout?.({} as any)?.descriptions?.subagent).toMatch(/cheapest capable \(small\).*model: "small"/);
@@ -21,6 +22,86 @@ describe('pi extension', () => {
     expect(reply.content[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/task: sz-/) });
     expect(started).toHaveLength(1);
     started[0]!.settle();
+  });
+});
+
+describe('pi extension worktrees', () => {
+  const YAML = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
+
+  async function setup() {
+    const root = makeProject(YAML);
+    git(root, 'init', '-q', '-b', 'main');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'init');
+    const { port, started } = manualPort({ resume: true });
+    const fake = fakePi(root);
+    const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => service);
+    await fake.emit('session_start');
+    return { root, started, fake, service };
+  }
+
+  /** A worktree task whose child wrote a file, settled, with its id. */
+  async function builtTask(h: Awaited<ReturnType<typeof setup>>): Promise<string> {
+    const reply = await h.fake.tools.get('subagent')!.execute('call', { task: 'build', agent: 'builder', async: true }, undefined, undefined, h.fake.context as any);
+    const taskId = /sz-[a-z2-7]{6}/.exec((reply.content[0] as { text: string }).text)![0];
+    await until(() => h.started.length === 1);
+    const run = h.started[0]!;
+    run.emit({ kind: 'run_started', launchSpec: { command: ['pi'], cwd: run.request.workingDirectory!, envNames: [], version: '1', skillFolders: [], thinkingLevel: 'low' } });
+    run.emit({ kind: 'prompt_sent' });
+    writeFileSync(path.join(run.request.workingDirectory!, 'out.txt'), 'built\n');
+    run.settle();
+    await h.service.waitFor(taskId, 5000);
+    return taskId;
+  }
+
+  it('AE1: the worktree field starts the child in a worktree, and false keeps an agent that defaults to one in the project root', async () => {
+    const h = await setup();
+    const execute = h.fake.tools.get('subagent')!.execute;
+    await execute('call', { task: 'a', agent: 'builder', async: true }, undefined, undefined, h.fake.context as any);
+    await until(() => h.started.length === 1);
+    expect(h.started[0]!.request.workingDirectory).toBeDefined();
+    h.started[0]!.settle();
+    await h.service.waitFor(h.started[0]!.taskId, 5000);
+    await execute('call', { task: 'b', agent: 'builder', worktree: false, async: true }, undefined, undefined, h.fake.context as any);
+    await until(() => h.started.length === 2);
+    expect(h.started[1]!.request.workingDirectory).toBeUndefined();
+    h.started[1]!.settle();
+    await h.service.shutdown(50);
+  });
+
+  it('AE8: subzero_discard refuses an unmerged task without force and removes it with force, and never reaches another session', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    const discard = h.fake.tools.get('subzero_discard')!;
+    const refused = await discard.execute('d', { task: taskId }, undefined, undefined, h.fake.context as any);
+    expect(refused).toMatchObject({ isError: true });
+    expect((refused.content[0] as { text: string }).text).toMatch(/1 commit.*force/);
+    const forced = await discard.execute('d', { task: taskId, force: true }, undefined, undefined, h.fake.context as any);
+    expect((forced.content[0] as { text: string }).text).toMatch(/discarded/);
+    expect(git(h.root, 'branch', '--list', `subzero/${taskId}`)).toBe('');
+  });
+
+  it('AE7: /subzero discard refuses unmerged work, takes --force, and is listed in the usage', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    await h.fake.command('subzero', `discard ${taskId}`);
+    expect(h.fake.notifications.at(-1)).toMatch(/not discarded.*1 commit.*force/);
+    await h.fake.command('subzero', `discard ${taskId} --force`);
+    expect(h.fake.notifications.at(-1)).toMatch(/discarded/);
+    await h.fake.command('subzero', 'discard');
+    expect(h.fake.notifications.at(-1)).toMatch(/Usage: \/subzero discard <id> \[--force\]/);
+    await h.fake.command('subzero', 'nonsense one two');
+    expect(h.fake.notifications.at(-1)).toMatch(/discard <id> \[--force\]/);
+  });
+
+  it('AE12: /subzero attach for a task whose worktree directory is gone prints the refusal with the path', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    const dir = path.join(h.root, '.agents', 'subzero', 'worktrees', taskId);
+    rmSync(dir, { recursive: true, force: true });
+    await h.fake.command('subzero', `attach ${taskId}`);
+    expect(h.fake.notifications.at(-1)).toContain(dir);
   });
 });
 
@@ -83,7 +164,7 @@ describe('pi extension requests', () => {
     registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
     await fake.emit('session_start');
     const execute = fake.tools.get('subagent')!.execute;
-    for (const args of [{ task: 'x', worktree: true }, { task: 'x', isolation: 'worktree' }, { task: 'x', context: 'fork' }, { task: 'x', action: 'status' }]) {
+    for (const args of [{ task: 'x', isolation: 'worktree' }, { task: 'x', context: 'fork' }, { task: 'x', action: 'status' }]) {
       expect(await execute('call', args, undefined, undefined, fake.context as any)).toMatchObject({ isError: true });
     }
     expect(started).toHaveLength(0);
