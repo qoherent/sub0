@@ -310,11 +310,9 @@ export function loadCatalog(projectRoot: string, options: LoadOptions = {}): Age
   return build(() => readGlobalText(global), projectText, { ...options, agentFile, globalFile: global });
 }
 
-/**
- * The child host options for one child host, read with the lenient rules of guided setup: a
- * missing medium tier, general or fallback is no error, and a project that is switched off still
- * has the global file's options. A refusal in either file is a load error.
- */
+/** The lenient rules of guided setup: what init repairs must still load. */
+const LENIENT = { allowMissingStarter: true, allowUnusedLimits: true, allowLegacyEndpoints: true } as const;
+
 /**
  * The global file's options for one child host, read from the global file alone: no agent file is loaded, so a
  * project file that does not load cannot fail it. The read of each child run's start; it throws the load error
@@ -322,16 +320,20 @@ export function loadCatalog(projectRoot: string, options: LoadOptions = {}): Age
  */
 export function loadGlobalChildHostOptions(host: string, env: NodeJS.ProcessEnv = process.env): ChildHostOptions {
   const global = globalFile(env);
-  const options = { agentFile: global, globalFile: global, allowMissingStarter: true, allowUnusedLimits: true, allowLegacyEndpoints: true };
-  return buildCatalog(readGlobalText(global), null, options).childHostOptions[host] ?? {};
+  return buildCatalog(readGlobalText(global), null, { agentFile: global, globalFile: global, ...LENIENT }).childHostOptions[host] ?? {};
 }
 
+/**
+ * The child host options for one child host, read with the lenient rules of guided setup: a
+ * missing medium tier, general or fallback is no error, and a project that is switched off still
+ * has the global file's options. A refusal in either file is a load error.
+ */
 export function loadChildHostOptions(projectRoot: string, host: string): ChildHostOptions {
   const agentFile = path.join(projectRoot, AGENT_FILE);
   const global = globalFile();
   const projectText = isSameFile(agentFile, global) ? null : readTextOrNull(agentFile);
   const globalText = readGlobalText(global);
-  const options = { agentFile, globalFile: global, allowMissingStarter: true, allowUnusedLimits: true, allowLegacyEndpoints: true };
+  const options = { agentFile, globalFile: global, ...LENIENT };
   try {
     return buildCatalog(globalText, projectText, options).childHostOptions[host] ?? {};
   } catch (err) {

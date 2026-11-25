@@ -1,6 +1,6 @@
 // @sigil implements design/pi-driver.sigil PiDriver (launch spec, attach command)
 import { entryNameOf, type AgentDefinition } from '../config/agent-config.js';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChildHostOptions, LaunchSpec } from '../core/types.js';
@@ -13,6 +13,11 @@ export const CHILD_ENV: Readonly<Record<string, string>> = { PI_OFFLINE: '1', PI
  * pi extension. Subzero never reads them as input.
  */
 export const IDENTITY_ENV = ['SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT'] as const;
+
+/** The three variables with their values; the type keeps this in step with `IDENTITY_ENV`. */
+function identityVariables(identity: ChildIdentity): Record<(typeof IDENTITY_ENV)[number], string> {
+  return { SUBZERO_AGENT_NAME: identity.agentName, SUBZERO_TASK_ID: identity.taskId, SUBZERO_PROJECT_ROOT: identity.projectRoot };
+}
 
 /** Who a child run is: the values of the three identity variables. */
 export interface ChildIdentity {
@@ -42,23 +47,13 @@ export function piEnvironment(inherited: NodeJS.ProcessEnv, options: PiEnvironme
   const env: NodeJS.ProcessEnv = { ...inherited };
   for (const name of IDENTITY_ENV) delete env[name];
   if (options.childEnv !== false) Object.assign(env, CHILD_ENV);
-  const { identity } = options;
-  if (identity !== undefined) {
-    env.SUBZERO_AGENT_NAME = identity.agentName;
-    env.SUBZERO_TASK_ID = identity.taskId;
-    env.SUBZERO_PROJECT_ROOT = identity.projectRoot;
-  }
+  if (options.identity !== undefined) Object.assign(env, identityVariables(options.identity));
   return env;
 }
 
 /** The variables a child run of a task sets and an attach sets too, so that whoever attaches acts as that agent. */
 export function attachAssignments(identity: ChildIdentity): Record<string, string> {
-  return {
-    ...CHILD_ENV,
-    SUBZERO_AGENT_NAME: identity.agentName,
-    SUBZERO_TASK_ID: identity.taskId,
-    SUBZERO_PROJECT_ROOT: identity.projectRoot,
-  };
+  return { ...CHILD_ENV, ...identityVariables(identity) };
 }
 
 /** The names of the variables a child run of a task sets, for its launch spec: names only, never values. */
@@ -88,7 +83,7 @@ const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
 
 function isFile(file: string): boolean {
   try {
-    return existsSync(file) && statSync(file).isFile();
+    return statSync(file).isFile();
   } catch {
     return false;
   }
@@ -116,7 +111,7 @@ function absolutePathOf(entry: string): string | undefined {
  * once, at its first place.
  */
 export function piExtensionsOf(options: ChildHostOptions | undefined, names: readonly string[] = [], globalFilePath?: string): PiExtensions {
-  const named = (where: string) => (globalFilePath === undefined ? where : `${where} (${globalFilePath})`);
+  const whereIn = (where: string) => (globalFilePath === undefined ? where : `${where} (${globalFilePath})`);
   const fail = (problem: string): PiExtensions => ({ files: [], problem });
   if (options !== undefined) {
     for (const key of Object.keys(options)) {
@@ -163,9 +158,9 @@ export function piExtensionsOf(options: ChildHostOptions | undefined, names: rea
     const file = namedFiles.get(name);
     if (file === undefined) {
       const looksLikePath = name.includes('/') || name.startsWith('.') || name.startsWith('~');
-      return fail(`pi extension "${name}" is not defined in ${named(NAMED_WHERE)}${looksLikePath ? '; extensions are named, not given as paths' : ''}`);
+      return fail(`pi extension "${name}" is not defined in ${whereIn(NAMED_WHERE)}${looksLikePath ? '; extensions are named, not given as paths' : ''}`);
     }
-    if (!isFile(file)) return fail(`pi extension "${name}" names no file: ${file} (${named(NAMED_WHERE)})`);
+    if (!isFile(file)) return fail(`pi extension "${name}" names no file: ${file} (${whereIn(NAMED_WHERE)})`);
     add(file);
   }
   return { files };

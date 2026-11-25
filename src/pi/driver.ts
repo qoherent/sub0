@@ -34,7 +34,7 @@ import {
   type StarterTools,
   type Unavailable,
 } from '../core/types.js';
-import { attachAssignments, attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf } from './launch.js';
+import { attachAssignments, attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf, type PiExtensions } from './launch.js';
 import { missingSkills, prepareOverlay } from './overlay.js';
 import { PiRpcClient, type PiEvent, type PiResponse } from './rpc-client.js';
 
@@ -168,7 +168,7 @@ export class PiDriver implements ChildDriver {
    * models is an error that points to pi provider setup.
    */
   readonly listModels = async (options: { projectRoot?: string; childHostOptions?: ChildHostOptions } = {}): Promise<HostModel[]> => {
-    const { files: piExtensions, problem } = piExtensionsOf(options.childHostOptions, [], globalFile(this.options.env ?? process.env));
+    const { files: piExtensions, problem } = this.piExtensionsFor(options.childHostOptions);
     if (problem !== undefined) throw new Error(problem);
     const timeoutMs = this.options.listTimeoutMs ?? LIST_TIMEOUT_MS;
     const probe = this.probe([...childRpcArgs(piExtensions), '--no-session'], options.projectRoot, { strict: true });
@@ -202,7 +202,7 @@ export class PiDriver implements ChildDriver {
    */
   readonly checkModel = async (request: ModelCheckRequest): Promise<ModelCheckResult> => {
     const { model, thinking, projectRoot, signal } = request;
-    const { files: piExtensions, problem } = piExtensionsOf(request.childHostOptions, [], globalFile(this.options.env ?? process.env));
+    const { files: piExtensions, problem } = this.piExtensionsFor(request.childHostOptions);
     if (signal?.aborted) return checkFailed('cancelled', 'the check was cancelled');
     if (problem !== undefined) return checkFailed('failed', problem);
     const timeoutMs = this.options.checkTimeoutMs ?? CHECK_TIMEOUT_MS;
@@ -272,6 +272,11 @@ export class PiDriver implements ChildDriver {
     } finally {
       this.probes.delete(probe);
     }
+  }
+
+  /** The extension files for a pi run: the always-on list, and the named ones the agent lists when a child run gives them. */
+  piExtensionsFor(options: ChildHostOptions | undefined, names: readonly string[] = []): PiExtensions {
+    return piExtensionsOf(options, names, globalFile(this.options.env ?? process.env));
   }
 
   get piCommand(): string[] {
@@ -637,7 +642,7 @@ class PiChildRun {
   private async main(): Promise<ChildOutcome> {
     const { agent, taskId, brief, projectRoot, sessionsFolder, driverFilesFolder } = this.request;
     const env = this.options.env ?? process.env;
-    const { files: piExtensions, problem } = piExtensionsOf(this.request.childHostOptions, agent.extensions ?? [], globalFile(env));
+    const { files: piExtensions, problem } = this.driver.piExtensionsFor(this.request.childHostOptions, agent.extensions ?? []);
 
     const missing = missingSkills(agent.skills);
     if (missing.length > 0) {

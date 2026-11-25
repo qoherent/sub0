@@ -15,7 +15,7 @@ import {
   type RootSources,
 } from '../config/agent-config.js';
 import { Task, TaskCore, type Turn } from '../core/task-core.js';
-import { ENDED_STATES, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result } from '../core/types.js';
+import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result } from '../core/types.js';
 import type { Kernel } from '../kernel/kernel.js';
 import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
 import { completionNotice, formatResult, formatStatusLine, statusFacts, stopNotice } from './status-text.js';
@@ -368,12 +368,12 @@ export class DelegationService {
     }
   }
 
-  /** The agent file of the project, with the starter agents of the registry's hosts. */
   /** What each child run of a task starts from: the global file as it is at that moment, never a project file. */
   private childHostOptionsSource(host: string): ChildHostOptionsSource {
     return () => loadGlobalChildHostOptions(host);
   }
 
+  /** The agent file of the project, with the starter agents of the registry's hosts. */
   private loadCatalog(projectRoot: string): AgentCatalog {
     return loadAgentFile(projectRoot, { starterAgents: (host) => this.options.kernel.starterTools(host) });
   }
@@ -615,9 +615,8 @@ export class DelegationService {
       } catch (err) {
         return refuse((err as Error).message);
       }
-      task = core.load(taskId, port) ?? undefined;
+      task = core.load(taskId, port, this.childHostOptionsSource(record.task.agent.host)) ?? undefined;
       if (task === undefined) return refuse('its task record could not be loaded');
-      task.setChildHostOptionsSource(this.childHostOptionsSource(record.task.agent.host));
     }
 
     // Steering and holding use the frozen record; only a turn that opens needs the configuration, and the
@@ -840,7 +839,7 @@ export class DelegationService {
     });
   }
 
-  async attachCommand(taskId: string): Promise<{ kind: 'command'; command: string[]; env: Record<string, string> } | { kind: 'error'; message: string }> {
+  async attachCommand(taskId: string): Promise<({ kind: 'command' } & AttachInvocation) | { kind: 'error'; message: string }> {
     const { store } = await this.connect();
     store.sweep();
     const record = store.readTask(taskId);

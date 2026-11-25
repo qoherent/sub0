@@ -12,7 +12,6 @@ import { newTaskId } from './ids.js';
 import {
   ENDED_STATES,
   SessionMissingError,
-  type ChildHostOptions,
   type ChildHostOptionsSource,
   type ChildOutcome,
   type ChildPort,
@@ -31,9 +30,7 @@ export interface TaskRequest {
   brief: string;
   /** The child port of the host of the agent definition. */
   port: ChildPort;
-  /** The global file's options for the child host of the agent definition, handed to the child port on start. */
-  childHostOptions?: ChildHostOptions;
-  /** Asked at each run start in place of `childHostOptions` when given. */
+  /** Asked at each run start for the global file's options for the child host of the agent definition, which go to the child port. */
   childHostOptionsSource?: ChildHostOptionsSource;
   parentSessionId?: string;
   /** The model tier the task was delegated at; kept in the task record. */
@@ -391,12 +388,6 @@ export class Task {
   /** True once any child of the task was sent its prompt, which means the task has a child session. */
   promptEver = false;
 
-  /** From now on each run start asks the source for the child host options it hands the port. */
-  setChildHostOptionsSource(source: ChildHostOptionsSource): void {
-    this.childHostOptionsSource = source;
-  }
-
-  private childHostOptionsSource: ChildHostOptionsSource | undefined;
 
   constructor(
     readonly core: TaskCore,
@@ -405,7 +396,7 @@ export class Task {
     private readonly brief: string,
     readonly port: ChildPort,
     createdAt: string,
-    private childHostOptions: ChildHostOptions = {},
+    private readonly childHostOptionsSource?: ChildHostOptionsSource,
   ) {
     this.taskId = taskId;
     this.agent = agent;
@@ -463,7 +454,7 @@ export class Task {
 
   /** What each start hands the port. The brief is part of it, but a resume prompts with its message. */
   requestFor(): ChildRunRequest {
-    const childHostOptions = this.childHostOptionsSource !== undefined ? this.childHostOptionsSource() : this.childHostOptions;
+    const childHostOptions = this.childHostOptionsSource?.() ?? {};
     return {
       taskId: this.taskId,
       agent: this.agent,
@@ -623,8 +614,7 @@ export class TaskCore {
     } catch (err) {
       this.warn(`could not record the brief of ${taskId}: ${(err as Error).message}`);
     }
-    const task = new Task(this, taskId, agent, request.brief, request.port, createdAt, request.childHostOptions);
-    if (request.childHostOptionsSource !== undefined) task.setChildHostOptionsSource(request.childHostOptionsSource);
+    const task = new Task(this, taskId, agent, request.brief, request.port, createdAt, request.childHostOptionsSource);
     task.turns.push(new Turn(task, 1, createdAt, { kind: 'brief' }));
     return task;
   }
@@ -634,10 +624,10 @@ export class TaskCore {
    * definition and its latest turn. A latest turn with no result counts as ended, because the
    * process that ran it is gone. Null when the record is missing or has no task file.
    */
-  load(taskId: string, port: ChildPort, childHostOptions?: ChildHostOptions): Task | null {
+  load(taskId: string, port: ChildPort, childHostOptionsSource?: ChildHostOptionsSource): Task | null {
     const record = this.store.readTask(taskId);
     if (record === null || record.task === null) return null;
-    const task = new Task(this, taskId, record.task.agent, record.task.brief, port, record.createdAt, childHostOptions);
+    const task = new Task(this, taskId, record.task.agent, record.task.brief, port, record.createdAt, childHostOptionsSource);
     task.promptEver = this.store.promptWasSent(taskId);
     const latest: TurnFile | undefined = record.turns.at(-1);
     task.turns.push(

@@ -188,7 +188,6 @@ export interface ChildPort {
   steers?: boolean;
 }
 
-/** Builds the command that reopens a child session in its program's terminal interface. */
 /** What reopens a child session in a terminal: the command, and the environment assignments the child program needs there. */
 export interface AttachInvocation {
   command: string[];
@@ -201,6 +200,7 @@ export interface AttachTask {
   agent: AgentDefinition;
 }
 
+/** Builds the command that reopens a child session in its program's terminal interface. */
 export type AttachCommand = (spec: LaunchSpec, task: AttachTask) => AttachInvocation;
 
 /** Writes a child session as a document a person can read; rejects with the reason. */

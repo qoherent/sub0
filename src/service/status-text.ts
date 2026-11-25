@@ -111,7 +111,6 @@ export function formatUsage(usage: SessionUsage): string {
   ].join(' · ');
 }
 
-/** The task id comes first so it survives compaction of the parent's history. */
 /** A word as a shell reads it: left alone when it holds only safe characters, else in single quotes. */
 function shellWord(word: string): string {
   return /^[A-Za-z0-9_./:=+@%-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
@@ -123,6 +122,7 @@ export function formatAttachInvocation(invocation: AttachInvocation): string {
   return [...assignments, ...invocation.command.map(shellWord)].join(' ');
 }
 
+/** The task id comes first so it survives compaction of the parent's history. */
 export function formatResult(result: Result): string {
   const head = [`task: ${result.taskId}`, ...(result.turn !== undefined ? [`turn ${result.turn}`] : []), result.agent, `status: ${result.status}`];
   if (result.failureKind !== undefined) head.push(`failure: ${result.failureKind}`);
