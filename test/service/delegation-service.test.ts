@@ -1355,3 +1355,155 @@ describe('DelegationService task meta', () => {
     expect(seen).not.toContain('zebra-value');
   });
 });
+
+describe('DelegationService settle listener', () => {
+  const live = () => manualPort({ steers: true, resume: true });
+  const ids = (reply: DelegateReply) => (reply.kind === 'result' ? reply.result.taskId : reply.taskId);
+  const heard = (svc: DelegationService) => {
+    const reports: Parameters<Parameters<DelegationService['onSettle']>[0]>[0][] = [];
+    svc.onSettle((report) => reports.push(report));
+    return reports;
+  };
+
+  it('covers AE1: reports a timed-out turn once, with its usage, duration and metadata', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'w', parentSessionId: 'A', meta: { goal_id: 'g7' } }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle({ status: 'failed', failureKind: 'timeout', message: 'timed out after 30s' });
+    await until(() => reports.length === 1);
+    expect(reports[0]).toMatchObject({
+      taskId: ids(reply),
+      turn: 1,
+      agent: 'helper',
+      parentSessionId: 'A',
+      meta: { goal_id: 'g7' },
+      result: { status: 'failed', failureKind: 'timeout', usage: expect.any(Object), durationMs: expect.any(Number) },
+    });
+    expect(reports).toHaveLength(1);
+  });
+
+  it('covers AE2: reports a turn whose result a waited call returned, once', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    const waiting = svc.delegate({ agent: 'helper', briefText: 'w', parentSessionId: 'A' }, { wait: true });
+    await until(() => started.length === 1);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    expect(await waiting).toMatchObject({ kind: 'result' });
+    expect(reports).toHaveLength(1);
+  });
+
+  it('covers AE3: reports a running task that was cancelled, and one cancelled while it waited in the queue', async () => {
+    const { port } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    const running = await svc.delegate({ agent: 'helper', briefText: 'r', parentSessionId: 'A' }, { wait: false });
+    const waiting = await svc.delegate({ agent: 'other', briefText: 'w', parentSessionId: 'A' }, { wait: false });
+    await svc.cancel(ids(waiting));
+    await svc.cancel(ids(running));
+    await until(() => reports.length === 2);
+    expect(reports.map((r) => [r.taskId, r.result.status]).sort()).toEqual([[ids(running), 'cancelled'], [ids(waiting), 'cancelled']].sort());
+  });
+
+  it('reports a continuation that opens turn 2 and a turn that held messages opened, each with the right turn number and the same metadata', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    const first = await svc.delegate({ agent: 'helper', briefText: 'first', parentSessionId: 'A', meta: { goal_id: 'g7' } }, { wait: false });
+    await svc.continue({ taskId: ids(first), message: 'held', parentSessionId: 'A' }, { wait: false });
+    started[0]!.steerAnswer = 'settled';
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    started[1]!.emit({ kind: 'prompt_sent' });
+    started[1]!.settle();
+    await until(() => reports.length === 2);
+    await svc.continue({ taskId: ids(first), message: 'again', parentSessionId: 'A' }, { wait: false });
+    await until(() => started.length === 3);
+    started[2]!.emit({ kind: 'prompt_sent' });
+    started[2]!.settle();
+    await until(() => reports.length === 3);
+    expect(reports.map((r) => r.turn)).toEqual([1, 2, 3]);
+    expect(reports.every((r) => r.meta?.goal_id === 'g7')).toBe(true);
+  });
+
+  it('echoes the metadata of a task that a later process continues', async () => {
+    const root = makeProject();
+    const first = live();
+    const svc1 = service(root, first.port);
+    const reply = await svc1.delegate({ agent: 'helper', briefText: 'first', parentSessionId: 'A', meta: { goal_id: 'g7' } }, { wait: false });
+    first.started[0]!.emit({ kind: 'prompt_sent' });
+    first.started[0]!.settle();
+    await until(() => svc1.store.readTask(ids(reply))?.status === 'completed');
+    const second = live();
+    const svc2 = service(root, second.port);
+    const reports = heard(svc2);
+    await svc2.continue({ taskId: ids(reply), message: 'more', parentSessionId: 'A' }, { wait: false });
+    await until(() => second.started.length === 1);
+    second.started[0]!.emit({ kind: 'prompt_sent' });
+    second.started[0]!.settle();
+    await until(() => reports.length === 1);
+    expect(reports[0]).toMatchObject({ turn: 2, meta: { goal_id: 'g7' } });
+  });
+
+  it('reports no settle for a delegation with no parent session id', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    await svc.delegate({ agent: 'helper', briefText: 'w' }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(reports).toHaveLength(0);
+  });
+
+  it('warns about a listener that throws and still tells the others', async () => {
+    const { port, started } = live();
+    const warnings: string[] = [];
+    const svc = new DelegationService({ env: { SUBZERO_PROJECT_DIR: makeProject() }, warn: (m) => warnings.push(m), kernel: kernelWithPort(port) });
+    svc.onSettle(() => {
+      throw new Error('boom');
+    });
+    const reports = heard(svc);
+    await svc.delegate({ agent: 'helper', briefText: 'w', parentSessionId: 'A' }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => reports.length === 1);
+    expect(warnings.join('\n')).toMatch(/settle listener failed: boom/);
+  });
+
+  it('runs the listener after the result is in the task record and the turn is in an end state', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const seen: { stored?: string; status?: string }[] = [];
+    svc.onSettle((report) => {
+      const record = svc.store.readTask(report.taskId)!;
+      seen.push({ stored: record.result?.status, status: record.status });
+    });
+    await svc.delegate({ agent: 'helper', briefText: 'w', parentSessionId: 'A' }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => seen.length === 1);
+    expect(seen[0]).toEqual({ stored: 'completed', status: 'completed' });
+  });
+
+  it('covers AE3: reports the turn a session cancel stopped while a continuation was claiming it, once', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    const first = await svc.delegate({ agent: 'helper', briefText: 'first', parentSessionId: 'A' }, { wait: false });
+    const taskId = ids(first);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.steerAnswer = async (): Promise<'settled'> => {
+      await svc.cancelSession('A');
+      return 'settled';
+    };
+    await svc.continue({ taskId, message: 'racing', parentSessionId: 'A' }, { wait: false });
+    await until(() => reports.some((r) => r.turn === 2));
+    expect(reports.filter((r) => r.turn === 2)).toHaveLength(1);
+    expect(reports.find((r) => r.turn === 2)).toMatchObject({ taskId, result: { status: 'cancelled' } });
+  });
+});

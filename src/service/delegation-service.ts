@@ -135,6 +135,22 @@ export type TurnNotice = {
 
 export type NoticeSink = (notice: TurnNotice) => void;
 
+/**
+ * What a settle listener hears for every turn of a task that has a parent session id, whatever opened the turn.
+ * It comes after the result is written to the task record and the turn is in an end state.
+ */
+export interface SettleReport {
+  taskId: string;
+  turn: number;
+  agent: string;
+  parentSessionId: string;
+  /** The caller metadata of the task, as given; none for a task without any. */
+  meta?: TaskMeta;
+  result: Result;
+}
+
+export type SettleListener = (report: SettleReport) => void;
+
 export type CollectReply =
   | { kind: 'result'; result: Result; openedTurn?: number }
   /** Every uncollected turn, oldest first, then the status of the latest turn when it has not settled. */
@@ -322,6 +338,7 @@ export class DelegationService {
   private readonly opening = new Map<string, Set<Opening>>();
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly sinks = new Set<NoticeSink>();
+  private readonly settleListeners = new Set<SettleListener>();
   private readonly limiter = new ModelLimiter();
   /** The priority each task last queued a turn at, so a turn that held messages open queues at it too. */
   private readonly taskPriorities = new Map<string, Priority>();
@@ -360,6 +377,15 @@ export class DelegationService {
   }
 
   /**
+   * Register a listener that hears the settle report of every turn of a task with a parent session id,
+   * for every status, whether or not a call waited for it. Returns a function that removes it.
+   */
+  onSettle(listener: SettleListener): () => void {
+    this.settleListeners.add(listener);
+    return () => this.settleListeners.delete(listener);
+  }
+
+  /**
    * Resolve the project root and connect. Until a root resolves, every call tries
    * again and throws the unresolved root error; once it resolves it never changes.
    */
@@ -393,6 +419,23 @@ export class DelegationService {
     const session = this.sessions.get(parentSessionId) ?? new Set<string>();
     this.sessions.set(parentSessionId, session);
     session.add(task.taskId);
+    void turn.result.then((result) => {
+      const report: SettleReport = {
+        taskId: task.taskId,
+        turn: turn.number,
+        agent: task.agent.name,
+        parentSessionId,
+        ...(task.meta !== undefined ? { meta: task.meta } : {}),
+        result,
+      };
+      for (const listener of this.settleListeners) {
+        try {
+          listener(report);
+        } catch (err) {
+          this.warn(`a settle listener failed: ${(err as Error).message}`);
+        }
+      }
+    });
     void turn.result.finally(() => {
       // A newer turn keeps the task live in its session.
       if (task.latest.settledResult === undefined) return;
@@ -695,6 +738,8 @@ export class DelegationService {
     const reply = await task.followUp(request.message, beforeNewTurn);
     // A session cancel that landed while the turn was being claimed stops it before it is attached.
     if (opening.cancelled && reply.outcome === 'new_turn') {
+      // The turn is claimed in the record, so it reports its settle like any other turn.
+      this.track(task, reply.turn!, parentSessionId);
       await reply.turn!.cancel();
       return refuse('the conversation was cancelled while the message was being delivered');
     }
