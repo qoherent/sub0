@@ -2,6 +2,23 @@
 
 ## Unreleased (v0.2)
 
+- A structured event for each ended turn (pi). The pi parent now publishes one
+  event on pi's extension event bus, channel `subzero:turn-settled`, whenever a
+  turn of one of its tasks ends, in addition to the prose notice. It carries the
+  task, turn, agent, status, failure kind, duration, usage, the worktree branch
+  and commit, and your own `meta`, so an extension such as `pi-egg-memory` can
+  release a lease or record a timeout without the parent model reading
+  anything. Pass `meta` (up to 8 short text values, for example
+  `{goal_id: "g7"}`) to `subagent`; it is kept with the task, echoed in every
+  event of the task and never shown to the child. Claude Code has no structured
+  event.
+- Priority for waiting tasks. `delegate` and `continue` (Claude Code) and
+  `subagent` and `subzero_continue` (pi) take an optional `priority` of `low`,
+  `normal` (the default) or `high`. On a model whose slots are full, the waiting
+  task with the highest priority starts first and equal priorities keep their
+  order, so an urgent critic task no longer waits behind a queue of builds. A
+  running child is never stopped, and a steady stream of `high` tasks can hold a
+  `low` task back.
 - The parent sees your agents. The `delegate` description (Claude Code) and the
   `subagent` description (pi) now list the agents your project's agent file
   defines, one line each with the agent's description and a `(worktree)` mark for

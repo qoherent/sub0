@@ -556,3 +556,50 @@ describe('agent list documentation', () => {
     expect(CHANGELOG).toMatch(/The parent sees your agents/);
   });
 });
+
+describe('settle event and priority documentation', () => {
+  const limits = flat(sectionOfDoc('`models.parallel`: limits per model'));
+  const event = flat(sectionOfDoc('The settle event (pi)'));
+
+  it('says how priority orders the queue, and what it never does', () => {
+    expect(limits).toContain('### Priority: which waiting task starts first');
+    expect(limits).toMatch(/optional `priority` of `low`, `normal` or `high`/);
+    expect(limits).toMatch(/highest priority starts first, and tasks of equal priority start in the order they queued/);
+    expect(limits).toMatch(/never stops, pauses or replaces a child that is already running/);
+    expect(limits).toMatch(/`low` task can wait without bound/);
+    expect(limits).toMatch(/refused with an error that names them/);
+  });
+
+  it('no longer calls the queue only first come first served', () => {
+    expect(limits).not.toMatch(/waits as queued, first come first served/);
+    expect(flat(read('docs/design.md'))).not.toMatch(/released first come first served/);
+  });
+
+  it('names the channel, every field and the version', () => {
+    expect(event).toContain('pi.events.on(\'subzero:turn-settled\'');
+    for (const field of ['version', 'sessionId', 'taskId', 'turn', 'agent', 'status', 'failureKind', 'message', 'durationMs', 'usage', 'workspace', 'meta']) {
+      expect(event).toContain(`\`${field}\``);
+    }
+    expect(event).toMatch(/\| `version` \| `1` \|/);
+  });
+
+  it('says when it fires and when it does not, and that Claude Code has none', () => {
+    expect(event).toMatch(/Claude Code has no structured event/);
+    expect(event).toMatch(/including a turn that a `subzero_await` call collected/);
+    expect(event).toMatch(/abandoned across a reload/);
+    expect(event).toMatch(/holds none of the child's own text/);
+    expect(event).toMatch(/never absent/);
+  });
+
+  it('states the metadata bounds and that the child never sees it', () => {
+    expect(event).toMatch(/at most 8 keys, keys of 1 to 40 letters, digits, `_`, `\.` or `-`, and values of at most 200 characters/);
+    expect(event).toMatch(/never given to the child/);
+    expect(event).toMatch(/`delegate` on Claude Code takes no `meta`/);
+  });
+
+  it('records both changes in the changelog and the status page', () => {
+    expect(CHANGELOG).toMatch(/A structured event for each ended turn \(pi\)/);
+    expect(CHANGELOG).toMatch(/Priority for waiting tasks/);
+    expect(flat(read('docs/status.md'))).toMatch(/Settle event and queue priority/);
+  });
+});

@@ -528,8 +528,9 @@ directly. That skips subzero and brings back the context pollution. So:
   with its name, so they share its `parallel` limit. In the spike an entry holds only `parallel`; its
   `base_url`, `api` and `api_key` join it in v0.2, replacing the former `models:` endpoint entries.
 - **Parallel limit.** The Delegation service counts only the children of its own process that are
-  `Starting` or `Live`. Past the limit a delegation stays `Pending` and is released first come first served
-  when one ends, whether it settles, fails or is cancelled. A second process or window is not counted, and
+  `Starting` or `Live`. Past the limit a delegation stays `Pending` and is released highest priority first (`low`, `normal` or
+  `high`; first come first served among equal priorities) when one ends, whether it settles, fails or is
+  cancelled. A priority never stops a running child. A second process or window is not counted, and
   nothing is locked or signalled across processes.
 - **Project root.** Resolved once for each Delegation service (one per process on Claude Code, one per pi session on pi): `SUBZERO_PROJECT_DIR` (empty counts as unset), then the
   first root the parent reports, then the CLI's working directory; never the server's own. It is absolute
@@ -673,7 +674,7 @@ pi is the second parent host. The contract is `design/pi-extension.sigil`; the p
   output) takes the name compound-engineering asks for, so subzero replaces pi-subagents for CE and warns when
   pi-subagents is still loaded. `subzero_await` (30 s default wait, 600 s cap), `subzero_tasks` and
   `subzero_cancel` mean what `await`, `tasks` and `cancel` mean on Claude; `/subzero` lists, attaches and
-  cancels and discards. The `worktree` field chooses a worktree workspace; `isolation` and fork requests are refused with a clear error. Several `subagent` calls in one message
+  cancels and discards. The `worktree` field chooses a worktree workspace; `isolation` and fork requests are refused with a clear error. `priority` orders a waiting task and `meta` carries the caller's own bookkeeping, which the extension echoes in a structured event on pi's event bus for each ended turn (see the configuration reference). Several `subagent` calls in one message
   start together, up to each endpoint's parallel limit.
 - **Models.** There is no session-model fallback. A subagent call with no `model` runs the agent on its own
   tier or on `medium`; the CE tier words map as on Claude (`cheapest capable` → `small`, `mid-tier` →

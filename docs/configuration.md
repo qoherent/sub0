@@ -333,8 +333,9 @@ The key is a full model id, as a tier's `model` writes it (`r9700/Qwen3.8`).
 The value is the most children that run at once on that model; it must be a
 positive whole number. The limit belongs to the one model id, so every tier that
 names it shares the limit: in the example `small` and `medium` together run one
-child at a time. Past the limit a delegation waits as queued, first come first
-served, and starts when a child ends. A one-GPU model server usually wants 1 for
+child at a time. Past the limit a delegation waits as queued, highest
+[priority](#priority-which-waiting-task-starts-first) first and first come first
+served among equal priorities, and starts when a child ends. A one-GPU model server usually wants 1 for
 each model it serves; a server that runs several models at once needs a limit
 for each of them.
 
@@ -350,6 +351,26 @@ for each of them.
 - The model server's address and key are in pi's own configuration
   (`~/.pi/agent/models.json`).
 - `models.parallel` goes in the global file and in the agent file.
+
+### Priority: which waiting task starts first
+
+`delegate` and `continue` on Claude Code, and `subagent` and `subzero_continue` on
+pi, take an optional `priority` of `low`, `normal` or `high`. It is `normal` when you
+give none. It only matters while a model's slots are full: the waiting task with the
+highest priority starts first, and tasks of equal priority start in the order they
+queued. The queue place in a task listing follows that order.
+
+- A priority never stops, pauses or replaces a child that is already running. A
+  `high` critic task on a model with `parallel: 1` still waits for the build that is
+  running now; it only goes ahead of the builds that are waiting.
+- With a free slot a task starts at once, whatever its priority.
+- The priority is fixed when the task's turn queues. A `continue` that only steers a
+  running child, or holds its message for a turn that has not started, changes
+  nothing. A turn that held messages open takes the priority of the turn before it.
+- Strict order has a cost: while `high` tasks keep arriving, a `low` task can wait
+  without bound. Send `high` only for work that must go first.
+- Like the limit itself, the queue is per process.
+- A value other than the three levels is refused with an error that names them.
 
 ### `endpoints:` is a load error
 
@@ -749,6 +770,48 @@ refuses and writes
 nothing when the pi check fails, the existing file fails to load for a reason
 other than missing starter entries, or the medium tier is on another host.
 To add `small` or `large` afterwards, run guided init, or add them by hand.
+
+## The settle event (pi)
+
+When a turn of one of its tasks ends, the pi parent publishes one structured event
+on pi's extension event bus, so an extension such as `pi-egg-memory` can release a
+worker's lease or record a timeout without the parent model reading anything. The
+prose completion notice is sent as before; the event is added next to it. Claude
+Code has no structured event: its parent keeps the text notice.
+
+Subscribe with `pi.events.on('subzero:turn-settled', handler)`. The event is an
+object:
+
+| Field | Holds |
+|---|---|
+| `version` | `1` |
+| `sessionId` | The pi session that started the task |
+| `taskId`, `turn`, `agent` | Which task and turn ended, and the agent name |
+| `status` | `completed`, `truncated`, `failed` or `cancelled` |
+| `failureKind`, `message` | Only when the turn failed: `timeout`, `crashed`, `error` or `skill_mismatch`, and the reason |
+| `durationMs` | How long the child ran, when it ran |
+| `usage` | Tokens, cost and context use, as in the result. A measure subzero could not get is `{ unavailable: "<why>" }`, never zero and never absent. A turn cancelled before its child started has every measure unavailable |
+| `workspace` | For a worktree task: the branch, the commit, the start commit and whether anything changed |
+| `meta` | The caller's metadata, or an empty object |
+
+The event holds none of the child's own text.
+
+- **When it fires.** For every ended turn of a task of this pi session, whatever its
+  status, including a turn that a `subzero_await` call collected (which gets no prose
+  notice) and a turn that a continued task opens. It comes after the result is
+  recorded, so a task listing shows the same state.
+- **When it does not.** It is not published for a task of another session, for a
+  task that ended with the session (the session has closed by then), or for a task
+  abandoned across a reload: that one is still reported by the reload report, as
+  text.
+- **`meta`.** Pass `meta` to `subagent`: a map of short text values such as
+  `{goal_id: "g7"}`. subzero keeps it with the task and echoes it, unchanged, in the
+  event of every turn of that task, also when another process continues the task.
+  It is never given to the child: not in its brief, its environment or its prompt.
+  The bounds are at most 8 keys, keys of 1 to 40 letters, digits, `_`, `.` or `-`,
+  and values of at most 200 characters; a call over a bound is refused with the
+  limit named, before any task starts. `delegate` on Claude Code takes no `meta`.
+- **A subscriber that throws** does not stop the session or the notice.
 
 ## Environment variables
 

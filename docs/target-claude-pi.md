@@ -96,8 +96,8 @@ characters, always in context) load at start. Full schemas load on demand throug
 
 | Tool | Loading | Notes |
 |---|---|---|
-| `delegate(agent, brief, files?, expected_output?, from?, wait?)` | `_meta["anthropic/alwaysLoad"]: true` | The one tool used on every delegation. Load it upfront so the proxy-skill path doesn't need a ToolSearch hop. Keep its schema small. |
-| `continue(task, message, overrides?)` | deferred | Same task, same pi session; respawns pi if its process has exited |
+| `delegate(agent, brief, files?, expected_output?, from?, priority?, wait?)` | `_meta["anthropic/alwaysLoad"]: true` | The one tool used on every delegation. Load it upfront so the proxy-skill path doesn't need a ToolSearch hop. Keep its schema small. |
+| `continue(task, message, priority?, overrides?)` | deferred | Same task, same pi session; respawns pi if its process has exited |
 | `ask(task, question)` | deferred, `readOnlyHint` | Answers from a read-only probe fork; the main session is untouched |
 | `tasks(task?, scope?, detail?)` | deferred, `readOnlyHint` | Lists this conversation's tasks, or returns one task's report (no LLM) |
 | `await(tasks, timeout_s)` / `cancel(task)` | deferred (`await` is `readOnlyHint`) | Used by subagents, `-p` runs and explicit background mode |
