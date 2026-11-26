@@ -742,7 +742,7 @@ describe('pi extension settle event and priority', () => {
     expect(h.started).toHaveLength(0);
   });
 
-  it('queues a high task ahead of a waiting normal task, on subagent and on subzero_continue', async () => {
+  it('queues a high subagent task ahead of a waiting normal task', async () => {
     const h = await setup(LIMITED);
     await h.run('subagent', { task: 'running', async: true });
     const normal = idOf(textOf(await h.run('subagent', { task: 'normal', async: true })));
@@ -751,5 +751,18 @@ describe('pi extension settle event and priority', () => {
     expect(textOf(await h.run('subzero_tasks', {}))).toMatch(new RegExp(`${normal}[^\\n]*place 2`));
     const badContinue = await h.run('subzero_continue', { task: normal, message: 'm', priority: 'soon' });
     expect(textOf(badContinue)).toMatch(/low, normal, high/);
+  });
+
+  it('queues a high-priority continuation ahead of a waiting normal task', async () => {
+    const h = await setup(LIMITED);
+    const completed = idOf(textOf(await h.run('subagent', { task: 'completed', async: true })));
+    await until(() => h.started.length === 1);
+    h.settled(h.started[0]!);
+    await until(() => h.fake.events.length === 1);
+    await h.run('subagent', { task: 'running', async: true });
+    const normal = idOf(textOf(await h.run('subagent', { task: 'normal', async: true })));
+    const reply = textOf(await h.run('subzero_continue', { task: completed, message: 'again', priority: 'high' }));
+    expect(reply).toMatch(/place 1/);
+    expect(textOf(await h.run('subzero_tasks', {}))).toMatch(new RegExp(`${normal}[^\\n]*place 2`));
   });
 });

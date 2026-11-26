@@ -25,7 +25,7 @@ export function validateMeta(value: unknown): { meta: TaskMeta | undefined } | {
     }
     if (typeof entry !== 'string') return { error: `the meta value of ${key} must be text` };
     if (entry.length > MAX_META_VALUE_LENGTH) return { error: `a meta value is at most ${MAX_META_VALUE_LENGTH} characters` };
-    meta[key] = entry;
+    Object.defineProperty(meta, key, { value: entry, enumerable: true, writable: true, configurable: true });
   }
   return { meta };
 }

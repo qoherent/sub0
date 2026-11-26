@@ -6,6 +6,12 @@ describe('validateMeta', () => {
     expect(validateMeta({ goal_id: 'g7', 'lane.1-a': 'critic' })).toEqual({ meta: { goal_id: 'g7', 'lane.1-a': 'critic' } });
   });
 
+  it('preserves a __proto__ key as ordinary metadata', () => {
+    const meta = JSON.parse('{"__proto__":"value"}');
+    const result = validateMeta(meta);
+    expect(JSON.stringify(result)).toBe('{"meta":{"__proto__":"value"}}');
+  });
+
   it('treats an absent or empty map as no metadata', () => {
     expect(validateMeta(undefined)).toEqual({ meta: undefined });
     expect(validateMeta({})).toEqual({ meta: undefined });
