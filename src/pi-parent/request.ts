@@ -1,6 +1,8 @@
 // @sigil implements design/pi-extension.sigil PiExtension (subagent request)
 import { mapRequest } from '../config/tier-words.js';
 import type { Delegation } from '../service/delegation-service.js';
+import { parsePriority } from '../service/priority.js';
+import { validateMeta } from '../service/task-meta.js';
 
 export interface PiRequest {
   task: string;
@@ -10,6 +12,8 @@ export interface PiRequest {
   files?: string[];
   expected_output?: string;
   worktree?: boolean;
+  priority?: string;
+  meta?: unknown;
   isolation?: string;
   context?: string;
   action?: string;
@@ -25,6 +29,10 @@ export function mapPiRequest(request: PiRequest, tiers: readonly string[] | (() 
   if (request.action !== undefined || Object.keys(request).some((key) => key.startsWith('workflow'))) {
     return { error: 'Use subzero_tasks, subzero_await or subzero_cancel to manage tasks.' };
   }
+  const priority = parsePriority(request.priority);
+  if ('error' in priority) return { error: priority.error };
+  const meta = validateMeta(request.meta);
+  if ('error' in meta) return { error: meta.error };
   const mapped = mapRequest(request.agent, request.model, typeof tiers === 'function' ? tiers() : tiers);
   const delegation: Delegation = {
     briefText: request.task,
@@ -34,6 +42,8 @@ export function mapPiRequest(request: PiRequest, tiers: readonly string[] | (() 
     ...(request.files !== undefined ? { files: request.files } : {}),
     ...(request.expected_output !== undefined ? { expectedOutput: request.expected_output } : {}),
     ...(request.worktree !== undefined ? { workspace: request.worktree ? ('worktree' as const) : ('shared' as const) } : {}),
+    ...(request.priority !== undefined ? { priority: priority.priority } : {}),
+    ...(meta.meta !== undefined ? { meta: meta.meta } : {}),
   };
   return mapped.tier.kind === 'unmatched'
     ? { delegation, notice: `model "${mapped.tier.value}" was not used` }

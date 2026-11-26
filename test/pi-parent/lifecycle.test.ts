@@ -294,3 +294,28 @@ describe('pi reload report of stopped turns', () => {
     await third.fake.emit('session_shutdown', { reason: 'quit' });
   });
 });
+
+describe('pi settle event and the reload report', () => {
+  it('covers AE8: a reload that sends the reload report of an abandoned task publishes no event for it', async () => {
+    const root = makeProject(TIERED_YAML.replace('  parallel:\n', '  parallel:\n    r9700/Qwen3.8: 1\n'));
+    const boot = async (reason?: 'reload') => {
+      const { port, runs } = manualPort({ steers: true, resume: true });
+      const fake = fakePi(root);
+      const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+      registerPiExtension(fake.api, () => service);
+      await fake.emit('session_start', reason !== undefined ? { reason } : {});
+      const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+      return { runs, fake, run };
+    };
+    const first = await boot();
+    await first.run('subagent', { task: 'one' });
+    const queued = idOf(textOf(await first.run('subagent', { task: 'two' })));
+    await until(() => first.runs.length === 1);
+    expect(textOf(await first.run('subzero_continue', { task: queued, message: 'lost' }))).toMatch(/queued/);
+    await first.fake.emit('session_shutdown', { reason: 'reload' });
+    const second = await boot('reload');
+    expect(stopped(second.fake)).toHaveLength(1);
+    expect(second.fake.events).toEqual([]);
+    await second.fake.emit('session_shutdown', { reason: 'quit' });
+  });
+});

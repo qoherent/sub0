@@ -10,6 +10,8 @@ import type { DelegationService, TaskListing } from '../service/delegation-servi
 import { describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, listingStatus, pendingOf, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
+import { parsePriority } from '../service/priority.js';
+import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
 import { clashWarning, SessionWidget } from './ui.js';
 
@@ -23,6 +25,10 @@ const formatSessionListing = (tasks: TaskListing[]) =>
 const DISCARD_USAGE = 'Usage: /subzero discard <id> [--force]';
 const USAGE = `Usage: /subzero [attach <id> | cancel [id] | discard <id> [--force] | ${INIT_SYNTAX}]`;
 const CONTINUE_HINT = 'When the user gives information that a running or finished task needs, subzero_continue sends that task a follow-up message, written self-contained like a brief.';
+const PRIORITY_DESCRIPTION =
+  'Where the task waits for a free slot of its model: high starts before normal, normal before low, equal priorities in the order queued. It never stops a running child. Defaults to normal.';
+const META_DESCRIPTION =
+  'Your own bookkeeping, up to 8 short text values such as {goal_id: "g7"}. It is echoed in the structured event on subzero:turn-settled for each turn of this task and is never shown to the child.';
 const BASE_DESCRIPTION = `Delegate an isolated task. Await background tasks with subzero_await before using their results. ${CONTINUE_HINT}`;
 
 /**
@@ -54,6 +60,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   let warning: string | undefined;
   let description = BASE_DESCRIPTION;
   let stopNotices: (() => void) | undefined;
+  let stopSettle: (() => void) | undefined;
   /** The waited calls a message typed mid-turn may end, each by its own signal. */
   const waits = new Set<AbortController>();
   const startWait = (): { until: AbortSignal; done: () => void; ended: () => boolean } => {
@@ -107,6 +114,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   };
   pi.on('session_start', async (event, ctx) => {
     stopNotices?.();
+    stopSettle?.();
     service = createService(ctx);
     sessionId = ctx.sessionManager.getSessionId();
     projectRoot = ctx.cwd;
@@ -124,6 +132,14 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         const text = await svc.notice(notice.taskId, notice.result.status, sessionId, names.collect, notice.turn);
         if (!activeSession.closed) sendCompletion(pi, text);
       })().catch(() => {});
+    });
+    // Every ended turn of this session's tasks is published as a structured event, next to the notices.
+    const ownSession = sessionId;
+    stopSettle = svc.onSettle((report) => {
+      if (report.parentSessionId !== ownSession || activeSession.closed) return;
+      try {
+        pi.events.emit(SETTLE_CHANNEL, settleEvent(report));
+      } catch { /* A failing subscriber must not break the session. */ }
     });
     if (event?.reason === 'reload' || event?.reason === 'resume') {
       try {
@@ -147,6 +163,8 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     const count = (await svc.listLiveSession(sessionId)).length;
     stopNotices?.();
     stopNotices = undefined;
+    stopSettle?.();
+    stopSettle = undefined;
     // The session ends here, so each stopped turn is recorded as stopped by a session end.
     void svc.cancelSession(sessionId, 'session_end');
     if (!(await svc.shutdown())) killRemaining();
@@ -171,6 +189,8 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       async: Type.Optional(Type.Boolean()), files: Type.Optional(Type.Array(Type.String())),
       expected_output: Type.Optional(Type.String()), worktree: Type.Optional(Type.Boolean()),
       isolation: Type.Optional(Type.String()), context: Type.Optional(Type.String()),
+      priority: Type.Optional(Type.String({ description: PRIORITY_DESCRIPTION })),
+      meta: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: META_DESCRIPTION })),
       action: Type.Optional(Type.String()), workflow: Type.Optional(Type.Unknown()),
     }),
     async execute(_id, args, signal, _update, ctx) {
@@ -263,10 +283,15 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     name: 'subzero_continue', label: 'Continue a subzero task',
     description:
       'Send a follow-up message to a task of this session. A running child is steered, one that has not started holds the message, and a finished child starts a new turn in the same session. Write the message self-contained: the child sees nothing else.',
-    parameters: Type.Object({ task: Type.String(), message: Type.String(), async: Type.Optional(Type.Boolean()) }),
+    parameters: Type.Object({
+      task: Type.String(), message: Type.String(), async: Type.Optional(Type.Boolean()),
+      priority: Type.Optional(Type.String({ description: PRIORITY_DESCRIPTION })),
+    }),
     async execute(_id, args, signal, _update, ctx) {
       return respond(async () => {
         const svc = getService();
+        const priority = parsePriority(args.priority);
+        if ('error' in priority) throw new Error(priority.error);
         const forced = ctx.mode === 'print' || ctx.mode === 'json';
         const wait = forced || args.async === false;
         const abort = () => void stopSession(svc, ctx);
@@ -277,7 +302,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         const typing = wait && !forced ? startWait() : undefined;
         try {
           const reply = await svc.continue(
-            { taskId: args.task, message: args.message, parentSessionId: sessionId },
+            { taskId: args.task, message: args.message, ...(args.priority !== undefined ? { priority: priority.priority } : {}), parentSessionId: sessionId },
             { wait, ...(typing ? { until: typing.until } : {}), ...(forced ? { followOn: true } : {}), onState: () => void widget?.refresh() },
           );
           let text = describeContinueReply(reply, names);

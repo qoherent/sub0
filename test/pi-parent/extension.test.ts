@@ -56,6 +56,13 @@ describe('pi extension worktrees', () => {
     return taskId;
   }
 
+  it('carries the branch and the commit of a worktree task in its settle event', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    await until(() => h.fake.events.length === 1);
+    expect(h.fake.events[0]!.data).toMatchObject({ taskId, status: 'completed', workspace: { kind: 'worktree', branch: `subzero/${taskId}`, commit: expect.any(String), changed: true } });
+  });
+
   it('AE1: the worktree field starts the child in a worktree, and false keeps an agent that defaults to one in the project root', async () => {
     const h = await setup();
     const execute = h.fake.tools.get('subagent')!.execute;
@@ -609,5 +616,140 @@ describe('pi extension agent list', () => {
     const { subagent } = await start(WITH_BUILDER);
     const agent = (subagent.parameters as any).properties.agent;
     expect(agent.description).toMatch(/listed in the description of this tool/);
+  });
+});
+
+describe('pi extension settle event and priority', () => {
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+  const LIMITED = TIERED_YAML.replace('  parallel:\n', '  parallel:\n    r9700/Qwen3.8: 1\n');
+  const completions = (fake: ReturnType<typeof fakePi>) =>
+    (fake.messages as [{ customType: string }, unknown][]).filter(([message]) => message.customType === 'subzero-completion');
+
+  async function setup(yaml = TIERED_YAML) {
+    const root = makeProject(yaml);
+    const { port, started } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => service);
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    const settled = (run_: (typeof started)[number], extra: Record<string, unknown> = {}) => {
+      run_.emit({ kind: 'prompt_sent' });
+      run_.settle(extra);
+    };
+    return { root, started, fake, service, run, settled };
+  }
+
+  it('covers AE1: publishes one event for a timed-out turn, with its metadata, and still sends the completion notice', async () => {
+    const h = await setup();
+    const id = idOf(textOf(await h.run('subagent', { task: 'build', async: true, meta: { goal_id: 'g7' } })));
+    await until(() => h.started.length === 1);
+    h.settled(h.started[0]!, { status: 'failed', failureKind: 'timeout', message: 'timed out after 30s' });
+    await until(() => h.fake.events.length === 1);
+    expect(h.fake.events[0]).toMatchObject({
+      channel: 'subzero:turn-settled',
+      data: { version: 1, sessionId: 'pi-session', taskId: id, turn: 1, agent: 'general', status: 'failed', failureKind: 'timeout', meta: { goal_id: 'g7' } },
+    });
+    expect(h.fake.events[0]!.data.usage).toBeDefined();
+    await until(() => completions(h.fake).length === 1);
+  });
+
+  it('covers AE2: publishes the event for a turn a subzero_await call collected, which gets no completion notice', async () => {
+    const h = await setup();
+    const id = idOf(textOf(await h.run('subagent', { task: 'build', async: true })));
+    await until(() => h.started.length === 1);
+    const awaiting = h.run('subzero_await', { tasks: [id], timeout_s: 5 });
+    h.settled(h.started[0]!);
+    await awaiting;
+    await until(() => h.fake.events.length === 1);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(h.fake.events).toHaveLength(1);
+    expect(completions(h.fake)).toHaveLength(0);
+  });
+
+  it('covers AE3: publishes a cancelled event for a task the parent cancelled', async () => {
+    const h = await setup();
+    const id = idOf(textOf(await h.run('subagent', { task: 'build', async: true })));
+    await until(() => h.started.length === 1);
+    await h.run('subzero_cancel', { task: id });
+    await until(() => h.fake.events.length === 1);
+    expect(h.fake.events[0]!.data).toMatchObject({ taskId: id, status: 'cancelled' });
+  });
+
+  it('gives a task cancelled while it waited an all-unavailable usage and no duration', async () => {
+    const h = await setup(LIMITED);
+    await h.run('subagent', { task: 'one', async: true });
+    const waiting = idOf(textOf(await h.run('subagent', { task: 'two', async: true })));
+    await h.run('subzero_cancel', { task: waiting });
+    await until(() => h.fake.events.length === 1);
+    const data = h.fake.events[0]!.data;
+    expect(data).toMatchObject({ taskId: waiting, status: 'cancelled' });
+    expect(data).not.toHaveProperty('durationMs');
+    expect(Object.values(data.usage).every((m: any) => typeof m === 'object' && 'unavailable' in m)).toBe(true);
+  });
+
+  it('publishes turn 2 of a continued task with the same metadata', async () => {
+    const h = await setup();
+    const id = idOf(textOf(await h.run('subagent', { task: 'build', async: true, meta: { goal_id: 'g7' } })));
+    await until(() => h.started.length === 1);
+    h.settled(h.started[0]!);
+    await until(() => h.fake.events.length === 1);
+    await h.run('subzero_continue', { task: id, message: 'again' });
+    await until(() => h.started.length === 2);
+    h.settled(h.started[1]!);
+    await until(() => h.fake.events.length === 2);
+    expect(h.fake.events[1]!.data).toMatchObject({ taskId: id, turn: 2, meta: { goal_id: 'g7' } });
+  });
+
+  it('publishes nothing for a task of another parent session id', async () => {
+    const h = await setup();
+    await h.service.delegate({ briefText: 'other', parentSessionId: 'someone-else' }, { wait: false });
+    await until(() => h.started.length === 1);
+    h.settled(h.started[0]!);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.fake.events).toEqual([]);
+  });
+
+  it('publishes nothing for a turn that ends after the session closed', async () => {
+    const h = await setup();
+    await h.run('subagent', { task: 'mine', async: true });
+    await until(() => h.started.length === 1);
+    await h.fake.emit('session_shutdown', { reason: 'quit' });
+    h.started[0]!.settle();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.fake.events).toEqual([]);
+  });
+
+  it('keeps the session and the completion notice going when a subscriber throws', async () => {
+    const h = await setup();
+    h.fake.bus.failing = true;
+    await h.run('subagent', { task: 'build', async: true });
+    await until(() => h.started.length === 1);
+    h.settled(h.started[0]!);
+    await until(() => completions(h.fake).length === 1);
+    expect(h.fake.events).toEqual([]);
+  });
+
+  it('covers AE7: refuses a priority outside the three levels and metadata over a bound, and starts no task', async () => {
+    const h = await setup();
+    const bad = await h.run('subagent', { task: 'x', async: true, priority: 'urgent' });
+    expect(textOf(bad)).toMatch(/low, normal, high/);
+    expect((bad as { isError?: boolean }).isError).toBe(true);
+    const nine = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`k${i}`, 'v']));
+    const tooMany = await h.run('subagent', { task: 'x', async: true, meta: nine });
+    expect(textOf(tooMany)).toMatch(/at most 8 keys/);
+    expect(h.started).toHaveLength(0);
+  });
+
+  it('queues a high task ahead of a waiting normal task, on subagent and on subzero_continue', async () => {
+    const h = await setup(LIMITED);
+    await h.run('subagent', { task: 'running', async: true });
+    const normal = idOf(textOf(await h.run('subagent', { task: 'normal', async: true })));
+    const high = textOf(await h.run('subagent', { task: 'high', async: true, priority: 'high' }));
+    expect(high).toMatch(/place 1/);
+    expect(textOf(await h.run('subzero_tasks', {}))).toMatch(new RegExp(`${normal}[^\\n]*place 2`));
+    const badContinue = await h.run('subzero_continue', { task: normal, message: 'm', priority: 'soon' });
+    expect(textOf(badContinue)).toMatch(/low, normal, high/);
   });
 });
