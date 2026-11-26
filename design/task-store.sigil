@@ -35,7 +35,9 @@ component TaskStore {
     has prepared a worktree, the *workspace facts* of that worktree: the path,
     the branch and the start commit. A later process loads them to continue,
     attach to or discard the task, and a record written before they existed
-    reads as a shared task.
+    reads as a shared task. task.json also holds the task meta of the task,
+    when it has one, and a record written before it existed reads as a task
+    with no task meta.
 
     A new turn opens by an exclusive create of its turn file, which holds
     the owner process of the process that claims it. The latest turn is the

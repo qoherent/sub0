@@ -2,7 +2,9 @@
   delegation, brief text, session cancel, completion notice, stop notice,
   status line, result text, queued task, collect tool, guided setup,
   setup operations, guide text, setup refusal, continuation, notice sink,
+  settle listener, settle report, priority,
 }
+@design/task-core.sigil from TaskCore import { task meta }
 @design/agent-config.sigil from AgentConfig import {
   tier word, tier text, unmatched tier text, agent alias, agent file,
   project root, SUBZERO_PROJECT_DIR, load error, general agent, model tier,
@@ -460,7 +462,25 @@ component PiExtension {
   interface {
     Map the worktree field of the subagent tool to the workspace of the
     delegation: true is worktree, false is shared and none leaves it to the
-    agent. Offer a *discard tool*, subzero_discard, with a task id and an
+    agent. Let the subagent tool accept an optional priority, low, normal or
+    high, and an optional meta, which it passes to the delegation as the task
+    meta, and let the subzero_continue tool accept an optional priority. Refuse
+    a priority that is none of the three, and a meta that is over the bounds
+    of the task meta, with an error that names the limit, before any task
+    starts. At the start of a pi session register a settle listener with the
+    session core, remove it at the next session start and at shutdown, and
+    publish each settle report on the extension event bus of pi on the channel
+    subzero:turn-settled as one event with version 1, the session id, the
+    task id, the turn number, the agent name, the status, the failure kind and
+    the message when there are any, the duration when there is one, the usage,
+    the workspace facts when there are any, and the task meta. A turn with no
+    usage in its result gets a usage whose every measure is unavailable. The
+    event holds no result text. Publish no event for a settle report of
+    another parent session id, none after the end of the pi session, and none
+    for a task that a reload report names as abandoned. A subscriber that
+    throws never stops the session or the completion notice. The completion
+    notice and the stop notice are sent as before. Offer a *discard tool*,
+    subzero_discard, with a task id and an
     optional force, for the tasks of this session, and the slash command
     /subzero discard with a task id and an optional --force for the person.
 

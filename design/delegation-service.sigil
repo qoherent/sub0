@@ -2,7 +2,7 @@
   task, task id, brief, child run, result, domain event, child port,
   child run state, enqueue time, start time, child driver, transcript, attach command,
   launch spec, model listing, model check, prerequisites check, starter tools,
-  follow-up message, delivery outcome, turn, turn number,
+  follow-up message, delivery outcome, turn, turn number, task meta,
 }
 @design/cli.sigil from Cli import { subzero init }
 @design/agent-config.sigil from AgentConfig import {
@@ -42,6 +42,8 @@ component DelegationService {
     should stay under. Only a front end that knows how its parent host receives
     a
     result gives one, and DelegationService holds no size of its own.
+    A delegation also holds an optional priority and an optional task meta,
+    and a continuation holds an optional priority.
 
     A delegation also holds an optional *workspace*, shared or worktree, which
     overrides the workspace of its agent definition in either direction. The
@@ -66,6 +68,27 @@ component DelegationService {
     notice of a turn that no call of that front end opened: a turn opened
     for held follow-up messages, for unread steering messages or for a
     replay.
+
+    A *settle listener* is an entry that a front end registers with
+    DelegationService. DelegationService offers each settle listener a
+    *settle report* for every turn of a task that has a parent session id,
+    whatever opened that turn: a delegation, a continuation, held follow-up
+    messages, unread steering messages, or a continuation that a session
+    cancel stopped while it was claiming its turn. A settle report holds
+    the task id, the turn number, the agent name, the parent session id,
+    the task meta and the result of the turn.
+
+    The task meta that a delegation carries is bounded: at most 8 keys, each
+    key 1 to 40 characters from letters, digits, underscore, dot and hyphen,
+    and each value at most 200 characters. DelegationService returns it
+    unchanged in every settle report of the task, and it reaches no child
+    run: not the brief, not the launch environment and not the child run
+    request.
+
+    A *priority* is low, normal or high, and it is normal when a delegation or
+    a continuation gives none. It orders the Pending child runs of one model
+    in one process, and it never stops or pauses a child run that is
+    Starting or Live.
 
     A *wait handle* is what a front end holds while a delegation, a
     continuation or a wait up to a bound is waited for. It takes an *until signal*,
@@ -242,8 +265,10 @@ component DelegationService {
     and add the task to the live task registry, which a later collect or
     cancel reads. When the child runs of its model in this process
     that are Starting or Live have reached its parallel limit, keep the
-    child run Pending at the next queue place and release it, first come first
-    served, when one of them ends, and otherwise release it at once. When the
+    child run Pending at the queue place that its priority gives it, after
+    every Pending child run of its model with the same or a higher priority
+    and before every one with a lower priority, release the first queue place
+    when one of them ends, and otherwise release it at once. When the
     caller waits, offer each domain event to the caller and return the result
     when the child run settles, which ends the flow. When the caller does not
     wait, return the task id at once with the start time of a released
@@ -292,7 +317,8 @@ component DelegationService {
     not delivered from TaskCore, return it with a message that the child host
     of the task cannot take a follow-up message, which ends the flow. A new turn
     that TaskCore opens for held follow-up messages is released under the
-    parallel limit of its model in the same way, and its result reaches the
+    parallel limit of its model in the same way, at the priority of the turn
+    before it, or normal when none is known, and its result reaches the
     front end through the completion notice, which ends that flow. Only a
     continuation that opens a new turn, whether as a new turn or as a release,
     loads the merged configuration, before it claims the turn and just before its
@@ -371,6 +397,16 @@ component DelegationService {
     messages or for a replay, through its notice sink, which ends that
     flow. A task that a
     session cancel or a cancel ended gets the stop notice instead.
+
+    When the result of a turn of a task that has a parent session id has been
+    written to the task record and the turn is in an end state, offer its
+    settle report to every settle listener, once, for every status including
+    cancelled, whether or not a caller waited for it and whether or not it was
+    collected. A continuation that a session cancel stops while it claims its
+    turn still makes its settle report, with the status cancelled. A turn
+    cancelled while Pending has a result with no usage, and the settle listener
+    reads that as unavailable. A settle listener that fails is reported as a
+    warning and never stops another sink or the turn, which ends that flow.
 
     On a listing of the models in the guided setup, run the
     prerequisites check of the child driver of its child host when it offers
@@ -566,6 +602,24 @@ component DelegationService {
     and third Pending at queue place 1 and 2. Cancelling the second moves the
     third to queue place 1.
 
+    On a model whose parallel limit is 1, with one child run Live and three
+    normal delegations Pending, a delegation with the priority high is queue
+    place 1 and the three normal ones are places 2 to 4 in their order. The
+    Live child run is not stopped. When it ends the high one starts, and the
+    normal ones follow in their order. With a free slot a low delegation
+    starts at once. Two high delegations start in the order they queued, and a
+    low one queued before a normal one starts after it.
+
+    A delegation with the task meta goal_id g7 whose child run times out
+    makes one settle report with the status failed, the failure kind
+    timeout, the usage, the duration and the task meta. The same report is
+    made when the caller waited for the result, and for a turn that a session
+    cancel or a cancel ended, with the status cancelled. A continuation that
+    opens turn 2 makes a second settle report for turn 2 with the same task
+    meta, also when the process that continues the task is not the one that
+    started it. No settle report names a task meta in a child brief or
+    environment.
+
     A delegation with the model tier medium starts the general agent on the
     child host,
     model and thinking level of that model tier and records the
@@ -691,7 +745,8 @@ component DelegationService {
     when the caller waits for it, and for not delivered the status line or the
     first line of the result text and no result.
 
-    Let each front end register one notice sink for the completion notice of
+    Let each front end register a settle listener for the settle report of
+    every turn, and one notice sink for the completion notice of
     a turn that no call of it opened, and give each waited delegation,
     continuation and wait up to a bound a wait handle whose until signal
     ends the wait without cancelling. Let a collect of a task by task id
@@ -735,8 +790,9 @@ component DelegationService {
     command while the task is running or when its task record has no launch spec.
 
     Keep a delegation, or a new turn of a continuation, Pending while its
-    model has reached its parallel limit, and release it first come first
-    served.
+    model has reached its parallel limit, and release the Pending turns of
+    one model by priority, highest first, and in the order they queued among
+    equal priorities.
 
     List the tasks of one parent session id, or of every parent session id,
     each with its task id, its agent, its task status, the time it was

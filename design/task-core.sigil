@@ -102,6 +102,11 @@ component TaskCore {
     facts* of the task: the path, the branch, the start commit and whether the
     project root held uncommitted changes. TaskCore reads into none of these.
 
+    A task also has an optional *task meta*, a map of short text values that
+    its caller gave when it made the task request. TaskCore keeps it in the
+    task record, reads into none of it, hands it to no child port, and gives
+    it back on a task that it loads from the task record.
+
     A *domain event* is one step of a child run, such as run started, skills
     verified, prompt sent, tool activity, agent message, follow-up message,
     turn settled and run exited. The brief event carries the whole brief, and
@@ -360,7 +365,8 @@ component TaskCore {
   }
 
   interface {
-    Accept in the task request the workspace of the task and the workspace
+    Accept in the task request the task meta of the task. Accept in the task
+    request the workspace of the task and the workspace
     port, which TaskCore holds like the child port and never reads into. Before
     it starts each child run of a worktree task, ask the port to prepare the
     workspace and hand the child port the working directory it returns, with

@@ -573,3 +573,35 @@ These were decided one at a time with the user while planning area D of the `pi-
       listing for a rare configuration.
     - **Unchanged.** A name the agent file does not hold still runs the read-only fallback agent with a notice, and the
       Claude routing hook text and the tier lists are as they were.
+
+## Decisions for structured settle events and queue priority (2026-11-26)
+
+These were decided one at a time with the user while planning area C of the `pi-egg-memory` additions; the plan is
+[plans/2026-11-26-1941-feat-structured-settle-events-and-queue-priority-plan.md](plans/2026-11-26-1941-feat-structured-settle-events-and-queue-priority-plan.md).
+
+66. **The pi parent publishes a structured event when a turn ends, and a waiting turn can carry a priority.**
+    - **Where.** One event per ended turn, on the pi extension event bus, channel `subzero:turn-settled`, next to the
+      prose completion notice, which is unchanged. Chosen over a Claude-readable record and over a tool both parents call
+      (a polling tool spends the tokens this exists to save, and the Claude parent has no consumer yet). The Claude
+      parent keeps its text notice and has no structured event.
+    - **When.** For every ended turn of a task of the session, whatever opened it: completed, truncated, failed and
+      cancelled, including a turn a waited call or `subzero_await` collected and a continuation a session cancel stopped
+      while it claimed its turn. Not for a task abandoned across a reload (its reload report stays prose), not for another
+      session, and not after the session closed. The event follows the write of the turn's result, so a listing shows the
+      same state.
+    - **Shape.** Version 1: session id, task id, turn, agent, status, failure kind and message when there are any,
+      duration when there is one, usage, the worktree facts when there are any, and the caller's metadata. A turn
+      cancelled before its child started has no usage, so its usage is all unavailable, never zero and never absent. The
+      child's summary is left out, because the event stays small.
+    - **Metadata.** The pi `subagent` tool takes an optional `meta` map of short text values (at most 8 keys, keys of 1 to
+      40 letters, digits, `_`, `.` and `-`, values of at most 200 characters; a call over a bound is refused with the
+      limit named). It is kept in the task record, so a task continued in another process echoes it, and it is never given
+      to the child. Chosen over a single label string and over free JSON (several ids need no packing format, and a
+      bounded map is hard to misuse as a side channel). The Claude parent takes no metadata.
+    - **Priority.** `low`, `normal` (the default) and `high` on the start and continue tools of both parents. A waiting
+      turn with the highest priority starts first, and equal priorities start in the order they queued. A running child is
+      never preempted, and a priority has no effect while a slot is free. The priority is fixed when the turn queues; a
+      turn opened by held messages or unread steering messages takes the priority of the turn before it, so a critic whose
+      follow-up opens a turn does not fall behind the builds. A steady stream of `high` turns can hold a `low` turn back
+      without bound; that is accepted. Chosen over slot counts (an ordering fixes the starvation, counts do not) and over
+      an integer range (a model picks a word reliably). The queue is still per process.

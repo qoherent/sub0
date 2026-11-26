@@ -1,7 +1,7 @@
 @design/delegation-service.sigil from DelegationService import {
   delegation, brief text, queue place, queued task, status line, result text,
   reply budget, session cancel, completion notice, stop notice, collect tool,
-  continuation, notice sink, until signal,
+  continuation, notice sink, until signal, priority,
 }
 @design/kernel.sigil from Kernel import {
   parent adapter, supported child host, entry point, parent host,
@@ -513,7 +513,13 @@ component ClaudeMcpServer {
 
   interface {
     Let the delegate tool accept an optional workspace, shared or worktree,
-    which it passes to the delegation. Offer a *discard tool*,
+    which it passes to the delegation. Let the delegate tool and the continue
+    tool accept an optional priority, low, normal or high, which orders a
+    task that has to wait for a free slot of its model and stops no running
+    child. Refuse a priority that is none of the three with an error that
+    names them, before any task starts or any turn opens. The Claude Code
+    parent has no structured settle event, and the delegate tool takes no
+    task meta. Offer a *discard tool*,
     mcp__plugin_subzero_subzero__discard, with a task id and an optional force,
     which reaches only the tasks of the current parent session id and whose
     description says that force loses the unmerged commits of the task branch.
