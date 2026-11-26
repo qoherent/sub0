@@ -1104,3 +1104,51 @@ describe('ClaudeMcpServer agent list', () => {
     expect(schema.required).toEqual(['brief']);
   });
 });
+
+describe('ClaudeMcpServer priority', () => {
+  const YAML = TIERED_YAML.replace('  parallel:\n', '  parallel:\n    r9700/Qwen3.8: 1\n');
+
+  it('offers priority on delegate and continue with the three levels', async () => {
+    const h = await connectManual(YAML, 'A');
+    const { tools } = await h.client.listTools();
+    for (const name of ['delegate', 'continue']) {
+      expect((tools.find((t) => t.name === name)!.inputSchema.properties as any).priority.enum).toEqual(['low', 'normal', 'high']);
+    }
+  });
+
+  it('covers AE7: refuses a priority that is none of the three, naming them, and starts no task', async () => {
+    const h = await connectManual(YAML, 'A');
+    const refused = await h.call('delegate', { brief: 'a', priority: 'urgent', wait: false });
+    expect(refused.isError).toBe(true);
+    expect(h.textOf(refused)).toMatch(/low, normal, high/);
+    expect(h.started).toHaveLength(0);
+  });
+
+  it('queues a high task ahead of a waiting normal one', async () => {
+    const h = await connectManual(YAML, 'A');
+    await h.call('delegate', { brief: 'running', wait: false });
+    const normal = h.textOf(await h.call('delegate', { brief: 'normal', wait: false }));
+    expect(normal).toMatch(/place 1/);
+    const high = h.textOf(await h.call('delegate', { brief: 'high', priority: 'high', wait: false }));
+    expect(high).toMatch(/place 1/);
+    const normalId = h.idIn(normal);
+    const listing = h.textOf(await h.call('tasks', {}));
+    expect(listing.split('\n').find((line) => line.includes(normalId))).toMatch(/place 2/);
+  });
+
+  it('passes the priority of a continue that opens a new turn, and refuses a bad one', async () => {
+    const h = await connectManual(YAML, 'A', { steers: true, resume: true });
+    const done = h.idIn(h.textOf(await h.call('delegate', { brief: 'first', wait: false })));
+    await until(() => h.started.length === 1);
+    h.started[0]!.emit({ kind: 'prompt_sent' });
+    h.started[0]!.settle();
+    await h.service.waitFor(done, 5000);
+    await h.call('delegate', { brief: 'running', wait: false });
+    await h.call('delegate', { brief: 'waiting', wait: false });
+    const refused = await h.call('continue', { task: done, message: 'more', priority: 'soon' });
+    expect(refused.isError).toBe(true);
+    expect(h.textOf(refused)).toMatch(/low, normal, high/);
+    const reply = h.textOf(await h.call('continue', { task: done, message: 'urgent', priority: 'high' }));
+    expect(reply).toMatch(/place 1/);
+  });
+});

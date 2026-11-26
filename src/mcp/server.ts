@@ -11,6 +11,7 @@ import { isTaskId } from '../core/ids.js';
 import type { ChildRunState } from '../core/types.js';
 import { UnsupportedHostError } from '../kernel/kernel.js';
 import { EmptyBriefError, type DelegationService } from '../service/delegation-service.js';
+import { PRIORITIES, parsePriority } from '../service/priority.js';
 import { describeContinueReply, describeDiscardReply, pendingOf } from '../service/status-text.js';
 import { deliveredTurns, describeReply, formatAwaitWithShown, formatListing, MCP_TOOL_NAMES, REPLY_BUDGET_CHARS } from './format.js';
 import { readCallMarker, readPromptMarker } from './parent-session.js';
@@ -28,6 +29,9 @@ export const MAX_AWAIT_SECONDS = 600;
 
 const DELEGATE_DESCRIPTION =
   'Delegate a task to a subzero agent running on another model. With no agent it runs the general agent. A tier picks the model the agent runs on. Runs in the background by default and returns the task id; with wait: true it returns the result with the task id first.';
+
+const PRIORITY_DESCRIPTION =
+  'Where a task waits for a free slot of its model: high starts before normal, normal before low, and equal priorities start in the order they were queued. It never stops a running child. Defaults to normal.';
 
 const TOOLS = [
   {
@@ -47,6 +51,7 @@ const TOOLS = [
           description:
             'Where the child works: shared is the project root, worktree is a git worktree of its own on a branch subzero/<task id>, so parallel writers do not overwrite each other. It starts from the HEAD of the project root without its uncommitted changes, and its work is committed to the branch when it ends. Overrides the agent\'s own setting; none uses it.',
         },
+        priority: { type: 'string', enum: [...PRIORITIES], description: PRIORITY_DESCRIPTION },
         wait: { type: 'boolean', description: 'Wait for the result; defaults to false, which runs it in the background' },
       },
       required: ['brief'],
@@ -82,6 +87,7 @@ const TOOLS = [
       properties: {
         task: { type: 'string', description: 'The task id' },
         message: { type: 'string', description: 'A self-contained message for the child' },
+        priority: { type: 'string', enum: [...PRIORITIES], description: PRIORITY_DESCRIPTION },
         wait: { type: 'boolean', description: 'For a new turn: wait for its result; defaults to false, which runs it in the background' },
       },
       required: ['task', 'message'],
@@ -259,6 +265,8 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
           const expectedOutput = stringArg(args, 'expected_output');
           const workspace: Workspace | undefined = isWorkspace(args.workspace) ? args.workspace : undefined;
           if (args.workspace !== undefined && workspace === undefined) return text('workspace must be shared or worktree', true);
+          const priority = parsePriority(args.priority);
+          if ('error' in priority) return text(priority.error, true);
           const wait = options.nonInteractive === true || args.wait === true ||
             (options.wakeDataDir !== undefined && currentSession === undefined);
           // Connect first, so the parent session id is read for the resolved root.
@@ -291,6 +299,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
             ...(files !== undefined ? { files } : {}),
             ...(expectedOutput !== undefined ? { expectedOutput } : {}),
             ...(workspace !== undefined ? { workspace } : {}),
+            ...(args.priority !== undefined ? { priority: priority.priority } : {}),
             replyBudgetChars: REPLY_BUDGET_CHARS,
             ...(parentSessionId !== undefined ? { parentSessionId } : {}),
           };
@@ -400,6 +409,8 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
           const message = stringArg(args, 'message');
           if (task === undefined || !isTaskId(task)) return text(`"${task ?? ''}" is not a task id`, true);
           if (message === undefined || message.trim() === '') return text('continue needs a message', true);
+          const priority = parsePriority(args.priority);
+          if ('error' in priority) return text(priority.error, true);
           await service.start();
           // A new turn waits only when asked to; a steered or queued message always replies at once.
           // Forced to true where the wait of a delegate call is: a non-interactive or unknown mode, or
@@ -429,7 +440,12 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
             : null;
           try {
             const reply = await service.continue(
-              { taskId: task, message, ...(currentSession !== undefined ? { parentSessionId: currentSession } : {}) },
+              {
+                taskId: task,
+                message,
+                ...(args.priority !== undefined ? { priority: priority.priority } : {}),
+                ...(currentSession !== undefined ? { parentSessionId: currentSession } : {}),
+              },
               {
                 wait,
                 ...(typing.signal ? { until: typing.signal } : {}),
