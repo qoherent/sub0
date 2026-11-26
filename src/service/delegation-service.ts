@@ -22,6 +22,7 @@ import { Worktrees } from '../workspace/worktree.js';
 import type { Kernel } from '../kernel/kernel.js';
 import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskJson, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
 import { completionNotice, describeWorkspace, formatResult, formatStatusLine, statusFacts, stopNotice } from './status-text.js';
+import { DEFAULT_PRIORITY, priorityRank, type Priority } from './priority.js';
 
 /** The request of a front end. */
 export interface Delegation {
@@ -39,6 +40,8 @@ export interface Delegation {
   replyBudgetChars?: number;
   /** Where the child works, which overrides the agent's own setting in either direction; none leaves it to the agent. */
   workspace?: Workspace;
+  /** Orders this task among the waiting tasks of its model; none is `normal`. */
+  priority?: Priority;
   parentSessionId?: string;
 }
 
@@ -197,22 +200,28 @@ export function renderBrief(delegation: Pick<Delegation, 'briefText' | 'files' |
 }
 
 /**
- * Keeps a child run Pending while its model has reached its parallel limit, and
- * releases it first come first served. The unit is a turn, so a continued task queues
- * like a new one. Counts only the Starting and Live runs of this process; nothing is
- * locked or signalled across processes.
+ * Keeps a child run Pending while its model has reached its parallel limit, and releases the waiting runs
+ * of a model highest priority first, and in the order they queued among equal priorities. The unit is a
+ * turn, so a continued task queues like a new one. A running child is never stopped for a waiting one.
+ * Counts only the Starting and Live runs of this process; nothing is locked or signalled across processes.
  */
 export class ModelLimiter {
   private readonly active = new Map<string, number>();
   private readonly queues = new Map<string, Turn[]>();
   private readonly limits = new Map<string, number | null>();
   private readonly models = new Map<Turn, string>();
+  private readonly ranks = new Map<Turn, number>();
 
-  admit(turn: Turn, model: string, limit: number | null): void {
+  admit(turn: Turn, model: string, limit: number | null, priority: Priority = DEFAULT_PRIORITY): void {
     this.limits.set(model, limit);
     const queue = this.queues.get(model) ?? [];
     this.queues.set(model, queue);
-    queue.push(turn);
+    // Behind every waiting turn of the same or a higher rank, ahead of the first of a lower one.
+    const rank = priorityRank(priority);
+    this.ranks.set(turn, rank);
+    const ahead = queue.findIndex((waiting) => (this.ranks.get(waiting) ?? 0) < rank);
+    if (ahead < 0) queue.push(turn);
+    else queue.splice(ahead, 0, turn);
     this.models.set(turn, model);
     // A cancelled Pending run leaves the queue and never starts; the watcher goes once the run leaves Pending.
     const stop = turn.onStateChange((state) => {
@@ -221,6 +230,7 @@ export class ModelLimiter {
       if (state === 'Cancelled' && queue.includes(turn)) {
         queue.splice(queue.indexOf(turn), 1);
         this.models.delete(turn);
+        this.ranks.delete(turn);
       }
     });
     this.drain(model);
@@ -243,6 +253,7 @@ export class ModelLimiter {
     const limit = this.limits.get(model) ?? null;
     while (queue.length > 0 && (limit === null || this.activeCount(model) < limit)) {
       const turn = queue.shift()!;
+      this.ranks.delete(turn);
       if (turn.state !== 'Pending') continue;
       this.active.set(model, this.activeCount(model) + 1);
       let counted = true;
@@ -265,6 +276,8 @@ export class ModelLimiter {
 export interface Continuation {
   taskId: string;
   message: string;
+  /** Orders the new turn this continuation opens among the waiting turns of its model; none is `normal`. */
+  priority?: Priority;
   parentSessionId?: string;
 }
 
@@ -308,6 +321,8 @@ export class DelegationService {
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly sinks = new Set<NoticeSink>();
   private readonly limiter = new ModelLimiter();
+  /** The priority each task last queued a turn at, so a turn that held messages open queues at it too. */
+  private readonly taskPriorities = new Map<string, Priority>();
   private readonly warn: (message: string) => void;
 
   constructor(private readonly options: DelegationServiceOptions) {
@@ -388,7 +403,7 @@ export class DelegationService {
   private adoptAutoTurn(task: Task, turn: Turn): void {
     const parentSessionId = this.taskSessions.get(task.taskId);
     this.track(task, turn, parentSessionId);
-    this.limiter.admit(turn, task.agent.model, this.limitFor(task));
+    this.limiter.admit(turn, task.agent.model, this.limitFor(task), this.taskPriorities.get(task.taskId) ?? DEFAULT_PRIORITY);
     const base = { taskId: task.taskId, turn: turn.number, ...(parentSessionId !== undefined ? { parentSessionId } : {}) };
     this.tell({ ...base, phase: 'opened' });
     void turn.result.then((result) => this.tell({ ...base, phase: 'settled', result }));
@@ -445,7 +460,7 @@ export class DelegationService {
       ...(delegation.parentSessionId !== undefined ? { parentSessionId: delegation.parentSessionId } : {}),
     });
     const turn = task.latest;
-    this.attachTurn(task, turn, options, agent.parallel, delegation.parentSessionId);
+    this.attachTurn(task, turn, options, agent.parallel, delegation.parentSessionId, delegation.priority ?? DEFAULT_PRIORITY);
 
     const notices = [notice, workspace === 'worktree' ? WORKTREE_NOTICE : undefined].filter((text): text is string => text !== undefined);
     const flags = {
@@ -467,12 +482,14 @@ export class DelegationService {
     options: Pick<DelegateOptions, 'onEvent' | 'onState' | 'signal' | 'onTask'>,
     limit: number | null,
     parentSessionId: string | undefined,
+    priority: Priority,
   ): void {
     this.track(task, turn, parentSessionId);
+    this.taskPriorities.set(task.taskId, priority);
     if (options.onEvent) turn.onEvent(options.onEvent);
     if (options.onState) turn.onStateChange(options.onState);
     if (options.signal) this.cancelOnAbort(turn, options.signal);
-    this.limiter.admit(turn, task.agent.model, limit);
+    this.limiter.admit(turn, task.agent.model, limit, priority);
     options.onTask?.(task.taskId);
     if (turn.state === 'Pending') options.onState?.('Pending');
   }
@@ -692,7 +709,7 @@ export class DelegationService {
         return { reply: { kind: reply.outcome, taskId, turn: task.latest.number } };
       case 'new_turn': {
         const turn = reply.turn!;
-        this.attachTurn(task, turn, options, this.limitFor(task, catalog), parentSessionId);
+        this.attachTurn(task, turn, options, this.limitFor(task, catalog), parentSessionId, request.priority ?? DEFAULT_PRIORITY);
         return {
           reply: { kind: 'new_turn', taskId, turn: turn.number, ...(reply.replayed !== undefined ? { replayed: reply.replayed } : {}), status: this.liveReply(task) },
           ...(options.wait ? { waitOn: { task, turn } } : {}),

@@ -1213,3 +1213,132 @@ describe('DelegationService child host options at every run start', () => {
     expect(fake.log().find((l) => l.argv).env.SUBZERO_AGENT_NAME).toBe('helper');
   });
 });
+
+describe('DelegationService priority', () => {
+  const live = () => manualPort({ steers: true, resume: true });
+  const ids = (reply: DelegateReply) => (reply.kind === 'result' ? reply.result.taskId : reply.taskId);
+  const start = (svc: DelegationService, briefText: string, priority?: 'low' | 'normal' | 'high', agent = 'other') =>
+    svc.delegate({ agent, briefText, parentSessionId: 'A', ...(priority !== undefined ? { priority } : {}) }, { wait: false });
+
+  it('covers AE4: a high task queues ahead of waiting normal tasks, the running one is not stopped, and the rest keep their order', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    await start(svc, 'running', undefined, 'helper');
+    const b2 = await start(svc, 'b2');
+    const b3 = await start(svc, 'b3');
+    const b4 = await start(svc, 'b4');
+    const critic = await start(svc, 'critic', 'high');
+    expect(critic).toMatchObject({ kind: 'queued', place: 1 });
+    expect(await svc.collect(ids(b2))).toMatchObject({ kind: 'queued', place: 2 });
+    expect(await svc.collect(ids(b3))).toMatchObject({ kind: 'queued', place: 3 });
+    expect(await svc.collect(ids(b4))).toMatchObject({ kind: 'queued', place: 4 });
+    // Covers AE5: queueing a high task never touches the running one.
+    expect(started[0]!.cancelled).toBe(false);
+    const order: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      started[i]!.settle();
+      await until(() => started.length === i + 2);
+      order.push(started[i + 1]!.request.taskId);
+    }
+    expect(order).toEqual([ids(critic), ids(b2), ids(b3), ids(b4)]);
+  });
+
+  it('covers AE6: a low task starts at once when a slot is free', async () => {
+    const svc = service(makeProject(), manualPort().port);
+    expect(await start(svc, 'low', 'low')).toMatchObject({ kind: 'started' });
+  });
+
+  it('keeps equal priorities in arrival order and starts a low task queued first after a normal one', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    await start(svc, 'running', undefined, 'helper');
+    const low = await start(svc, 'low', 'low');
+    const normal = await start(svc, 'normal');
+    const high1 = await start(svc, 'h1', 'high');
+    const high2 = await start(svc, 'h2', 'high');
+    const places = [];
+    for (const task of [high1, high2, normal, low]) places.push(((await svc.collect(ids(task))) as { place: number }).place);
+    expect(places).toEqual([1, 2, 3, 4]);
+    const order: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      started[i]!.settle();
+      await until(() => started.length === i + 2);
+      order.push(started[i + 1]!.request.taskId);
+    }
+    expect(order).toEqual([ids(high1), ids(high2), ids(normal), ids(low)]);
+  });
+
+  it('moves the places behind a high task that is cancelled while it waits', async () => {
+    const { port } = manualPort();
+    const svc = service(makeProject(), port);
+    await start(svc, 'running', undefined, 'helper');
+    const normal = await start(svc, 'normal');
+    const high = await start(svc, 'high', 'high');
+    expect(await svc.collect(ids(normal))).toMatchObject({ kind: 'queued', place: 2 });
+    expect(await svc.cancel(ids(high))).toMatchObject({ kind: 'result', result: { status: 'cancelled' } });
+    expect(await svc.collect(ids(normal))).toMatchObject({ kind: 'queued', place: 1 });
+  });
+
+  it('shows the new order in the task listing', async () => {
+    const svc = service(makeProject(), manualPort().port);
+    await start(svc, 'running', undefined, 'helper');
+    const normal = await start(svc, 'normal');
+    const high = await start(svc, 'high', 'high');
+    const places = new Map((await svc.list('A')).map((v) => [v.taskId, v.queuePlace]));
+    expect(places.get(ids(high))).toBe(1);
+    expect(places.get(ids(normal))).toBe(2);
+  });
+
+  it('takes the priority of a continuation that opens a new turn', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const done = await start(svc, 'finished first', undefined, 'other');
+    started[0]!.settle();
+    await until(() => svc.store.readTask(ids(done))?.status === 'completed');
+    await start(svc, 'running', undefined, 'helper');
+    const waiting = await start(svc, 'waiting');
+    expect(await svc.collect(ids(waiting))).toMatchObject({ kind: 'queued', place: 1 });
+    const reply = await svc.continue({ taskId: ids(done), message: 'urgent', parentSessionId: 'A', priority: 'high' }, { wait: false });
+    expect(reply).toMatchObject({ kind: 'new_turn', status: { kind: 'queued', place: 1 } });
+    expect(await svc.collect(ids(waiting))).toMatchObject({ kind: 'queued', place: 2 });
+  });
+
+  it('queues a turn that held messages opened at the priority of the turn before it', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const first = await start(svc, 'first', 'high', 'helper');
+    const waiting = await start(svc, 'waiting');
+    await svc.continue({ taskId: ids(first), message: 'held', parentSessionId: 'A' }, { wait: false });
+    started[0]!.steerAnswer = 'settled';
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    expect(started[1]!.request.taskId).toBe(ids(first));
+    expect(started[1]!.kind).toBe('resume');
+    expect(await svc.collect(ids(waiting))).toMatchObject({ kind: 'queued', place: 1 });
+  });
+
+  it('queues a turn that held messages opened at normal when its task had no priority', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const first = await start(svc, 'first', undefined, 'helper');
+    const waiting = await start(svc, 'waiting');
+    await svc.continue({ taskId: ids(first), message: 'held', parentSessionId: 'A' }, { wait: false });
+    started[0]!.steerAnswer = 'settled';
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    // Equal priority keeps arrival order, so the task that queued first starts first.
+    expect(started[1]!.request.taskId).toBe(ids(waiting));
+  });
+
+  it('leaves the place of a waiting turn alone when a continue only holds a message for it', async () => {
+    const { port } = live();
+    const svc = service(makeProject(), port);
+    await start(svc, 'running', undefined, 'helper');
+    const waiting = await start(svc, 'waiting');
+    const reply = await svc.continue({ taskId: ids(waiting), message: 'held', parentSessionId: 'A', priority: 'high' }, { wait: false });
+    expect(reply).toMatchObject({ kind: 'queued' });
+    expect(await svc.collect(ids(waiting))).toMatchObject({ kind: 'queued', place: 1 });
+  });
+});
