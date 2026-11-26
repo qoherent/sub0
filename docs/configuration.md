@@ -168,6 +168,12 @@ Agents you can pass as agent:
   that any defined agent can still be passed by name. The Claude `delegate` tool
   is always loaded, so this text costs context on every turn, about 1.8 KB at
   most.
+- **Known limit: a long or spaced name is listed in altered form.** A name
+  longer than 40 characters is cut with an ellipsis, and a name that holds
+  whitespace has each run folded to one space. The listed form is then not the
+  name in the file, so passing it back runs the read-only `fallback` agent with
+  a notice. Keep agent names to plain words of at most 40 characters, with no
+  spaces, so the listed name is the callable name.
 - **What it leaves out.** The agent's tier, model, tools, skills and extensions
   are not listed. An agent whose tier points at a host with no child driver is
   still listed, and calling it fails with the usual tier error.

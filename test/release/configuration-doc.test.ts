@@ -539,6 +539,11 @@ describe('agent list documentation', () => {
     expect(agents).toMatch(/The text reaches the parent's prompt/);
   });
 
+  it('records that a long or spaced name is listed in altered form and is then not callable', () => {
+    expect(agents).toMatch(/Known limit: a long or spaced name is listed in altered form/);
+    expect(agents).toMatch(/runs the read-only `fallback` agent/);
+  });
+
   it('no longer says that Claude does not see the agents, or that workspace is an unsupported agent field', () => {
     expect(DOC).not.toMatch(/Claude does not see your agents/);
     expect(DOC).not.toMatch(/not shown to Claude in this preview/);
