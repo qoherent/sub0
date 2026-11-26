@@ -1342,3 +1342,16 @@ describe('DelegationService priority', () => {
     expect(await svc.collect(ids(waiting))).toMatchObject({ kind: 'queued', place: 1 });
   });
 });
+
+describe('DelegationService task meta', () => {
+  it('keeps the metadata of a delegation in its record and hands none of it to the child', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'work', meta: { secret_goal: 'zebra-value' }, parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected a live task');
+    expect(svc.store.readTask(reply.taskId)!.task!.meta).toEqual({ secret_goal: 'zebra-value' });
+    const seen = JSON.stringify({ brief: started[0]!.brief, request: started[0]!.request });
+    expect(seen).not.toContain('secret_goal');
+    expect(seen).not.toContain('zebra-value');
+  });
+});

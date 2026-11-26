@@ -24,6 +24,7 @@ import {
   type PreparedWorkspace,
   type Result,
   type SteerAnswer,
+  type TaskMeta,
   type WorkspaceFacts,
   type WorkspacePort,
   type WorkspaceRecord,
@@ -42,6 +43,8 @@ export interface TaskRequest {
   tier?: string;
   /** Where the child works; absent means shared. Kept in the task record. */
   workspace?: Workspace;
+  /** Caller metadata; kept in the task record and never given to the child port. */
+  meta?: TaskMeta;
 }
 
 export interface TaskCoreOptions {
@@ -493,6 +496,8 @@ export class Task {
     private readonly childHostOptionsSource?: ChildHostOptionsSource,
     /** Where the task works, as its task record keeps it. */
     public workspaceRecord: WorkspaceRecord = { kind: 'shared' },
+    /** The caller metadata of the task, as its task record keeps it. */
+    readonly meta?: TaskMeta,
   ) {
     this.taskId = taskId;
     this.agent = agent;
@@ -717,6 +722,7 @@ export class TaskCore {
       model: agent.model,
       ...(request.tier !== undefined ? { tier: request.tier } : {}),
       ...(request.workspace === 'worktree' ? { workspace: { kind: 'worktree' as const } } : {}),
+      ...(request.meta !== undefined ? { meta: request.meta } : {}),
       createdAt,
     });
     try {
@@ -733,6 +739,7 @@ export class TaskCore {
       createdAt,
       request.childHostOptionsSource,
       request.workspace === 'worktree' ? { kind: 'worktree' } : { kind: 'shared' },
+      request.meta,
     );
     task.turns.push(new Turn(task, 1, createdAt, { kind: 'brief' }));
     return task;
@@ -746,7 +753,7 @@ export class TaskCore {
   load(taskId: string, port: ChildPort, childHostOptionsSource?: ChildHostOptionsSource): Task | null {
     const record = this.store.readTask(taskId);
     if (record === null || record.task === null) return null;
-    const task = new Task(this, taskId, record.task.agent, record.task.brief, port, record.createdAt, childHostOptionsSource, record.task.workspace ?? { kind: 'shared' });
+    const task = new Task(this, taskId, record.task.agent, record.task.brief, port, record.createdAt, childHostOptionsSource, record.task.workspace ?? { kind: 'shared' }, record.task.meta);
     task.promptEver = this.store.promptWasSent(taskId);
     const latest: TurnFile | undefined = record.turns.at(-1);
     task.turns.push(

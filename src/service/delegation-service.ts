@@ -17,7 +17,7 @@ import {
   type Workspace,
 } from '../config/agent-config.js';
 import { Task, TaskCore, type Turn } from '../core/task-core.js';
-import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result, type WorkspaceRecord } from '../core/types.js';
+import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result, type TaskMeta, type WorkspaceRecord } from '../core/types.js';
 import { Worktrees } from '../workspace/worktree.js';
 import type { Kernel } from '../kernel/kernel.js';
 import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskJson, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
@@ -42,6 +42,8 @@ export interface Delegation {
   workspace?: Workspace;
   /** Orders this task among the waiting tasks of its model; none is `normal`. */
   priority?: Priority;
+  /** Caller metadata, already checked by the front end; echoed in every settle report of the task, never given to the child. */
+  meta?: TaskMeta;
   parentSessionId?: string;
 }
 
@@ -458,6 +460,7 @@ export class DelegationService {
       tier,
       brief: renderBrief(delegation),
       ...(delegation.parentSessionId !== undefined ? { parentSessionId: delegation.parentSessionId } : {}),
+      ...(delegation.meta !== undefined ? { meta: delegation.meta } : {}),
     });
     const turn = task.latest;
     this.attachTurn(task, turn, options, agent.parallel, delegation.parentSessionId, delegation.priority ?? DEFAULT_PRIORITY);

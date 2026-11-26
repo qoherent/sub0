@@ -879,3 +879,38 @@ describe('TaskCore workspace', () => {
     expect(resumed.runs[0]!.request.workingDirectory).toBeUndefined();
   });
 });
+
+
+describe('TaskCore task meta', () => {
+  it('keeps the metadata in the task record and on the task', () => {
+    const { store, core, port, agent } = setup();
+    const task = core.start({ agent, port, brief: 'b', meta: { goal_id: 'g7' } });
+    expect(task.meta).toEqual({ goal_id: 'g7' });
+    expect(store.readTask(task.taskId)!.task!.meta).toEqual({ goal_id: 'g7' });
+  });
+
+  it('gives it back on a task loaded from its record, in a fresh core', () => {
+    const { root, core, port, agent } = setup();
+    const task = core.start({ agent, port, brief: 'b', meta: { goal_id: 'g7', lane: 'critic' } });
+    const later = new TaskCore({ projectRoot: root, store: new TaskStore(root, { warn: () => {} }), warn: () => {} });
+    expect(later.load(task.taskId, port)!.meta).toEqual({ goal_id: 'g7', lane: 'critic' });
+  });
+
+  it('writes no meta for a task without one, and loads such a record with none', () => {
+    const { root, store, core, port, agent } = setup();
+    const task = core.start({ agent, port, brief: 'b' });
+    expect(task.meta).toBeUndefined();
+    expect(store.readTask(task.taskId)!.task).not.toHaveProperty('meta');
+    const later = new TaskCore({ projectRoot: root, store: new TaskStore(root, { warn: () => {} }), warn: () => {} });
+    expect(later.load(task.taskId, port)!.meta).toBeUndefined();
+  });
+
+  it('gives the child port neither the metadata keys nor its values', () => {
+    const { core, port, runs, agent } = setup();
+    const task = core.start({ agent, port, brief: 'do the thing', meta: { secret_goal: 'zebra-value' } });
+    task.latest.release();
+    const seen = JSON.stringify({ brief: runs[0]!.brief, request: runs[0]!.request });
+    expect(seen).not.toContain('secret_goal');
+    expect(seen).not.toContain('zebra-value');
+  });
+});

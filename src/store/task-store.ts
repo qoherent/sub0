@@ -26,7 +26,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import type { AgentDefinition } from '../config/agent-config.js';
-import type { DomainEvent, LaunchSpec, Result, ResultStatus, WorkspaceRecord } from '../core/types.js';
+import type { DomainEvent, LaunchSpec, Result, ResultStatus, TaskMeta, WorkspaceRecord } from '../core/types.js';
 
 export type TaskStatus = 'running' | ResultStatus | 'abandoned';
 
@@ -107,6 +107,8 @@ export interface TaskJson {
   launchSpec?: LaunchSpec;
   /** Where the task works; absent means shared. */
   workspace?: WorkspaceRecord;
+  /** Caller metadata, kept as given; absent for a task without any. */
+  meta?: TaskMeta;
 }
 
 /** One task as a reader sees it: the latest index line merged with the record. */

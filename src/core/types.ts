@@ -108,6 +108,9 @@ export interface WorkspaceFacts {
   note?: string;
 }
 
+/** Short text values a caller attached to a task; kept in its task record and never given to a child. */
+export type TaskMeta = Readonly<Record<string, string>>;
+
 /** The workspace of a task as its task record keeps it: its kind, and for a worktree where it is. */
 export interface WorkspaceRecord {
   kind: Workspace;
