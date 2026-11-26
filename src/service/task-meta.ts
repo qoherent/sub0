@@ -2,6 +2,7 @@
 //
 // The bounds of the metadata a caller attaches to a task. The value is kept in the task record, echoed in
 // every settle report of the task, and never given to the child.
+import { isRecord } from '../config/agent-config.js';
 import type { TaskMeta } from '../core/types.js';
 
 export const MAX_META_KEYS = 8;
@@ -13,8 +14,8 @@ const KEY = /^[A-Za-z0-9_.-]+$/;
 /** The cleaned map (none for an absent or empty one), or the error text that names the limit that failed. */
 export function validateMeta(value: unknown): { meta: TaskMeta | undefined } | { error: string } {
   if (value === undefined) return { meta: undefined };
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return { error: 'meta must be a map of text values' };
-  const entries = Object.entries(value as Record<string, unknown>);
+  if (!isRecord(value)) return { error: 'meta must be a map of text values' };
+  const entries = Object.entries(value);
   if (entries.length === 0) return { meta: undefined };
   if (entries.length > MAX_META_KEYS) return { error: `meta holds at most ${MAX_META_KEYS} keys` };
   const meta: Record<string, string> = {};

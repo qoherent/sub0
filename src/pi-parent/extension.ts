@@ -7,10 +7,10 @@ import { AGENT_PARAM_DESCRIPTION, agentListText } from '../config/agent-list.js'
 import { TIER_WORDS } from '../config/tier-words.js';
 import type { Kernel } from '../kernel/kernel.js';
 import type { DelegationService, TaskListing } from '../service/delegation-service.js';
+import { parsePriority } from '../service/priority.js';
 import { describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, listingStatus, pendingOf, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
-import { parsePriority } from '../service/priority.js';
 import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
 import { clashWarning, SessionWidget } from './ui.js';
