@@ -33,8 +33,8 @@ describe('status text', () => {
 
   it('R12: describes where a worktree is while its directory exists, and what became of it after', () => {
     const worktree = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-aaaaaa', startCommit: 'a1' };
-    expect(describeWorkspace(worktree, true)).toBe('worktree /wt on subzero/sz-aaaaaa');
-    expect(describeWorkspace(worktree, false)).toMatch(/directory is missing \(\/wt\); branch subzero\/sz-aaaaaa holds the committed work/);
+    expect(describeWorkspace(worktree, true)).toBe('worktree /wt (task branch subzero/sz-aaaaaa)');
+    expect(describeWorkspace(worktree, false)).toMatch(/directory is missing \(\/wt\); check branch subzero\/sz-aaaaaa for committed work/);
     expect(describeWorkspace({ kind: 'worktree', removed: true }, false)).toMatch(/removed/);
     expect(describeWorkspace({ kind: 'worktree', discarded: true }, false)).toBe('worktree discarded');
     expect(describeWorkspace({ kind: 'worktree' }, false)).toBeUndefined();
@@ -60,6 +60,11 @@ describe('status text', () => {
     expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await', undefined, undefined, facts)).toContain('Its work is on branch subzero/sz-aaaaaa at commit e4f5, in /wt.');
     expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await', undefined, undefined, { ...facts, removed: true })).not.toContain('Its work is on');
     expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await')).not.toContain('Its work is on');
+    for (const note of ['the worktree is on a detached HEAD, not subzero/sz-aaaaaa, so nothing was committed', 'the worktree directory is missing (/wt), so nothing was committed', 'could not commit the changes of the worktree']) {
+      const notice = completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await', undefined, undefined, { ...facts, commit: undefined, note });
+      expect(notice).toContain(note);
+      expect(notice).not.toContain('Its work is on branch');
+    }
   });
 
   it('prints no workspace line for a shared task', () => {

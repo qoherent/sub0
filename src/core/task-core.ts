@@ -213,7 +213,7 @@ export class Turn {
   private startInWorkspace(): ChildRun {
     const controller = new AbortController();
     let inner: ChildRun | null = null;
-    const cancelled = (): ChildOutcome => ({ lastAssistantText: null, status: 'cancelled', usage: unavailableUsage('the run was cancelled before it started') });
+    const cancelled = (message?: string): ChildOutcome => ({ lastAssistantText: null, status: 'cancelled', usage: unavailableUsage('the run was cancelled before it started'), ...(message !== undefined ? { message } : {}) });
     const failure = (message: string): ChildOutcome => ({
       lastAssistantText: null,
       status: 'failed',
@@ -223,15 +223,18 @@ export class Turn {
     });
     const outcome = (async (): Promise<ChildOutcome> => {
       const port = this.task.core.workspace;
-      if (port === undefined) return failure('this process has no workspace support; no worktree or branch remains');
+      if (port === undefined) return failure('this process has no workspace support');
       const record = this.task.workspaceRecord;
       const startCommit = record.removed === true || record.discarded === true ? undefined : record.startCommit;
       let prepared: PreparedWorkspace;
       try {
         prepared = await port.prepare(this.task.taskId, { ...(startCommit !== undefined ? { startCommit } : {}), signal: controller.signal });
       } catch (err) {
-        if (controller.signal.aborted) return cancelled();
-        return failure(`${(err as Error).message}; no worktree or branch remains`);
+        if (controller.signal.aborted) {
+          const cleanupFailure = err instanceof Error && 'cleanupFailure' in err && typeof err.cleanupFailure === 'string';
+          return cancelled(cleanupFailure ? err.message : undefined);
+        }
+        return failure((err as Error).message);
       }
       this.prepared = prepared;
       // A turn that reuses the worktree finds its record already right, so it writes nothing.
@@ -426,8 +429,8 @@ export class Turn {
     };
     if (outcome.status === 'failed') {
       result.failureKind = outcome.failureKind ?? 'error';
-      if (outcome.message !== undefined) result.message = outcome.message;
     }
+    if ((outcome.status === 'failed' || outcome.status === 'cancelled') && outcome.message !== undefined) result.message = outcome.message;
     if (this.startedMs !== null) result.durationMs = Date.now() - this.startedMs;
     return result;
   }

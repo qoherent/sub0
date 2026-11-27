@@ -12,7 +12,7 @@ import type { ChildRunState } from '../core/types.js';
 import { UnsupportedHostError } from '../kernel/kernel.js';
 import { EmptyBriefError, type DelegationService } from '../service/delegation-service.js';
 import { PRIORITIES, parsePriority } from '../service/priority.js';
-import { describeContinueReply, describeDiscardReply, pendingOf } from '../service/status-text.js';
+import { cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, pendingOf } from '../service/status-text.js';
 import { deliveredTurns, describeReply, formatAwaitWithShown, formatListing, MCP_TOOL_NAMES, REPLY_BUDGET_CHARS } from './format.js';
 import { readCallMarker, readPromptMarker } from './parent-session.js';
 import { ProgressReporter, type ProgressOptions } from './progress.js';
@@ -49,7 +49,7 @@ const TOOLS = [
           type: 'string',
           enum: [...WORKSPACES],
           description:
-            'Where the child works: shared is the project root, worktree is a git worktree of its own on a branch subzero/<task id>, so parallel writers do not overwrite each other. It starts from the HEAD of the project root without its uncommitted changes, and its work is committed to the branch when it ends. Overrides the agent\'s own setting; none uses it.',
+            'Where the child works: shared is the project root, worktree is a git worktree of its own on a branch subzero/<task id>, so parallel writers do not overwrite each other. It starts from the HEAD of the project root without its uncommitted changes, and its work is committed to the branch when it ends. Omit this field to use the agent\'s setting.',
         },
         priority: { type: 'string', enum: [...PRIORITIES], description: PRIORITY_DESCRIPTION },
         wait: { type: 'boolean', description: 'Wait for the result; defaults to false, which runs it in the background' },
@@ -66,12 +66,12 @@ const TOOLS = [
   },
   {
     name: 'await',
-    description: 'Collect the results of tasks started with wait: false, waiting up to timeout_s seconds.',
+    description: 'Collect task results, waiting up to timeout_s seconds. Defaults to 30 seconds and caps waits at 600 seconds.',
     inputSchema: {
       type: 'object',
       properties: {
         tasks: { type: 'array', items: { type: 'string' } },
-        timeout_s: { type: 'number', description: `Seconds to wait, at most ${MAX_AWAIT_SECONDS}` },
+        timeout_s: { type: 'number', minimum: 0, description: `Seconds to wait (default 30; values above ${MAX_AWAIT_SECONDS} are capped)` },
       },
       required: ['tasks'],
     },
@@ -153,6 +153,34 @@ function stringArg(args: Record<string, unknown>, key: string): string | undefin
   return typeof args[key] === 'string' ? (args[key] as string) : undefined;
 }
 
+/** Reject malformed optional arguments instead of silently treating them as omitted. */
+function argumentError(name: string, args: Record<string, unknown>): string | undefined {
+  if (name === 'cancel') {
+    const unknown = Object.keys(args).find((key) => key !== 'task');
+    if (unknown !== undefined) return `unknown cancel argument "${unknown}"; use task for one task, or omit it to cancel the session`;
+    if (Object.hasOwn(args, 'task') && (typeof args.task !== 'string' || !isTaskId(args.task))) {
+      return 'task must be a valid task id; omit task to cancel the session';
+    }
+  }
+  const fields: Record<string, Record<string, 'string' | 'boolean' | 'strings' | 'seconds'>> = {
+    delegate: { agent: 'string', tier: 'string', brief: 'string', files: 'strings', expected_output: 'string', wait: 'boolean' },
+    tasks: { task: 'string' },
+    await: { tasks: 'strings', timeout_s: 'seconds' },
+    continue: { task: 'string', message: 'string', wait: 'boolean' },
+    cancel: { task: 'string' },
+    discard: { task: 'string', force: 'boolean' },
+  };
+  for (const [key, type] of Object.entries(fields[name] ?? {})) {
+    const value = args[key];
+    if (value === undefined) continue;
+    const valid = type === 'strings' ? Array.isArray(value) && value.every((item) => typeof item === 'string')
+      : type === 'seconds' ? typeof value === 'number' && Number.isFinite(value) && value >= 0
+      : typeof value === type;
+    if (!valid) return `${key} must be ${type === 'strings' ? 'an array of strings' : type === 'seconds' ? 'a non-negative number' : `a ${type}`}`;
+  }
+  return undefined;
+}
+
 export function createSubzeroServer(options: SubzeroServerOptions): Server {
   const { service } = options;
   const server = new Server(
@@ -172,7 +200,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
     const key = wakeKey(taskId, turn);
     try { markers.start(session, key); } catch { return; /* A marker for this turn already waits. */ }
     void done.then(async (result) => {
-      if (result.status === 'cancelled') { markers.clear(session, key); return; }
+      if (result.status === 'cancelled' && cancellationDetails(result).length === 0) { markers.clear(session, key); return; }
       const body = `${describeReply({ kind: 'result', result })}\n\n${await service.notice(taskId, result.status, session, 'await', turn)}`;
       markers.finish(session, key, JSON.stringify({ notice: body, collectedMarker: service.collectedMarkerPath(taskId, turn) }));
     }).catch(() => { try { markers.clear(session, key); } catch { /* The marker may already be gone. */ } });
@@ -254,6 +282,8 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
     const toolUseId = request.params._meta?.['claudecode/toolUseId'];
     const startedAt = Date.now();
     try {
+      const invalid = argumentError(request.params.name, args);
+      if (invalid !== undefined) return text(invalid, true);
       const currentSession = await syncSession();
       switch (request.params.name) {
         case 'delegate': {
@@ -474,7 +504,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
             const cancelled = await service.cancelSession(currentSession);
             return cancelled.kind === 'unknown_session'
               ? text('session is unknown; no tasks were cancelled', true)
-              : text(`${cancelled.count} tasks cancelled${cancelled.count ? `: ${cancelled.taskIds.join(', ')}` : ''}`);
+              : text(`${cancelled.count} tasks cancelled${cancelled.count ? `: ${cancelled.taskIds.join(', ')}` : ''}${cancelWarnings(cancelled.warnings)}`);
           }
           return text(describeReply(await service.cancel(task)));
         }

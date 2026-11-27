@@ -647,14 +647,16 @@ describe('TaskCore follow-up messages', () => {
 });
 
 /** A workspace port the test controls: a gate before it answers, a failure to raise, and what capture returns. */
-function fakeWorkspace(options: { gate?: Promise<void>; failWith?: string; captured?: Partial<CapturedWorkspace>; captureGate?: Promise<void> } = {}) {
+function fakeWorkspace(options: { gate?: Promise<void>; failWith?: string; abortError?: string; captured?: Partial<CapturedWorkspace>; captureGate?: Promise<void> } = {}) {
   const prepares: { taskId: string; startCommit?: string; signal?: AbortSignal }[] = [];
   const captures: { taskId: string; startCommit: string }[] = [];
   const port: WorkspacePort = {
     async prepare(taskId, opts) {
       prepares.push({ taskId, ...(opts.startCommit !== undefined ? { startCommit: opts.startCommit } : {}), ...(opts.signal !== undefined ? { signal: opts.signal } : {}) });
       await new Promise<void>((resolve, reject) => {
-        opts.signal?.addEventListener('abort', () => reject(new Error('cancelled while preparing')), { once: true });
+        opts.signal?.addEventListener('abort', () => reject(options.abortError !== undefined
+          ? Object.assign(new Error(options.abortError), { cleanupFailure: options.abortError })
+          : new Error('cancelled while preparing')), { once: true });
         void (options.gate ?? Promise.resolve()).then(resolve);
       });
       if (options.failWith !== undefined) throw new Error(options.failWith);
@@ -750,15 +752,15 @@ describe('TaskCore workspace', () => {
     }
   });
 
-  it('R7: a preparation that fails ends the turn failed with the reason, says nothing remains, and starts no child', async () => {
-    const { core, port, runs, agent, workspace } = worktreeSetup({ failWith: 'the project root is not inside a git repository' });
+  it('reports preparation and cleanup failures without claiming the worktree was removed', async () => {
+    const { core, port, runs, agent, workspace } = worktreeSetup({ failWith: 'preparation failed; cleanup failed: worktree remains' });
     const task = core.start({ agent, port, brief: 'b', workspace: 'worktree' });
     task.release();
     const result = await task.result;
     expect(result.status).toBe('failed');
     expect(result.failureKind).toBe('error');
-    expect(result.message).toMatch(/not inside a git repository/);
-    expect(result.message).toMatch(/no worktree or branch remains/);
+    expect(result.message).toMatch(/cleanup failed: worktree remains/);
+    expect(result.message).not.toMatch(/no worktree or branch remains/);
     expect(runs).toHaveLength(0);
     expect(workspace.captures).toHaveLength(0);
     expect(task.state).toBe('Failed');
@@ -778,6 +780,18 @@ describe('TaskCore workspace', () => {
     expect(result.status).toBe('cancelled');
     expect(runs).toHaveLength(0);
     expect(workspace.captures).toHaveLength(0);
+  });
+
+  it('reports cleanup failure when cancellation interrupts preparation', async () => {
+    const gate = new Promise<void>(() => {});
+    const { core, port, runs, agent, workspace } = worktreeSetup({ gate, abortError: 'preparation cancelled; cleanup failed: worktree remains' });
+    const task = core.start({ agent, port, brief: 'b', workspace: 'worktree' });
+    task.release();
+    await until(() => workspace.prepares.length === 1);
+    const result = await task.cancel();
+    expect(result.status).toBe('cancelled');
+    expect(result.message).toContain('cleanup failed: worktree remains');
+    expect(runs).toHaveLength(0);
   });
 
   it('a forced cancel while the port prepares starts no child and asks for no capture', async () => {

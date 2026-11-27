@@ -720,7 +720,7 @@ describe('PiDriver model listing', () => {
   });
 
   it('fails naming pi provider setup when pi offers no models', async () => {
-    await expect(modelDriver({ models: [] }).driver.listModels()).rejects.toThrow(/pi provider/);
+    await expect(modelDriver({ models: [] }).driver.listModels()).rejects.toThrow(/hosts\.pi\.extensions/);
   });
 
   it('fails, never returning an empty list, when pi exits before it answers', async () => {

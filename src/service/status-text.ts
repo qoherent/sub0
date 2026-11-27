@@ -134,8 +134,8 @@ export function describeWorkspace(workspace: WorkspaceRecord | undefined, direct
   if (workspace.removed === true) return 'worktree removed (nothing changed)';
   if (workspace.path === undefined || workspace.branch === undefined) return undefined;
   return directoryExists
-    ? `worktree ${workspace.path} on ${workspace.branch}`
-    : `worktree directory is missing (${workspace.path}); branch ${workspace.branch} holds the committed work`;
+    ? `worktree ${workspace.path} (task branch ${workspace.branch})`
+    : `worktree directory is missing (${workspace.path}); check branch ${workspace.branch} for committed work`;
 }
 
 /** What `discard` answers: the steps it took, or why it took none. */
@@ -236,7 +236,9 @@ export function completionNotice(
   const named = turn !== undefined && turn >= 2 ? `task ${taskId} turn ${turn}` : `task ${taskId}`;
   const lines = [`${named} ${status}; collect its result with ${collectTool}.`];
   if (workspace !== undefined && workspace.removed !== true) {
-    lines.push(`Its work is on branch ${workspace.branch}${workspace.commit !== undefined ? ` at commit ${workspace.commit}` : ''}, in ${workspace.path}.`);
+    if (workspace.note !== undefined) lines.push(`Workspace: ${workspace.note}. Check ${workspace.path} and branch ${workspace.branch}.`);
+    else if (workspace.commit !== undefined) lines.push(`Its work is on branch ${workspace.branch} at commit ${workspace.commit}, in ${workspace.path}.`);
+    else lines.push(`Check workspace ${workspace.path} and branch ${workspace.branch} for its work.`);
   }
   if (live.length > 0) {
     lines.push('Still running:');
@@ -248,6 +250,16 @@ export function completionNotice(
 
 export function stopNotice(taskId: string): string {
   return `task ${taskId} was stopped; no action is needed.`;
+}
+
+/** Details from a cancelled result that need the caller's attention. */
+export function cancellationDetails(result: Result): string[] {
+  return [result.message, result.workspace?.note].filter((value): value is string => value !== undefined && value !== '');
+}
+
+/** Cancellation warnings are retained with the task ID so partial cleanup is visible. */
+export function cancelWarnings(warnings: readonly { taskId: string; message: string }[] | undefined): string {
+  return warnings?.map(({ taskId, message }) => `\ntask ${taskId}: ${message}`).join('') ?? '';
 }
 
 /** What `init <model>` reports about the starter entries: one line each. */

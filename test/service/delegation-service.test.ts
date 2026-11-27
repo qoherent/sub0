@@ -26,6 +26,18 @@ const indexLines = (root: string) => {
 };
 
 describe('DelegationService', () => {
+  it('returns task-specific warnings from a session cancellation', async () => {
+    let finish!: (value: any) => void;
+    const port: ChildPort = { start: () => ({
+      outcome: new Promise((resolve) => { finish = resolve; }),
+      cancel: () => finish({ lastAssistantText: null, status: 'cancelled', message: 'cleanup failed: worktree remains', usage: unavailableUsage('cancelled') }),
+    }) };
+    const svc = service(makeProject(), port);
+    const task = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    if (task.kind === 'result') throw new Error('expected live task');
+    await until(() => typeof finish === 'function');
+    expect(await svc.cancelSession('A')).toMatchObject({ warnings: [{ taskId: task.taskId, message: 'cleanup failed: worktree remains' }] });
+  });
   it('leaves a no-timeout task running when a result wait expires, then cancels it', async () => {
     const root = makeProject(DEFAULT_YAML.replace(/  general:\n    tools: \[read, bash, write, edit\]\n    timeout: 9\n/, ''));
     const { port } = manualPort();

@@ -74,7 +74,7 @@ const CHECK_PROMPT = 'Reply with the single word: ok';
 const UNKNOWN_MODEL = /model\b.*\bnot found/i;
 const NO_MODELS =
   'pi offers no models that subzero children can use. Set up a pi provider (log in, set its API key, or add it to ' +
-  "pi's models.json; a provider that only a pi extension adds does not reach children), then try again.";
+  "pi's models.json). If a pi extension provides the model, add its path to hosts.pi.extensions in the global subzero config, then try again.";
 
 // pi events that need no domain event. Anything else unrecognized is logged.
 const QUIET_EVENTS = new Set([

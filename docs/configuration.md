@@ -158,6 +158,9 @@ Agents you can pass as agent:
 (worktree) means the agent runs in its own git worktree unless the call sets workspace.
 ```
 
+That example is the Claude Code wording. On pi the last line names the
+`worktree` field instead, because it is the per-call override on `subagent`.
+
 - **Which agents.** Every agent except `general` and `fallback`, in the order the
   project file holds them. The global file cannot define agents, so the list is
   the project file's. There is no key to hide an agent: one you do not want
@@ -267,8 +270,8 @@ requests are still refused.
 
 **If a worktree cannot be made** (the project root is not inside a git repository,
 a bare repository, a repository with no commits, git missing) the task fails with
-the reason and says no worktree or branch remains. It never falls back to the
-shared root. A git lock held by another process is retried three times, then
+the reason and reports any cleanup failure. It never falls back to the shared
+root. A git lock held by another process is retried three times, then
 reported as retryable.
 
 **Discarding.** Merge what you want with plain git, then discard: the `discard`
@@ -276,11 +279,22 @@ tool on Claude Code, `subzero_discard` and `/subzero discard <id> [--force]` on
 pi, and `subzero discard <task id> [--force]` on the command line. It removes the
 worktree and its branch, and refuses a task that is running (in this process or
 another), a branch whose commits the project root's `HEAD` does not reach, and a
-worktree with uncommitted changes, unless you pass `force`. Force loses those
-commits and changes for good, and the reply names them. A squash or rebase merge is
-not seen as merged, so the merged branch needs force. A parent's tools reach only
+worktree with uncommitted changes, unless you pass `force`. It also checks the
+worktree's current HEAD: a detached or switched HEAD that the project root does
+not reach needs force. Force can make commits unreachable and lose uncommitted
+changes; the reply reports the loss or says when it could not assess it. A
+failed removal can be partial, and the reply reports what happened. A squash or
+rebase merge is not seen as merged, so the merged branch needs force. A parent's tools reach only
 the tasks of their own conversation; the command line reaches any task. Discard
 also deletes ignored files in the worktree, and running it twice is harmless.
+If another checkout or directory has replaced the task worktree, Subzero keeps
+that directory and reports its path.
+When a cancellation reveals a cleanup problem, the cancelled task's result
+records the warning. Session cancellation reports the affected task IDs and
+warnings, and a background Claude task can wake with the warning. A forced
+shutdown can finish before a slow cleanup reports its outcome. When a pi
+session ends, it shows the warnings available by the shutdown deadline along
+with the count of cancelled tasks, without starting another parent turn.
 
 **Limits.**
 - A worktree holds tracked files only: no `node_modules`, build output or `.env`.
@@ -527,12 +541,13 @@ hosts:
   child, but an extension can still change the prompt or run code of its own, so
   the read-only tool list of the `fallback` agent limits its tools and is no
   sandbox against an extension.
-- **No questions at load.** An extension loads when the child starts. A
-  background child cannot answer a question, and an extension dialog blocks in
-  RPC mode, so an extension that asks you something while it loads leaves the
-  child waiting until its timeout. Name only extensions that load without a
-  prompt, for example by reading a key from pi's `auth.json` or from an
-  environment variable.
+- **No questions at load.** A background child cannot answer a question. In
+  RPC mode, child runs cancel select, confirm, input and editor dialogs they
+  receive; an extension that needs an answer may therefore fail or get no
+  value. The model listing and model checks have their own deadlines and do not
+  answer these dialogs. Name only extensions that load without a prompt, for
+  example by reading a key from pi's `auth.json` or from an environment
+  variable.
 
 ### `hosts.pi.named_extensions`: extensions an agent opts into
 

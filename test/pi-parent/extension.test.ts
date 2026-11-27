@@ -1,8 +1,10 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { validateToolArguments, type ToolCall } from '@earendil-works/pi-ai';
+import { describe, expect, it, vi } from 'vitest';
 import { registerPiExtension } from '../../src/pi-parent/extension.js';
 import { DelegationService } from '../../src/service/delegation-service.js';
+import { unavailableUsage, type ChildPort } from '../../src/core/types.js';
 import { commitAll, git } from '../workspace/helpers.js';
 import { fakePi } from './fake-pi-api.js';
 import { FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, GLOBAL_MEDIUM_YAML, makeProject, manualPort, piKernel, tempDir, TIERED_YAML, until, useGlobalConfig } from '../helpers.js';
@@ -11,6 +13,34 @@ import { FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, GLOBAL_MEDIUM_YAML, makePro
 const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
 
 describe('pi extension', () => {
+  it('shows session cancellation cleanup warnings to the caller', async () => {
+    const root = makeProject(TIERED_YAML);
+    const fake = fakePi(root);
+    const svc = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(manualPort().port), warn: () => {} });
+    registerPiExtension(fake.api, () => svc);
+    await fake.emit('session_start');
+    vi.spyOn(svc, 'cancelSession').mockResolvedValue({ kind: 'cancelled', count: 1, taskIds: ['sz-aaaaaa'], warnings: [{ taskId: 'sz-aaaaaa', message: 'cleanup failed: worktree remains' }] });
+    const reply = await fake.tools.get('subzero_cancel')!.execute('cancel', {}, undefined, undefined, fake.context as any);
+    expect(reply.content[0]).toMatchObject({ text: expect.stringContaining('task sz-aaaaaa: cleanup failed: worktree remains') });
+    expect(fake.notifications).toContainEqual(expect.stringContaining('cleanup failed: worktree remains'));
+  });
+
+  it('shows a cleanup warning when cancelling one task from the pi command', async () => {
+    const root = makeProject(TIERED_YAML);
+    let finish!: (value: any) => void;
+    const port: ChildPort = { start: () => ({
+      outcome: new Promise((resolve) => { finish = resolve; }),
+      cancel: () => finish({ lastAssistantText: null, status: 'cancelled', message: 'cleanup failed: worktree remains', usage: unavailableUsage('cancelled') }),
+    }) };
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const started = await fake.tools.get('subagent')!.execute('call', { task: 'work' }, undefined, undefined, fake.context as any);
+    const id = /sz-[a-z2-7]{6}/.exec((started.content[0] as { text: string }).text)![0];
+    await until(() => typeof finish === 'function');
+    await fake.command('subzero', `cancel ${id}`);
+    expect(fake.notifications).toContainEqual(expect.stringContaining('cleanup failed: worktree remains'));
+  });
   it('registers subagent and starts a background child on the requested tier', async () => {
     const root = makeProject(TIERED_YAML);
     const { port, started } = manualPort();
@@ -21,6 +51,15 @@ describe('pi extension', () => {
     const subagent = fake.tools.get('subagent')!;
     expect(subagent.executionMode).toBe('parallel');
     expect(subagent.prepareLoadout?.({} as any)?.descriptions?.subagent).toMatch(/cheapest capable \(small\).*model: "small"/);
+    const fields = (subagent.parameters as any).properties;
+    expect(fields.task.description).toMatch(/child cannot see this conversation/);
+    expect(fields.async.description).toMatch(/background by default.*false to wait/);
+    expect(fields.worktree.description).toMatch(/HEAD without uncommitted changes.*false uses the shared project root/);
+    const awaitTool = fake.tools.get('subzero_await')!;
+    expect((awaitTool.parameters as any).properties.timeout_s.description).toMatch(/defaults to 30.*above 600/);
+    expect(() => validateToolArguments(awaitTool, {
+      type: 'toolCall', id: 'await', name: awaitTool.name, arguments: { tasks: ['sz-aaaaaa'], timeout_s: -1 },
+    })).toThrow(/timeout_s/);
     const reply = await subagent.execute('call', { task: 'review', model: 'cheapest capable' }, undefined, undefined, fake.context as any);
     expect(reply.content[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/task: sz-/) });
     expect(started).toHaveLength(1);
@@ -139,7 +178,7 @@ describe('pi extension with a global file', () => {
     registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port, STARTER), warn: () => {} }));
     await fake.emit('session_start');
     const subagent = fake.tools.get('subagent')!;
-    expect(subagent.prepareLoadout?.({} as any)?.descriptions?.subagent).toMatch(/^Delegate an isolated task\. Await background tasks with subzero_await before using their results\. When the user gives information/);
+    expect(subagent.prepareLoadout?.({} as any)?.descriptions?.subagent).toMatch(/^Delegate a task to a child agent\. Await background tasks with subzero_await before using their results\. When the user gives information/);
     expect(await subagent.execute('call', { task: 'x' }, undefined, undefined, fake.context as any)).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/enabled: false/) }] });
     expect(started).toHaveLength(0);
   });
@@ -271,6 +310,29 @@ describe('pi extension requests', () => {
     expect(task).toBeDefined();
     const reply = await fake.tools.get('subzero_cancel')!.execute('cancel', { task }, undefined, undefined, fake.context as any);
     expect(reply.content[0]).toMatchObject({ text: expect.stringMatching(/status: cancelled/) });
+  });
+
+  it('rejects malformed cancellation scopes through the Pi validator without cancelling the session', async () => {
+    const root = makeProject(TIERED_YAML);
+    const { port, started } = manualPort();
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    await fake.tools.get('subagent')!.execute('call', { task: 'keep running' }, undefined, undefined, fake.context as any);
+    await until(() => started.length === 1);
+    const cancel = fake.tools.get('subzero_cancel')!;
+    const validate = (args: ToolCall['arguments']) => validateToolArguments(cancel, {
+      type: 'toolCall', id: 'cancel', name: cancel.name, arguments: args,
+    });
+    for (const task of ['', null]) {
+      const reply = await cancel.execute('cancel', validate({ task }), undefined, undefined, fake.context as any);
+      expect(reply).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/task id/i) }] });
+    }
+    expect(() => validate({ task_id: 'sz-aaaaaa' })).toThrow(/task_id/);
+    const listing = await fake.tools.get('subzero_tasks')!.execute('tasks', {}, undefined, undefined, fake.context as any);
+    expect(listing.content[0]).toMatchObject({ text: expect.stringMatching(/running|starting/i) });
+    const cancelled = await cancel.execute('cancel', validate({}), undefined, undefined, fake.context as any);
+    expect(cancelled.content[0]).toMatchObject({ text: '1 tasks cancelled' });
   });
 
   it('queues simultaneous calls at the model limit', async () => {
@@ -589,7 +651,7 @@ describe('pi extension agent list', () => {
     expect(description).toContain('Agents you can pass as agent:');
     expect(description).toContain('- builder (worktree): builds in a worktree');
     expect(description).toContain('- reviewer: A reviewer with its own model for large');
-    expect(description).toMatch(/\(worktree\) means the agent runs in its own git worktree/);
+    expect(description).toContain('(worktree) means the agent runs in its own git worktree unless the call sets worktree.');
     expect(description).not.toMatch(/^- (general|fallback)\b/m);
     expect(description.indexOf('model: "small"')).toBeLessThan(description.indexOf('Agents you can pass as agent:'));
   });
@@ -598,7 +660,7 @@ describe('pi extension agent list', () => {
     const starterOnly = TIERED_YAML.slice(0, TIERED_YAML.indexOf('  helper:\n'));
     expect((await start(starterOnly)).text()).not.toMatch(/Agents you can pass/);
     const off = (await start('enabled: false\n')).text();
-    expect(off).toMatch(/^Delegate an isolated task\./);
+    expect(off).toMatch(/^Delegate a task to a child agent\./);
     expect(off).not.toMatch(/Agents you can pass|model: "/);
   });
 

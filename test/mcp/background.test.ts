@@ -145,4 +145,13 @@ describe('Claude MCP background delivery', () => {
     expect(markers.read('session-a').notice).toBeUndefined();
     await client.close();
   });
+  it('retains a wake notice when cancellation has a cleanup warning', async () => {
+    const { client, started, markers } = await setup(false);
+    await client.callTool({ name: 'delegate', arguments: { agent: 'free', brief: 'one', wait: false } }, CallToolResultSchema);
+    started[0]!.settle({ status: 'cancelled', message: 'cleanup failed: worktree remains' });
+    let notice: string | undefined;
+    await until(() => { notice = markers.read('session-a').notice; return notice !== undefined; });
+    expect(notice).toContain('cleanup failed: worktree remains');
+    await client.close();
+  });
 });

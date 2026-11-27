@@ -21,7 +21,7 @@ import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type 
 import { Worktrees } from '../workspace/worktree.js';
 import type { Kernel } from '../kernel/kernel.js';
 import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskJson, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
-import { completionNotice, describeWorkspace, formatResult, formatStatusLine, statusFacts, stopNotice } from './status-text.js';
+import { cancellationDetails, completionNotice, describeWorkspace, formatResult, formatStatusLine, statusFacts, stopNotice } from './status-text.js';
 import { DEFAULT_PRIORITY, priorityRank, type Priority } from './priority.js';
 
 /** The request of a front end. */
@@ -880,7 +880,7 @@ export class DelegationService {
     return this.collect(taskId);
   }
 
-  async cancelSession(parentSessionId: string | undefined, reason?: StopReason): Promise<{ kind: 'unknown_session' | 'cancelled'; taskIds: string[]; count: number }> {
+  async cancelSession(parentSessionId: string | undefined, reason?: StopReason): Promise<{ kind: 'unknown_session' | 'cancelled'; taskIds: string[]; count: number; warnings?: { taskId: string; message: string }[] }> {
     if (parentSessionId === undefined || parentSessionId === '') return { kind: 'unknown_session', taskIds: [], count: 0 };
     // A continuation still sweeping or loading the configuration must not start its turn.
     for (const opening of this.opening.get(parentSessionId) ?? []) opening.cancelled = true;
@@ -888,9 +888,10 @@ export class DelegationService {
     const tasks = taskIds.map((id) => this.registry.get(id)).filter((task): task is Task => task !== undefined && task.settledResult === undefined);
     const pending = tasks.filter((task) => task.state === 'Pending');
     const live = tasks.filter((task) => task.state !== 'Pending');
-    await Promise.all(pending.map((task) => task.cancel(reason)));
-    await Promise.all(live.map((task) => task.cancel(reason)));
-    return { kind: 'cancelled', taskIds: tasks.map((task) => task.taskId), count: tasks.length };
+    const results = [...await Promise.all(pending.map((task) => task.cancel(reason))), ...await Promise.all(live.map((task) => task.cancel(reason)))];
+    const warnings = results.flatMap((result) => cancellationDetails(result).map((message) => ({ taskId: result.taskId, message })));
+    for (const warning of warnings) this.warn(`task ${warning.taskId}: ${warning.message}`);
+    return { kind: 'cancelled', taskIds: tasks.map((task) => task.taskId), count: tasks.length, ...(warnings.length ? { warnings } : {}) };
   }
 
   /**
@@ -1015,8 +1016,12 @@ export class DelegationService {
   }
 
   async notice(taskId: string, status: Result['status'], parentSessionId: string, collectTool: string, turn?: number): Promise<string> {
-    if (status === 'cancelled') return stopNotice(taskId);
     const { store } = await this.connect();
+    if (status === 'cancelled') {
+      const result = store.readResult(taskId);
+      const details = result === null ? [] : cancellationDetails(result);
+      return details.length ? `task ${taskId} was stopped; attention needed: ${details.join('; ')}` : stopNotice(taskId);
+    }
     const workspace = store.readResult(taskId)?.workspace;
     return completionNotice(taskId, status, (await this.listLiveSession(parentSessionId)).filter((task) => task.taskId !== taskId), collectTool, turn, undefined, workspace);
   }

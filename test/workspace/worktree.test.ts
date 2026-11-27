@@ -1,4 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WorkspaceError, Worktrees } from '../../src/workspace/worktree.js';
@@ -31,7 +33,43 @@ async function failure(promise: Promise<unknown>): Promise<WorkspaceError> {
   throw new Error('expected a WorkspaceError');
 }
 
+/** Inject a failing prune while leaving every other Git operation real. */
+async function withFailingPrune<T>(fn: () => Promise<T>): Promise<T> {
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const dir = mkdtempSync(path.join(tmpdir(), 'subzero-git-failure-'));
+  const wrapper = path.join(dir, 'git');
+  writeFileSync(wrapper, `#!/bin/sh\nif [ "$3" = worktree ] && [ "$4" = prune ]; then echo 'prune failed' >&2; exit 1; fi\nexec '${realGit.replaceAll("'", "'\\''")}' "$@"\n`);
+  chmodSync(wrapper, 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ''}`;
+  try { return await fn(); }
+  finally { process.env.PATH = oldPath; rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** Fail one Git query while using the real Git executable for all operations. */
+async function withFailingQuery<T>(condition: string, fn: () => Promise<T>, failure = "echo 'query failed' >&2; exit 2"): Promise<T> {
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const dir = mkdtempSync(path.join(tmpdir(), 'subzero-git-query-'));
+  const wrapper = path.join(dir, 'git');
+  writeFileSync(wrapper, `#!/bin/sh\nif ${condition}; then ${failure}; fi\nexec '${realGit.replaceAll("'", "'\\''")}' "$@"\n`);
+  chmodSync(wrapper, 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ''}`;
+  try { return await fn(); }
+  finally { process.env.PATH = oldPath; rmSync(dir, { recursive: true, force: true }); }
+}
+
 describe('Worktrees prepare', () => {
+  it('reports cleanup failure alongside a cancelled preparation', async () => {
+    const repo = makeRepo();
+    let checks = 0;
+    const signal = { get aborted() { return ++checks >= 2; } } as AbortSignal;
+    const error = await withFailingPrune(() => failure(worktreesOf(repo).prepare(A, { signal })));
+    expect(error.message).toMatch(/cancelled/);
+    expect(error.message).toMatch(/cleanup.*prune/i);
+    expect(branchExists(repo, A)).toBe(true);
+  });
+
   it('AE2: two tasks get two worktrees on their own branches, and an edit in one is seen in neither the other nor the root', async () => {
     const repo = makeRepo();
     const ws = worktreesOf(repo);
@@ -297,6 +335,46 @@ describe('Worktrees capture', () => {
     expect(existsSync(busy.path)).toBe(true);
   });
 
+  it('captures new files even when Git status is configured to hide them', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    git(repo.repo, 'config', 'status.showUntrackedFiles', 'no');
+    const prepared = await ws.prepare(A);
+    writeFileSync(path.join(prepared.path, 'new.txt'), 'child output\n');
+
+    const captured = await ws.capture(A, prepared.startCommit);
+    expect(captured).toMatchObject({ changed: true, removed: false });
+    expect(git(repo.repo, 'show', `${captured.commit}:new.txt`)).toBe('child output');
+  });
+
+  it('reports when clean worktree removal cannot delete its branch', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    const lock = path.join(repo.repo, '.git', 'refs', 'heads', 'subzero', `${A}.lock`);
+    writeFileSync(lock, '');
+    const captured = await ws.capture(A, prepared.startCommit);
+    expect(captured.removed).toBe(false);
+    expect(captured.note).toMatch(/could not delete.*branch/i);
+    expect(branchExists(repo, A)).toBe(true);
+    rmSync(lock);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('keeps the branch and reports a worktree directory that cannot be removed', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    chmodSync(prepared.path, 0o555);
+    try {
+      const captured = await ws.capture(A, prepared.startCommit);
+      expect(captured.removed).toBe(false);
+      expect(captured.note).toMatch(/could not remove the worktree/i);
+      expect(branchExists(repo, A)).toBe(true);
+    } finally {
+      if (existsSync(prepared.path)) chmodSync(prepared.path, 0o755);
+    }
+  });
+
   it('a second turn that edits nothing keeps the worktree and branch that the first turn committed to', async () => {
     const repo = makeRepo();
     const ws = worktreesOf(repo);
@@ -323,6 +401,190 @@ describe('Worktrees capture', () => {
 });
 
 describe('Worktrees discard', () => {
+  it('keeps a replacement checkout and its files even when discard is forced', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    rmSync(prepared.path, { recursive: true, force: true });
+    mkdirSync(prepared.path);
+    git(prepared.path, 'init', '-q');
+    const keep = path.join(prepared.path, 'keep.txt');
+    writeFileSync(keep, 'my files\n');
+
+    const report = await ws.discard(A, { force: true });
+    expect(report).toMatchObject({ ok: false, refused: expect.stringMatching(/registered task worktree/), steps: [] });
+    expect(readFileSync(keep, 'utf8')).toBe('my files\n');
+    expect(branchExists(repo, A)).toBe(true);
+    await expect(ws.prepare(A)).rejects.toThrow(/registered task worktree/);
+    expect(await ws.capture(A, prepared.startCommit)).toMatchObject({
+      removed: false, note: expect.stringMatching(/registered task worktree/),
+    });
+  });
+
+  it.each(['linked', 'moved'])('keeps another task worktree when it is %s to this path', async (replacement) => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const first = await ws.prepare(A);
+    const other = await ws.prepare(B);
+    const keep = path.join(other.path, 'keep.txt');
+    writeFileSync(keep, 'other task files\n');
+    rmSync(first.path, { recursive: true, force: true });
+    if (replacement === 'linked') symlinkSync(other.path, first.path, 'junction');
+    else renameSync(other.path, first.path);
+
+    const report = await ws.discard(A, { force: true });
+    expect(report).toMatchObject({ ok: false, refused: expect.stringMatching(/registered task worktree/), steps: [] });
+    expect(readFileSync(path.join(first.path, 'keep.txt'), 'utf8')).toBe('other task files\n');
+    expect(branchExists(repo, B)).toBe(true);
+    await expect(ws.prepare(A)).rejects.toThrow(/registered task worktree/);
+  });
+
+  it('keeps an unregistered directory under the project even when it appears clean to git', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const directory = ws.pathOf(A);
+    mkdirSync(directory, { recursive: true });
+    const keep = path.join(directory, 'keep.txt');
+    writeFileSync(keep, 'my files\n');
+
+    const report = await ws.discard(A);
+    expect(report).toMatchObject({ ok: false, refused: expect.stringMatching(/registered task worktree/), steps: [] });
+    expect(readFileSync(keep, 'utf8')).toBe('my files\n');
+  });
+
+  it('protects new files even when Git status is configured to hide them', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    git(repo.repo, 'config', 'status.showUntrackedFiles', 'no');
+    const prepared = await ws.prepare(A);
+    const keep = path.join(prepared.path, 'keep.txt');
+    writeFileSync(keep, 'new file\n');
+
+    expect(await ws.discard(A)).toMatchObject({
+      ok: false, refused: expect.stringMatching(/uncommitted changes/), steps: [],
+    });
+    expect(readFileSync(keep, 'utf8')).toBe('new file\n');
+  });
+
+  it('reports failed pruning and preserves the branch for later cleanup', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    const report = await withFailingPrune(() => ws.discard(A));
+    expect(report.ok).toBe(false);
+    expect(report.refused).toMatch(/prune/i);
+    expect(report.steps).toContain('removed the worktree');
+    expect(report.steps).not.toContain('pruned stale worktree records');
+    expect(existsSync(prepared.path)).toBe(false);
+    expect(branchExists(repo, A)).toBe(true);
+  });
+
+  it('does not claim branch commits were lost when forced discard stops before deleting the branch', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    writeFileSync(path.join(prepared.path, 'src', 'app.ts'), 'committed work\n');
+    await ws.capture(A, prepared.startCommit);
+    writeFileSync(path.join(prepared.path, 'src', 'app.ts'), 'uncommitted work\n');
+    const report = await withFailingPrune(() => ws.discard(A, { force: true }));
+    expect(report.ok).toBe(false);
+    expect(report.refused).not.toMatch(/lost \d+ commit/);
+    expect(report.refused).toMatch(/lost the uncommitted changes/);
+    expect(branchExists(repo, A)).toBe(true);
+  });
+
+  it.each([
+    ['unreadable HEAD', '[ "$3" = rev-parse ] && [ "$4" = --verify ] && [ "$5" = --quiet ] && [ "$6" = HEAD ]', /HEAD could not be read.*commits may become unreachable/],
+    ['unknown HEAD ancestry', '[ "$3" = merge-base ] && [ "$4" = --is-ancestor ] && [ "${5#refs/heads/}" = "$5" ]', /could not determine whether worktree HEAD.*commits may become unreachable/],
+    ['unknown branch ancestry', '[ "$3" = merge-base ] && [ "$4" = --is-ancestor ] && [ "${5#refs/heads/}" != "$5" ]', /could not determine whether deleting branch.*may lose commits/],
+  ])('reports %s when a forced discard cannot assess commit loss', async (_label, condition, warning) => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    git(prepared.path, 'checkout', '-q', '--detach');
+    writeFileSync(path.join(prepared.path, 'src', 'app.ts'), 'detached work\n');
+    git(prepared.path, 'add', '-A');
+    git(prepared.path, 'commit', '-q', '-m', 'detached work');
+
+    const refused = await withFailingQuery(condition, () => ws.discard(A));
+    expect(refused.ok).toBe(false);
+    expect(existsSync(prepared.path)).toBe(true);
+    const forced = await withFailingQuery(condition, () => ws.discard(A, { force: true }));
+    expect(forced.ok).toBe(true);
+    expect(forced.steps.join('\n')).toMatch(warning);
+    expect(existsSync(prepared.path)).toBe(false);
+  });
+
+  it.each(['dirty', 'unreadable'] as const)('reports potential partial loss when removal fails with %s status', async (status) => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    const file = path.join(prepared.path, 'src', 'app.ts');
+    writeFileSync(file, 'uncommitted work\n');
+    if (status === 'unreadable') corruptIndex(prepared.path);
+    const report = await withFailingQuery(
+      '[ "$3" = worktree ] && [ "$4" = remove ]',
+      () => ws.discard(A, { force: true }),
+      'rm "$7/src/app.ts"; echo "removal failed" >&2; exit 1',
+    );
+    expect(report.ok).toBe(false);
+    expect(report.refused).toMatch(/could not remove the worktree.*may be partially removed/);
+    expect(report.refused).toMatch(status === 'dirty' ? /uncommitted changes may have been lost/ : /status.*could not be read.*uncommitted changes may be lost/);
+    expect(existsSync(file)).toBe(false);
+    expect(branchExists(repo, A)).toBe(true);
+  });
+
+  it('treats an ancestry query terminated by a signal as unknown, not unmerged', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    const report = await withFailingQuery(
+      '[ "$3" = merge-base ] && [ "$4" = --is-ancestor ]',
+      () => ws.discard(A),
+      'kill -TERM $$',
+    );
+    expect(report.ok).toBe(false);
+    expect(report.refused).toMatch(/could not determine whether the branch.*is merged/);
+    expect(report.refused).not.toMatch(/holds .* commits/);
+    expect(existsSync(prepared.path)).toBe(true);
+    expect(branchExists(repo, A)).toBe(true);
+  });
+
+  it('protects detached commits until forced, and reports what force can lose', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    git(prepared.path, 'checkout', '-q', '--detach');
+    writeFileSync(path.join(prepared.path, 'src', 'app.ts'), 'detached work\n');
+    git(prepared.path, 'add', '-A');
+    git(prepared.path, 'commit', '-q', '-m', 'detached work');
+    const tip = git(prepared.path, 'rev-parse', '--short=7', 'HEAD');
+    expect((await ws.capture(A, prepared.startCommit)).note).toMatch(/detached HEAD/);
+    const refused = await ws.discard(A);
+    expect(refused.ok).toBe(false);
+    expect(refused.refused).toContain(tip);
+    expect(existsSync(prepared.path)).toBe(true);
+    const forced = await ws.discard(A, { force: true });
+    expect(forced.ok).toBe(true);
+    expect(forced.steps.join('\n')).toMatch(new RegExp(`detached.*${tip}.*may become unreachable`));
+  });
+
+  it('refuses unmerged work on another checked-out branch without deleting that branch', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const prepared = await ws.prepare(A);
+    git(prepared.path, 'checkout', '-q', '-b', 'other-work');
+    writeFileSync(path.join(prepared.path, 'src', 'app.ts'), 'other work\n');
+    git(prepared.path, 'add', '-A');
+    git(prepared.path, 'commit', '-q', '-m', 'other work');
+    const refused = await ws.discard(A);
+    expect(refused.ok).toBe(false);
+    expect(refused.refused).toMatch(/other-work/);
+    expect(existsSync(prepared.path)).toBe(true);
+    expect((await ws.discard(A, { force: true })).ok).toBe(true);
+    expect(git(repo.repo, 'branch', '--list', 'other-work')).toContain('other-work');
+  });
+
   it('AE7: refuses unmerged commits and a dirty tree without force, and removes both with it', async () => {
     const repo = makeRepo();
     const ws = worktreesOf(repo);
@@ -396,6 +658,7 @@ describe('Worktrees discard', () => {
 
     const forced = await ws.discard(A, { force: true });
     expect(forced.ok).toBe(true);
+    expect(forced.steps.join('\n')).toMatch(/status.*could not be read.*uncommitted changes may be lost/);
     expect(existsSync(prepared.path)).toBe(false);
     expect(branchExists(repo, A)).toBe(false);
   });

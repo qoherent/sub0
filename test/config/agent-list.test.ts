@@ -15,7 +15,12 @@ describe('agentListText', () => {
     expect(lines).toContain('- reviewer: Reviews a diff for bugs');
     expect(lines).toContain('- builder (worktree): Builds a prototype');
     expect(lines.indexOf('- reviewer: Reviews a diff for bugs')).toBeLessThan(lines.indexOf('- builder (worktree): Builds a prototype'));
-    expect(text).toMatch(/\(worktree\).*own git worktree.*workspace/);
+    expect(text).toContain('(worktree) means the agent runs in its own git worktree unless the call sets workspace.');
+  });
+
+  it('names the pi override parameter when requested', () => {
+    const text = agentListText([agent('builder', 'Builds', 'worktree')], 'worktree');
+    expect(text).toContain('(worktree) means the agent runs in its own git worktree unless the call sets worktree.');
   });
 
   it('leaves the legend out when no listed agent is a worktree agent, and treats shared as no marker', () => {

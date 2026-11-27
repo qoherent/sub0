@@ -11,7 +11,7 @@
   medium tier, parallel limit, working directory, starter entries, change set,
   setup preview, preview fingerprint, refused change, fallback agent,
   tier error, stale preview error, write error, setup scope, global file,
-  off error, enabled switch,
+  off error, enabled switch, agent list, agent list text,
 }
 @design/cli.sigil from Cli import { subzero init }
 @design/kernel.sigil from Kernel import {
@@ -27,7 +27,7 @@
 component PiExtension {
   goal {
     Let a developer who works in the pi parent host run compound-engineering
-    skills and have every subagent they start run as an isolated subzero child,
+    skills and have every subagent they start run as a subzero child,
     on the model tier its request maps to in the agent file, or on the medium tier
     when it names none, with each task kept in the shared task record and
     a
@@ -159,6 +159,15 @@ component PiExtension {
     the agent file does not load, the description has neither the tiers nor
     the agents. The flow ends there.
 
+    The subagent tool describes its brief text, workspace override and async
+    default, including the forced wait in print and JSON modes. Its agent list
+    text names worktree as the field that overrides the marked workspace.
+
+    The subzero tools reject an invalid supplied task id for subzero_cancel
+    without running a session cancel. Only omission requests a session cancel.
+    The subzero tools and /subzero command report cancellation messages with
+    their task ids when cleanup fails, including on a session cancel.
+
     On a subagent tool call, refuse it with the isolation error when it asks
     for worktree isolation or for a fork, and refuse a call that sets
     a
@@ -213,12 +222,14 @@ component PiExtension {
     for
     each stopped task on its next turn, which ends that flow. A task that ends
     with
-    the pi session sends no stop notice to the parent model, and the user sees
-    only
-    the count of cancelled tasks.
+    the pi session sends no completion or stop notice to the parent model and
+    starts no parent-model turn. The user sees the
+    count of cancelled tasks and any cancellation messages or workspace notes
+    available by the shutdown deadline, each with its task id.
 
     At the start of a pi session that follows a reload or a resume, read the
-    task records of the parent session id of the session core and send one
+    task record of each task of the parent session id of the session core and send
+    one
     reload report into the pi session as a steering message with no turn
     trigger, so that the next turn of the parent model carries it. Then ask
     TaskCore to record each listed turn as reported, so that a later reload
@@ -243,8 +254,8 @@ component PiExtension {
     guide text as a user message, which starts the guided init and ends the
     flow.
 
-    On a call of subzero_init_preview or subzero_init_apply, take the setup
-    scope from the call, which is the agent file when it gives none, so that
+    On a call of subzero_init_preview or subzero_init_apply, take the
+    setup scope from the call, which is the agent file when it gives none, so that
     the user's answer to the first question of the guide text, every project
     or only this one, reaches the setup operations.
 
@@ -277,13 +288,10 @@ component PiExtension {
 
     On the end of a pi session, for any reason, including a new session, a
     resumed
-    session, a fork and a reload, run a session cancel, shut the session core
-    down,
-    which records every task that was still live as cancelled and ends the
-    child runs
-    that are left, and show the user how many tasks were cancelled, which ends
-    the
-    flow.
+    session, a fork and a reload, run a session cancel and shut the session core
+    down. The session core records each task still live at its deadline as
+    cancelled; the entry point is then asked to stop any child runs left. Show
+    the user the count and available cancellation messages, which ends the flow.
   }
 
   constraints {

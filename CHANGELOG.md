@@ -2,6 +2,11 @@
 
 ## Unreleased (v0.2)
 
+- Safer task controls and worktree cleanup: malformed cancellation arguments
+  return errors, discard checks a worktree's current HEAD, and cleanup reports
+  uncertain or partial loss. Tool descriptions and provider setup guidance now
+  reflect the actual workspace and extension behavior.
+
 - Agent execution timeouts are optional; existing configured values still apply.
 
 - A structured event for each ended turn (pi). The pi parent now publishes one

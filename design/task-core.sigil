@@ -98,9 +98,10 @@ component TaskCore {
     it made the task request and which TaskCore keeps in the task record. A
     shared task runs its child in the project root. A worktree task runs its
     child in the *working directory* that the *workspace port* prepares for it
-    before each child run starts, and the port also hands back the *workspace
-    facts* of the task: the path, the branch, the start commit and whether the
-    project root held uncommitted changes. TaskCore reads into none of these.
+    before each child run starts, and the port also hands back the
+    *workspace facts* of the task: the path, the branch, the start commit and
+    whether the project root held uncommitted changes. TaskCore reads into none
+    of these.
 
     A task also has an optional *task meta*, a map of short text values that
     its caller gave when it made the task request. TaskCore keeps it in the
@@ -142,7 +143,7 @@ component TaskCore {
     enqueue time. The task id goes to the result and to the child port, and the
     agent definition goes to the child port with the project root, the
     sessions folder, the folder of the driver files of the task and the child
-    host options that the request carries. The
+    host options obtained from the request's source for that child run. The
     task record
     goes to
     the final
@@ -252,7 +253,7 @@ component TaskCore {
     agent definition. Nothing bounds the total time of a task across its
     steering messages and turns.
 
-    The listeners of a turn must fire only for that turn and never for a
+    The *turn listeners* of a turn must fire only for that turn and never for a
     later turn of the task, because each turn owns its child run, its result
     and its listeners, so that no completion of an earlier turn is repeated.
 
@@ -307,7 +308,7 @@ component TaskCore {
     marked
     unavailable and never reported as zero.
 
-    A launch spec must never hold the value of an environment variable, because
+    A launch spec must never hold an *environment variable value*, because
     the task record is plain text, and TaskCore must write the launch spec into
     the
     task record unread and must not depend on any flag that it holds.
@@ -366,16 +367,18 @@ component TaskCore {
 
   interface {
     Accept in the task request the task meta of the task. Accept in the task
-    request the workspace of the task and the workspace
-    port, which TaskCore holds like the child port and never reads into. Before
+    request the workspace of the task and the workspace port, which TaskCore
+    holds like the child port and never reads into. Before
     it starts each child run of a worktree task, ask the port to prepare the
     workspace and hand the child port the working directory it returns, with
     the project root unchanged. A cancel while the port prepares stops the
-    preparation and ends the turn cancelled with no child started. When the
-    child run ends, ask the port to capture the workspace and put its facts in
-    the result, unless a forced cancel ended it. A failure of the port to
-    prepare fails that turn with the reason and its facts say that nothing
-    remains.
+    preparation and ends the turn cancelled with no child started. When a
+    non-forced cancel awaits the port, report its cleanup failure in the
+    cancelled result. When the
+    child run ends, ask the port to capture the workspace and put its
+    workspace facts in the result, unless a forced cancel ended it. A failure of
+    the port to prepare fails that turn with the reason, including any
+    cleanup failure the workspace port reports.
 
     Accept a task request made of an agent definition, a brief, the child port
     of
@@ -399,8 +402,10 @@ component TaskCore {
     in this process, which TaskCore first loads from its task record with its
     frozen agent definition, its brief, its turns and its child session, and
     return its delivery outcome:
-    hold it while the child run of the latest turn is Pending or Starting,
-    deliver it as a steering message while that child run is Live, and open a
+    hold it while the child run of the latest turn is Pending or Starting when
+    turn steering is offered, deliver it as a steering message while that child
+    run is Live when steering succeeds, return not delivered when steering is
+    unavailable or stopping, and open a
     new turn when that turn has settled, returning the result of the new turn
     with its turn number once its child run settles.
 

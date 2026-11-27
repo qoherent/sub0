@@ -189,7 +189,8 @@ describe('docs/configuration.md', () => {
       expect(() => loadCatalog(projectWith(`hosts:\n  pi:\n    extensions: []\n${MINIMAL}`), { starterAgents: STARTER })).toThrow(/global file only/);
       expect(text).toMatch(/A project file that holds a `hosts` key is a load error that names the project file/);
       expect(text).toMatch(/a repository must not be able to load code into your children/);
-      expect(text).toMatch(/an extension dialog blocks in RPC mode/);
+      expect(text).toMatch(/child runs cancel select, confirm, input and editor dialogs/);
+      expect(text).toMatch(/model listing and model checks have their own deadlines/);
       expect(text).toMatch(/Child runs, the model listing of guided init \(`subzero config models`\) and the model check \(`subzero config check`\)/);
       expect(text).toMatch(/absolute or starts with `~\/`/);
       expect(text).toMatch(/Whether the file exists is not checked when the config loads/);

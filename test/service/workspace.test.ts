@@ -46,6 +46,17 @@ async function settledBuilder(root: string, svc: DelegationService, started: Ret
 }
 
 describe('DelegationService workspace', () => {
+  it('reports a cancelled worktree capture warning in the session result and stop notice', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort();
+    const svc = service(root, port);
+    const task = liveReply(await svc.delegate({ agent: 'builder', briefText: 'work', parentSessionId: 'A' }, { wait: false }));
+    await until(() => started.length === 1);
+    git(started[0]!.request.workingDirectory!, 'checkout', '--detach', '-q');
+    const cancelled = await svc.cancelSession('A');
+    expect(cancelled.warnings).toEqual([{ taskId: task.taskId, message: expect.stringMatching(/detached HEAD/) }]);
+    expect(await svc.notice(task.taskId, 'cancelled', 'A', 'subzero_await')).toMatch(/attention needed.*detached HEAD/);
+  });
   it('AE1: the agent sets the default, a call overrides it in either direction', async () => {
     const root = gitProject();
     const { port, started } = manualPort();
@@ -170,7 +181,7 @@ describe('DelegationService workspace', () => {
     const quiet = await settledBuilder(root, svc, started, '');
     const row = async (taskId: string) => (await svc.list('A')).find((t) => t.taskId === taskId)!;
     const dir = path.join(root, '.agents', 'subzero', 'worktrees', busy.taskId);
-    expect((await row(busy.taskId)).workspace).toBe(`worktree ${dir} on subzero/${busy.taskId}`);
+    expect((await row(busy.taskId)).workspace).toBe(`worktree ${dir} (task branch subzero/${busy.taskId})`);
     expect((await row(quiet.taskId)).workspace).toMatch(/removed/);
     rmSync(dir, { recursive: true, force: true });
     expect((await row(busy.taskId)).workspace).toMatch(/directory is missing.*subzero\//);

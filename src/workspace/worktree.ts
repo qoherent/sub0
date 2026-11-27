@@ -3,7 +3,7 @@
 // A git worktree for one task: prepared before its child starts, captured as one commit on its task
 // branch when the child run ends, and discarded on request. It holds no state of its own: everything it
 // needs is in git and in the arguments of each call.
-import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { firstLine, GitMissingError, isLockError, runGit, type GitResult } from './git.js';
 
@@ -13,6 +13,8 @@ export class WorkspaceError extends Error {
     message: string,
     /** True when trying again later may work, such as a lock held by another git process. */
     readonly retryable = false,
+    /** Cleanup error after preparation failed or was cancelled, when anything may remain. */
+    readonly cleanupFailure?: string,
   ) {
     super(message);
     this.name = 'WorkspaceError';
@@ -57,7 +59,7 @@ export interface Captured {
 
 export interface DiscardReport {
   ok: boolean;
-  /** Why nothing was removed, when it was refused. */
+  /** Why the discard did not finish. Earlier steps may have succeeded. */
   refused?: string;
   /** Each step taken, in order. */
   steps: string[];
@@ -111,6 +113,7 @@ export class Worktrees {
 
     try {
       if (registered !== undefined && existsSync(wt)) {
+        if (!await this.matchesRepository(root.top, wt)) throw new WorkspaceError(unrecognizedWorktree(wt));
         if (!registered.locked) await this.lock(taskId, wt);
         return this.prepared(root, wt, branch, startCommit);
       }
@@ -136,8 +139,19 @@ export class Worktrees {
       if (signal?.aborted) throw aborted();
       return this.prepared(root, wt, branch, startCommit);
     } catch (err) {
-      if (createdWorktree) await this.removeWithBranch(root.top, wt, createdBranch ? branch : undefined);
-      else if (createdBranch) await this.git(root.top, ['branch', '-D', branch]);
+      let cleanupProblem: string | undefined;
+      try {
+        if (createdWorktree) cleanupProblem = await this.removeWithBranch(root.top, wt, createdBranch ? branch : undefined);
+        else if (createdBranch) {
+          const deleted = await this.git(root.top, ['branch', '-D', branch]);
+          if (deleted.code !== 0 && await this.hasBranch(branch)) cleanupProblem = `could not delete the branch ${branch}: ${firstLine(deleted.stderr)}`;
+        }
+      } catch (cleanupError) {
+        cleanupProblem = (cleanupError as Error).message;
+      }
+      if (cleanupProblem !== undefined) {
+        throw new WorkspaceError(`${(err as Error).message}; cleanup failed: ${cleanupProblem}`, err instanceof WorkspaceError && err.retryable, cleanupProblem);
+      }
       throw err;
     }
   }
@@ -158,6 +172,9 @@ export class Worktrees {
         note: `the worktree directory is missing (${wt}), so nothing was committed`,
       };
     }
+    if (!await this.matchesRepository(root.top, wt)) {
+      return { changed: true, removed: false, note: unrecognizedWorktree(wt) };
+    }
     const head = await this.git(wt, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
     const onBranch = head.code === 0 ? head.stdout.trim() : undefined;
     if (onBranch !== branch) {
@@ -168,7 +185,7 @@ export class Worktrees {
         note: `the worktree is on ${onBranch ?? 'a detached HEAD'}, not ${branch}, so nothing was committed`,
       };
     }
-    const status = await this.git(wt, ['status', '--porcelain']);
+    const status = await this.git(wt, ['status', '--porcelain', '--untracked-files=normal']);
     if (status.code !== 0) {
       // A failed status says nothing about the tree, so it must not read as clean and lead to its removal.
       await this.unlock(wt);
@@ -205,8 +222,10 @@ export class Worktrees {
     }
     const changed = dirty || tip !== startCommit;
     if (!changed) {
-      await this.removeWithBranch(root.top, wt, branch);
-      return { changed: false, removed: true };
+      const problem = await this.removeWithBranch(root.top, wt, branch);
+      return problem === undefined
+        ? { changed: false, removed: true }
+        : { changed: false, removed: false, note: problem };
     }
     await this.unlock(wt);
     return { ...(note === undefined ? { commit: tip } : {}), changed: true, removed: false, ...(note !== undefined ? { note } : {}) };
@@ -223,16 +242,23 @@ export class Worktrees {
     const registered = await this.listed(wt);
     const directory = existsSync(wt);
     const hasBranch = await this.hasBranch(branch);
+    if (directory && (registered === undefined || !await this.matchesRepository(root.top, wt))) {
+      return { ok: false, refused: unrecognizedWorktree(wt), steps: [] };
+    }
     if (registered === undefined && !directory && !hasBranch) {
       return { ok: true, steps: [`nothing to remove: ${taskId} has no worktree and no branch`] };
     }
 
     const force = options.force === true;
     const reasons: string[] = [];
-    const lost: string[] = [];
+    const lostWorktree: string[] = [];
+    const lostBranch: string[] = [];
     if (hasBranch) {
       const merged = await this.git(root.top, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD']);
-      if (merged.code !== 0) {
+      if (merged.code > 1) {
+        reasons.push(`could not determine whether the branch ${branch} is merged`);
+        lostBranch.push(`could not determine whether deleting branch ${branch} may lose commits`);
+      } else if (merged.code === 1) {
         const count = (await this.git(root.top, ['rev-list', '--count', `HEAD..refs/heads/${branch}`])).stdout.trim() || 'some';
         const plural = `commit${count === '1' ? '' : 's'}`;
         reasons.push(
@@ -240,38 +266,76 @@ export class Worktrees {
             `(a squash or rebase merge is not seen as merged)`,
         );
         const tip = (await this.tip(root.top, `refs/heads/${branch}`))?.slice(0, 7);
-        lost.push(
+        lostBranch.push(
           `lost ${count} ${plural} that the project root's HEAD does not reach` + (tip !== undefined ? ` (the branch tip was ${tip})` : ''),
         );
       }
     }
     if (directory) {
-      const status = await this.git(wt, ['status', '--porcelain']);
-      if (status.code !== 0) reasons.push('the status of the worktree could not be read');
+      // The child can switch branches or detach HEAD. The task branch alone then does
+      // not describe the commit the worktree would leave behind when removed.
+      const currentBranch = await this.git(wt, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+      const onBranch = currentBranch.code === 0 ? currentBranch.stdout.trim() : undefined;
+      if (onBranch !== branch) {
+        const head = await this.tip(wt, 'HEAD');
+        if (head === undefined) {
+          reasons.push('the worktree HEAD could not be read');
+          lostWorktree.push('the worktree HEAD could not be read; commits may become unreachable');
+        }
+        else {
+          const merged = await this.git(root.top, ['merge-base', '--is-ancestor', head, 'HEAD']);
+          if (merged.code === 1) {
+            const label = onBranch === undefined ? 'a detached HEAD' : `branch ${onBranch}`;
+            reasons.push(`the worktree is on ${label} at ${head.slice(0, 7)}, which the project root's HEAD does not reach`);
+            if (onBranch === undefined) lostWorktree.push(`detached HEAD commit ${head.slice(0, 7)} may become unreachable`);
+          } else if (merged.code !== 0) {
+            reasons.push('could not determine whether the worktree HEAD is merged');
+            lostWorktree.push(`could not determine whether worktree HEAD ${head.slice(0, 7)} is merged; commits may become unreachable`);
+          }
+        }
+      }
+      const status = await this.git(wt, ['status', '--porcelain', '--untracked-files=normal']);
+      if (status.code !== 0) {
+        reasons.push('the status of the worktree could not be read');
+        lostWorktree.push('the status of the worktree could not be read; uncommitted changes may be lost');
+      }
       else if (status.stdout.trim() !== '') {
         reasons.push('the worktree has uncommitted changes');
-        lost.push('lost the uncommitted changes of the worktree');
+        lostWorktree.push('lost the uncommitted changes of the worktree');
       }
     }
     if (!force && reasons.length > 0) {
-      return { ok: false, refused: `${reasons.join('; ')}; pass force to discard it and lose them`, steps: [] };
+      return { ok: false, refused: `${reasons.join('; ')}; pass force to discard it and risk losing work`, steps: [] };
     }
 
-    const steps: string[] = force ? [...lost] : [];
+    const steps: string[] = [];
     let ok = true;
     if (registered?.locked === true) {
       await this.unlock(wt);
       steps.push('unlocked the worktree');
     }
     if (directory) {
-      await this.forceRemove(root.top, wt);
+      const problem = await this.forceRemove(root.top, wt);
+      if (problem !== undefined) {
+        const risks = lostWorktree.map((item) => item === 'lost the uncommitted changes of the worktree'
+          ? 'uncommitted changes may have been lost' : item);
+        return { ok: false, refused: [...steps, problem, ...risks].join('; '), steps };
+      }
       steps.push('removed the worktree');
+      if (force) steps.push(...lostWorktree);
     }
-    await this.git(root.top, ['worktree', 'prune']);
+    const pruned = await this.git(root.top, ['worktree', 'prune']);
+    if (pruned.code !== 0) {
+      const problem = `could not prune the worktree record: ${firstLine(pruned.stderr)}`;
+      return { ok: false, refused: [...steps, problem].join('; '), steps };
+    }
     steps.push('pruned stale worktree records');
     if (hasBranch) {
       const deleted = await this.git(root.top, ['branch', '-D', branch]);
-      if (deleted.code === 0) steps.push(`deleted the branch ${branch}`);
+      if (deleted.code === 0) {
+        steps.push(`deleted the branch ${branch}`);
+        if (force) steps.push(...lostBranch);
+      }
       else {
         ok = false;
         steps.push(`could not delete the branch ${branch}: ${firstLine(deleted.stderr)}`);
@@ -305,7 +369,7 @@ export class Worktrees {
     const prefix = (await this.git(root, ['rev-parse', '--show-prefix'])).stdout.trim();
     const head = await this.git(root, ['rev-parse', '--verify', 'HEAD']);
     if (head.code !== 0) throw new WorkspaceError('the repository has no commits yet, so a worktree has nothing to start from');
-    const status = await this.git(root, ['status', '--porcelain']);
+    const status = await this.git(root, ['status', '--porcelain', '--untracked-files=normal']);
     return { top: top.stdout.trim(), prefix, head: head.stdout.trim(), dirty: status.stdout.trim() !== '' };
   }
 
@@ -330,6 +394,25 @@ export class Worktrees {
     return result.code === 0 ? result.stdout.trim() : undefined;
   }
 
+  /** Check both ends of Git's worktree link without following an alias at the task path. */
+  private async matchesRepository(top: string, wt: string): Promise<boolean> {
+    const checkout = await this.git(wt, ['rev-parse', '--show-toplevel', '--absolute-git-dir']);
+    const [checkoutTop, gitDir] = checkout.stdout.trimEnd().split('\n');
+    const intended = path.join(normalize(path.dirname(wt)), path.basename(wt));
+    if (checkout.code !== 0 || !checkoutTop || !gitDir || normalize(checkoutTop) !== intended) return false;
+
+    const repo = await this.git(top, ['rev-parse', '--git-common-dir']);
+    if (repo.code !== 0) return false;
+    const worktreeRecords = path.join(normalize(path.resolve(top, repo.stdout.trimEnd())), 'worktrees');
+    if (normalize(path.dirname(gitDir)) !== worktreeRecords) return false;
+    try {
+      const backlink = readFileSync(path.join(gitDir, 'gitdir'), 'utf8').trimEnd();
+      return path.resolve(gitDir, backlink) === path.join(intended, '.git');
+    } catch {
+      return false;
+    }
+  }
+
   /** The worktree of a path as `git worktree list` reports it, or undefined when git does not list it. */
   private async listed(wt: string): Promise<Listed | undefined> {
     const result = await this.git(this.options.projectRoot, ['worktree', 'list', '--porcelain']);
@@ -350,23 +433,36 @@ export class Worktrees {
     return new WorkspaceError(`could not create the worktree: ${firstLine(result.stderr)}`);
   }
 
-  /** Remove a worktree even when it is locked or dirty, and delete its directory when git could not. */
-  private async forceRemove(top: string, wt: string): Promise<void> {
+  /** Let Git remove a registered worktree, including a locked or dirty one. */
+  private async forceRemove(top: string, wt: string): Promise<string | undefined> {
+    if (!existsSync(wt)) return undefined;
     const removed = await this.git(top, ['worktree', 'remove', '--force', '--force', wt]);
-    if (removed.code !== 0 && existsSync(wt)) rmSync(wt, { recursive: true, force: true });
+    if (removed.code !== 0) return `could not remove the worktree: ${firstLine(removed.stderr)}; the worktree may be partially removed`;
+    return undefined;
   }
 
-  private async removeWorktree(top: string, wt: string): Promise<void> {
+  private async removeWorktree(top: string, wt: string): Promise<string | undefined> {
     await this.git(top, ['worktree', 'unlock', wt]);
-    await this.forceRemove(top, wt);
-    await this.git(top, ['worktree', 'prune']);
+    const problem = await this.forceRemove(top, wt);
+    if (problem !== undefined) return problem;
+    const pruned = await this.git(top, ['worktree', 'prune']);
+    return pruned.code === 0 ? undefined : `could not prune the worktree record: ${firstLine(pruned.stderr)}`;
   }
 
   /** Remove a worktree and its branch: what a failed or aborted preparation made, or a task that changed nothing. */
-  private async removeWithBranch(top: string, wt: string, branch: string | undefined): Promise<void> {
-    await this.removeWorktree(top, wt);
-    if (branch !== undefined) await this.git(top, ['branch', '-D', branch]);
+  private async removeWithBranch(top: string, wt: string, branch: string | undefined): Promise<string | undefined> {
+    const problem = await this.removeWorktree(top, wt);
+    if (problem !== undefined) return problem;
+    if (branch !== undefined) {
+      const deleted = await this.git(top, ['branch', '-D', branch]);
+      if (deleted.code !== 0 && await this.hasBranch(branch)) return `could not delete the branch ${branch}: ${firstLine(deleted.stderr)}`;
+    }
+    return undefined;
   }
+}
+
+function unrecognizedWorktree(wt: string): string {
+  return `${wt} is not the registered task worktree; check what is at that path`;
 }
 
 /** A path as git reports it: symbolic links resolved where the path exists, else through its parent. */

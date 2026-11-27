@@ -5,10 +5,12 @@ import { Type } from 'typebox';
 import { configuredTierNames, describedAgents } from '../config/agent-config.js';
 import { AGENT_PARAM_DESCRIPTION, agentListText } from '../config/agent-list.js';
 import { TIER_WORDS } from '../config/tier-words.js';
+import { isTaskId } from '../core/ids.js';
+import type { Result } from '../core/types.js';
 import type { Kernel } from '../kernel/kernel.js';
 import type { DelegationService, TaskListing } from '../service/delegation-service.js';
 import { parsePriority } from '../service/priority.js';
-import { describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, listingStatus, pendingOf, withNotice } from '../service/status-text.js';
+import { cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, listingStatus, pendingOf, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
 import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
@@ -29,7 +31,7 @@ const PRIORITY_DESCRIPTION =
   'Where the task waits for a free slot of its model: high starts before normal, normal before low, equal priorities in the order queued. It never stops a running child. Defaults to normal.';
 const META_DESCRIPTION =
   'Your own bookkeeping, up to 8 short text values such as {goal_id: "g7"}. It is echoed in the structured event on subzero:turn-settled for each turn of this task and is never shown to the child.';
-const BASE_DESCRIPTION = `Delegate an isolated task. Await background tasks with subzero_await before using their results. ${CONTINUE_HINT}`;
+const BASE_DESCRIPTION = `Delegate a task to a child agent. Await background tasks with subzero_await before using their results. ${CONTINUE_HINT}`;
 
 /**
  * The `subagent` description: each tier phrase, configured or not, then the agents the project's agent file
@@ -38,7 +40,7 @@ const BASE_DESCRIPTION = `Delegate an isolated task. Await background tasks with
 function subagentDescription(root: string): string {
   try {
     const tiers = configuredTierNames(root);
-    const agents = agentListText(describedAgents(root));
+    const agents = agentListText(describedAgents(root), 'worktree');
     return [BASE_DESCRIPTION,
       ...TIER_WORDS.map(({ tier, phrase }) => tiers.includes(tier)
         ? `${phrase} (${tier}): pass model: "${tier}".`
@@ -55,7 +57,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   let sessionId = '';
   let projectRoot = '';
   let session = { closed: true };
-  let stopping: Promise<void> | undefined;
+  let stopping: Promise<Awaited<ReturnType<DelegationService['cancelSession']>>> | undefined;
   let widget: SessionWidget | undefined;
   let warning: string | undefined;
   let description = BASE_DESCRIPTION;
@@ -99,7 +101,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     try { return result(await fn()); }
     catch (err) { return result((err as Error).message, true); }
   };
-  const stopSession = (svc: DelegationService, ctx: ExtensionContext): Promise<void> => {
+  const stopSession = (svc: DelegationService, ctx: ExtensionContext): Promise<Awaited<ReturnType<DelegationService['cancelSession']>>> => {
     if (stopping) return stopping;
     const activeSession = session;
     stopping = (async () => {
@@ -107,8 +109,9 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       if (cancelled.count && !activeSession.closed) {
         // The parent model gets one stop notice for each stopped task on its next turn.
         for (const taskId of cancelled.taskIds) sendStopped(pi, await svc.notice(taskId, 'cancelled', sessionId, names.collect));
-        if (ctx.hasUI) ctx.ui.notify(`${cancelled.count} subzero tasks cancelled`);
+        if (ctx.hasUI) ctx.ui.notify(`${cancelled.count} subzero tasks cancelled${cancelWarnings(cancelled.warnings)}`);
       }
+      return cancelled;
     })().finally(() => { stopping = undefined; });
     return stopping;
   };
@@ -160,7 +163,12 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     if (!svc) return;
     session.closed = true;
     widget?.close();
-    const count = (await svc.listLiveSession(sessionId)).length;
+    const live = await svc.listLiveSession(sessionId);
+    const settled = new Map<string, Result>();
+    for (const { taskId, turn } of live) {
+      const currentTurn = turn ?? svc.runningTurn(taskId) ?? 1;
+      void svc.resultOfTurn(taskId, currentTurn)?.then((result) => { settled.set(taskId, result); }).catch(() => {});
+    }
     stopNotices?.();
     stopNotices = undefined;
     stopSettle?.();
@@ -168,8 +176,14 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     // The session ends here, so each stopped turn is recorded as stopped by a session end.
     void svc.cancelSession(sessionId, 'session_end');
     if (!(await svc.shutdown())) killRemaining();
+    const warnings = live.flatMap(({ taskId, turn }) => {
+      const saved = svc.store.readResult(taskId);
+      const result = settled.get(taskId) ?? (saved !== null && (saved.turn ?? 1) === (turn ?? 1) ? saved : null);
+      return result === null ? [] : cancellationDetails(result).map((message) => ({ taskId, message }));
+    });
     service = undefined;
-    if (count && ctx.hasUI) ctx.ui.notify(`${count} subzero tasks cancelled`);
+    if (live.length && ctx.hasUI) ctx.ui.notify(`${live.length} subzero tasks cancelled${cancelWarnings(warnings)}`);
+    else if (!ctx.hasUI && warnings.length) process.stderr.write(`subzero: cancellation warnings${cancelWarnings(warnings)}\n`);
   });
   // A message typed while the parent is blocked in a wait ends that wait, cancelling nothing.
   pi.on('input', (event) => {
@@ -185,9 +199,13 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     executionMode: 'parallel',
     prepareLoadout: () => ({ descriptions: { subagent: description } }),
     parameters: Type.Object({
-      task: Type.String(), agent: Type.Optional(Type.String({ description: AGENT_PARAM_DESCRIPTION })), model: Type.Optional(Type.String()),
-      async: Type.Optional(Type.Boolean()), files: Type.Optional(Type.Array(Type.String())),
-      expected_output: Type.Optional(Type.String()), worktree: Type.Optional(Type.Boolean()),
+      task: Type.String({ description: 'A self-contained brief: the child cannot see this conversation.' }),
+      agent: Type.Optional(Type.String({ description: AGENT_PARAM_DESCRIPTION })),
+      model: Type.Optional(Type.String({ description: 'A configured model tier, such as medium; the tiers are listed in the tool description.' })),
+      async: Type.Optional(Type.Boolean({ description: 'Run in the background by default; set false to wait for the result. Print and JSON modes always wait.' })),
+      files: Type.Optional(Type.Array(Type.String(), { description: 'Paths the child should read.' })),
+      expected_output: Type.Optional(Type.String({ description: 'What the result should contain.' })),
+      worktree: Type.Optional(Type.Boolean({ description: 'Override the agent workspace: true uses a git worktree starting at the project root HEAD without uncommitted changes; false uses the shared project root. Omit to use the agent setting.' })),
       isolation: Type.Optional(Type.String()), context: Type.Optional(Type.String()),
       priority: Type.Optional(Type.String({ description: PRIORITY_DESCRIPTION })),
       meta: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: META_DESCRIPTION })),
@@ -239,11 +257,14 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   });
   pi.registerTool({
     name: 'subzero_await', label: 'Await subzero tasks', description: 'Collect task results, waiting up to 600 seconds.',
-    parameters: Type.Object({ tasks: Type.Array(Type.String()), timeout_s: Type.Optional(Type.Number()) }),
+    parameters: Type.Object({
+      tasks: Type.Array(Type.String()),
+      timeout_s: Type.Optional(Type.Number({ minimum: 0, description: 'Seconds to wait. It defaults to 30 and caps values above 600.' })),
+    }),
     async execute(_id, args, signal, _update, ctx) {
       return respond(async () => {
         if (args.tasks.length === 0) throw new Error('await needs at least one task id');
-        const seconds = args.timeout_s !== undefined && args.timeout_s >= 0 ? Math.min(args.timeout_s, 600) : 30;
+        const seconds = Math.min(args.timeout_s ?? 30, 600);
         const svc = getService();
         const abort = () => void stopSession(svc, ctx);
         if (signal?.aborted) abort();
@@ -332,16 +353,19 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     },
   });
   pi.registerTool({
-    name: 'subzero_cancel', label: 'Cancel subzero tasks', description: 'Cancel one task or all tasks in this session.',
-    parameters: Type.Object({ task: Type.Optional(Type.String()) }),
+    name: 'subzero_cancel', label: 'Cancel subzero tasks', description: 'Cancel one task or omit task to cancel all tasks in this session.',
+    // Keep an explicit null visible to execute; Pi coerces null for optional string fields to omission.
+    parameters: Type.Object({
+      task: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: 'The task ID. Omit this field to cancel the session. An explicit null is invalid.' })),
+    }, { additionalProperties: false }),
     async execute(_id, args, _signal, _update, ctx) {
       return respond(async () => {
         const svc = getService();
-        if (!args.task) {
-          const count = (await svc.listLiveSession(sessionId)).length;
-          await stopSession(svc, ctx);
-          return `${count} tasks cancelled`;
+        if (args.task === undefined) {
+          const cancelled = await stopSession(svc, ctx);
+          return `${cancelled.count} tasks cancelled${cancelWarnings(cancelled.warnings)}`;
         }
+        if (typeof args.task !== 'string' || !isTaskId(args.task)) throw new Error(`"${args.task}" is not a task id`);
         const wasLive = (await svc.listLiveSession(sessionId)).some((task) => task.taskId === args.task);
         const reply = await svc.cancel(args.task);
         if (wasLive && reply.kind === 'result' && reply.result.status === 'cancelled' && !session.closed) {
@@ -408,16 +432,16 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         const reply = await svc.cancel(id);
         if (reply.kind === 'result' && reply.result.status === 'cancelled') {
           sendStopped(pi, await svc.notice(id, 'cancelled', sessionId, names.collect));
-          ctx.ui.notify('1 subzero task cancelled');
+          ctx.ui.notify(`1 subzero task cancelled${cancelWarnings(cancellationDetails(reply.result).map((message) => ({ taskId: id, message })))}`);
         } else ctx.ui.notify(describe(reply));
         return;
       }
       if (action === 'cancel') {
         const svc = getService();
         const count = (await svc.listLiveSession(sessionId)).length;
-        await stopSession(svc, ctx);
+        const cancelled = await stopSession(svc, ctx);
         if (ctx.hasUI && count === 0) ctx.ui.notify('0 subzero tasks cancelled');
-        if (!ctx.hasUI) process.stderr.write(`subzero: ${count} tasks cancelled\n`);
+        if (!ctx.hasUI) process.stderr.write(`subzero: ${count} tasks cancelled${cancelWarnings(cancelled.warnings)}\n`);
         return;
       }
       if (action) { ctx.ui.notify(USAGE); return; }

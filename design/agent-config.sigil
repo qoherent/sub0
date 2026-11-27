@@ -60,6 +60,9 @@ component AgentConfig {
     child host, the model and the thinking level of the model tier it names,
     and leaves the rest of that model tier as it is.
 
+    A *requested agent name* is the name supplied for lookup, which may be
+    unknown. It is distinct from the entry name of a resolved agent definition.
+
     An *agent definition* is one agent entry resolved at one model tier: the
     tier that the request names, or else the entry's own tier, or else the
     medium tier. It has the description, the skills, the tool list and the
@@ -206,7 +209,8 @@ component AgentConfig {
     file is unreadable or malformed or holds an endpoints map. One invalid
     model tier or agent entry fails the whole load.
 
-    On a request for an agent, resolve the agent entry for the agent name, or
+    On a request for an agent, resolve the agent entry for the
+    requested agent name, or
     the general agent when the request names no agent or an agent alias. A name
     that no agent entry of the merged configuration holds, a built-in agent
     included, stops the flow with the unknown agent error. Then choose the
@@ -617,7 +621,8 @@ component AgentConfig {
   }
 
   interface {
-    Resolve an agent entry of the merged configuration by name at a requested
+    Resolve an agent entry of the merged configuration by requested agent name at a
+    requested
     model tier,
     at its own tier or at the medium tier, and provide the agent definition
     with its child host, its model, its thinking level, its tool list, its

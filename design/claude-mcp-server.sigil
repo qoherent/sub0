@@ -17,7 +17,8 @@
       tier error, agent entry, general agent, agent file, off error,
   global file, enabled switch, merged configuration,
     parallel limit, SUBZERO_PROJECT_DIR,
-  fallback agent, tier text, unmatched tier text, agent alias,
+  fallback agent, tier text, unmatched tier text, agent alias, agent list,
+  agent list text,
 }
 @design/task-store.sigil from TaskStore import {
   parent session id, event log, task status,
@@ -164,7 +165,9 @@ component ClaudeMcpServer {
     await tool as its collect tool, in the wake marker. Collecting the result
     removes its wake marker, so it cannot also wake Claude for an already
     collected result.
-    A cancelled child removes its wake marker without waking Claude.
+    A cancelled child without a cancellation message or workspace note removes
+    its wake marker without waking Claude. Otherwise the wake marker carries
+    the cancelled result so the warning can be seen.
 
     When a turn of a task of this server opens for held follow-up messages,
     with no call that waits for it, record a wake marker for that turn with
@@ -233,9 +236,9 @@ component ClaudeMcpServer {
   }
 
   constraints {
-    The server must expose five tools, the delegate tool, the
-    *continue tool*, the *tasks tool*, the
-    await tool and the *cancel tool*, under
+    The server must expose six tools, the delegate tool, the
+    *continue tool*, the *tasks tool*, the await tool, the *cancel tool* and
+    the discard tool, under
     names of the form mcp__plugin_subzero_subzero__ followed by the tool, and
     only
     the delegate tool, which starts a delegation, and the await tool must be
@@ -345,8 +348,16 @@ component ClaudeMcpServer {
     session cancel
     for the current parent session id, and it must still end a task named by
     its
-    task id as cancelled. The result of a task that a session cancel ended must
-    be its stop notice, so that Claude is not set working again by it.
+    task id as cancelled. A task that a session cancel ended without a cleanup
+    failure gets its stop notice, so Claude is not set working again by it.
+    The cancel tool must also report any cancellation messages from a session
+    cancel with their task ids, so a cleanup failure is visible.
+
+    The cancel tool must reject an invalid supplied task id or unknown argument
+    before synchronizing the session or cancelling anything. Only an omitted
+    task id requests a session cancel. The delegate tool, tasks tool, await
+    tool, continue tool and discard tool must reject malformed supplied values
+    rather than silently treating them as omitted.
 
     A session cancel run by the server must reach only the tasks of this
     server,

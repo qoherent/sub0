@@ -13,7 +13,7 @@
   preview fingerprint, change set error, stale preview error, write error,
   refused change, setup scope, merged configuration, off error, global file,
   enabled switch, built-in agent, child host options, endpoints entry,
-  agent entry,
+  agent entry, requested agent name,
 }
 @design/task-store.sigil from TaskStore import {
   task record, task status, parent session id, start-up sweep, task index,
@@ -34,8 +34,9 @@ component DelegationService {
   }
 
   state {
-    A *delegation* is the request of a front end. It holds an optional agent
-    name, an optional model tier, a *brief text*, optional files, an optional
+    A *delegation* is the request of a front end. It holds an optional
+    requested agent name, an optional model tier, a *brief text*, optional files,
+    an optional
     expected output, an optional *reply budget* and an optional
     parent session id.
     The reply budget is the number of characters that the child's final reply
@@ -382,7 +383,8 @@ component DelegationService {
 
     On a session cancel for a parent session id, cancel each Pending and live
     task of that parent session id in the live task registry the way a cancel
-    does, and return their task ids and count, which ends the flow. A
+    does, and return their task ids, count and any cancellation messages
+    alongside their task ids, which ends the flow. A
     session cancel with no parent session id cancels nothing and returns that
     the session is unknown, which ends the flow.
 
@@ -470,8 +472,9 @@ component DelegationService {
 
     The brief that the service renders must start with the brief text
     unchanged,
-    followed by a Files section, an Expected output section and a Reply size
-    section, each only when it is present. The Reply size section asks the
+    followed by a *Files section*, an *Expected output section* and a
+    *Reply size section*, each only when it is present. The Reply size section asks
+    the
     child
     to keep its final reply under the reply budget and says that the reply is
     returned to the parent model whole and never cut. A delegation with an
@@ -568,14 +571,15 @@ component DelegationService {
   }
 
   cases {
-    A delegation with an unknown agent name runs the fallback agent, records
+    A delegation with an unknown requested agent name runs the fallback agent,
+    records
     its
     agent as fallback, and its reply says that the named agent is not
     configured. A
     delegation that names the agent general runs the general agent on the
     medium tier and records its agent as general.
 
-    A delegation with an unknown agent name, in a project with a fallback
+    A delegation with an unknown requested agent name, in a project with a fallback
     agent, a built-in one included, runs the fallback agent with its own tool list,
     records its
     agent as fallback, and its reply says that the named agent is not
@@ -679,10 +683,10 @@ component DelegationService {
     A delegation in a project with no agent file and a global file that holds
     a medium tier runs the general agent as a built-in agent on the medium
     tier, with the starter tools of the child driver. A delegation in a project
-    with no agent file and no medium tier in the global file returns the off
-    error and makes no task, and says to run subzero init. A delegation in a
-    project whose agent file holds an enabled switch of false returns the off
-    error and makes no task, whatever the global file holds.
+    with no agent file and no medium tier in the global file returns the
+    off error and makes no task, and says to run subzero init. A delegation in
+    a project whose agent file holds an enabled switch of false returns the
+    off error and makes no task, whatever the global file holds.
 
     A shutdown while a child run ignores its cancel past the deadline records
     that task as cancelled, and its task record does not stay running.
@@ -729,7 +733,8 @@ component DelegationService {
     delegate reply for a worktree task says that the child starts from the head
     of the project root without its uncommitted changes.
 
-    Accept a delegation with an optional agent name, an optional model tier and
+    Accept a delegation with an optional requested agent name, an optional
+    model tier and
     an optional reply budget, which the brief tells the child, refuse it when
     its brief text is empty, and return the result with the task id first once
     the child run settles, or return the task id at once when the caller does

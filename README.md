@@ -105,6 +105,8 @@ by default and reports completed results; `/subzero` shows tasks and
 `/subzero cancel` stops a task or the session's tasks, and `/subzero discard <id>`
 removes a finished worktree task's worktree and branch. On Claude, use
 `/subzero:cancel` to stop the current session's tasks.
+When a tool call supplies a task ID to cancel, an invalid ID returns an error;
+omitting the ID is how the tool requests cancellation of the session's tasks.
 
 ## Set up a model
 

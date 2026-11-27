@@ -63,7 +63,8 @@ function once(cwd: string, args: string[], env: Record<string, string>): Promise
         if (error === null) return resolve({ code: 0, stdout, stderr });
         const code = (error as NodeJS.ErrnoException).code;
         if (code === 'ENOENT') return reject(new GitMissingError());
-        resolve({ code: typeof code === 'number' ? code : 1, stdout, stderr });
+        // A signal or spawn failure is not Git's ordinary exit code 1 (for example, non-ancestor).
+        resolve({ code: typeof code === 'number' ? code : 2, stdout, stderr });
       },
     );
   });

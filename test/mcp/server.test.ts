@@ -81,6 +81,70 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** The tiered project plus a `builder` agent whose default workspace is a worktree. */
 const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
 
+describe('MCP argument errors', () => {
+  it('shows cleanup warnings returned by session cancellation', async () => {
+    const h = await connectManual(undefined, 'A');
+    vi.spyOn(h.service, 'cancelSession').mockResolvedValue({ kind: 'cancelled', count: 1, taskIds: ['sz-aaaaaa'], warnings: [{ taskId: 'sz-aaaaaa', message: 'cleanup failed: worktree remains' }] });
+    expect(h.textOf(await h.call('cancel', {}))).toContain('task sz-aaaaaa: cleanup failed: worktree remains');
+    await h.client.close();
+  });
+  it('rejects invalid cancel task ids before synchronizing the session', async () => {
+    let session = 'A';
+    const h = await connectManual(TIERED_YAML, () => session);
+    const id = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'keep running' })));
+    await until(() => h.started.length === 1);
+    session = 'B';
+    for (const task of ['', ' ', 'not-an-id', null, 42]) {
+      const reply = await h.call('cancel', { task });
+      expect(reply.isError, JSON.stringify(task)).toBe(true);
+      expect(h.textOf(reply)).toMatch(/valid task id/i);
+      expect((await h.service.list('A'))[0]?.status).toBe('running');
+    }
+    session = 'A';
+    h.started[0]!.settle();
+    await h.service.waitFor(id, 5000);
+    await h.client.close();
+  });
+
+  it('cancels only the named task when a valid task id is supplied', async () => {
+    const h = await connectManual(TIERED_YAML, 'A');
+    const first = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'one' })));
+    const second = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'two' })));
+    await until(() => h.started.length === 2);
+    const reply = await h.call('cancel', { task: first });
+    expect(reply.isError).not.toBe(true);
+    expect(h.textOf(reply)).toMatch(/cancelled/i);
+    expect((await h.service.collect(second)).kind).toBe('running');
+    h.started[1]!.settle();
+    await h.service.waitFor(second, 5000);
+    await h.client.close();
+  });
+
+  it('rejects malformed inputs without cancelling a session or starting tasks', async () => {
+    const h = await connectManual(undefined, 'A');
+    const id = h.idIn(h.textOf(await h.call('delegate', { brief: 'keep running' })));
+    await until(() => h.started.length === 1);
+    for (const [name, args] of [
+      ['cancel', { task: 42 }],
+      ['cancel', { tasks: [id] }],
+      ['tasks', { task: 42 }],
+      ['delegate', { brief: 'go', files: ['ok', 42] }],
+      ['delegate', { brief: 'go', wait: 'true' }],
+      ['await', { tasks: [id, 42], timeout_s: 0 }],
+      ['await', { tasks: [id], timeout_s: -1 }],
+      ['discard', { task: id, force: 'true' }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const reply = await h.call(name, args);
+      expect(reply.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
+    }
+    expect(h.started).toHaveLength(1);
+    expect(h.textOf(await h.call('tasks', { task: id }))).toMatch(/running|starting/i);
+    h.started[0]!.settle();
+    await h.service.waitFor(id, 5000);
+    await h.client.close();
+  });
+});
+
 describe('ClaudeMcpServer workspace', () => {
   const YAML = WITH_BUILDER;
 
@@ -210,6 +274,8 @@ describe('ClaudeMcpServer', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(['await', 'cancel', 'continue', 'delegate', 'discard', 'tasks']);
     for (const tool of tools) expect(Boolean(tool._meta?.['anthropic/alwaysLoad'])).toBe(tool.name === 'delegate' || tool.name === 'await');
+    expect(tools.find((tool) => tool.name === 'delegate')?.inputSchema.properties?.workspace)
+      .toMatchObject({ enum: ['shared', 'worktree'], description: expect.stringMatching(/omit.*agent/i) });
     expect(client.getInstructions()).toMatch(/self-contained brief/);
     expect(client.getInstructions()).toMatch(/cannot see this conversation/);
     expect(client.getInstructions()).not.toMatch(/configured/i);
