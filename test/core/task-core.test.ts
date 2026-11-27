@@ -492,6 +492,25 @@ describe('TaskCore follow-up messages', () => {
     expect(runs[0]!.request.agent).toMatchObject({ model: 'local/qwen', thinking: 'high' });
   });
 
+  it('preserves an omitted or numeric timeout in a saved task on continuation', async () => {
+    for (const timeout of [undefined, 7]) {
+      const root = makeProject();
+      const store = new TaskStore(root, { warn: () => {} });
+      const first = steering();
+      const agent = { ...getAgent(root, 'helper'), timeout };
+      const original = new TaskCore({ projectRoot: root, store }).start({ agent, port: first.port, brief: 'work' });
+      original.release();
+      first.runs[0]!.emit({ kind: 'prompt_sent' });
+      first.runs[0]!.settle();
+      await original.result;
+      const resumed = steering();
+      const loaded = new TaskCore({ projectRoot: root, store }).load(original.taskId, resumed.port)!;
+      const reply = await loaded.followUp('continue');
+      reply.turn!.release();
+      expect(resumed.runs[0]!.request.agent.timeout).toBe(timeout);
+    }
+  });
+
   it('opens turn 2 with the steering messages the driver reports unread at settle, in order', async () => {
     const { task, runs } = prompted();
     task.release();

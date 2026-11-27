@@ -148,7 +148,7 @@ lists, as `provider/model`:
 For example `/subzero:init local/qwen`, or `/subzero init local/qwen` in pi. It
 writes the project's `.agents/subzero.yaml`, never the global file, with a `medium` tier on that model, a `general`
 agent that can read, write and run commands, and a read-only `fallback` agent.
-Optional arguments are `--timeout <seconds>` (default 1200) and
+Optional arguments are `--timeout <seconds>` (optional; no deadline by default) and
 `--thinking <level>` (default medium). If pi is not installed, it says so and
 writes nothing. In an existing file, init adds missing starter entries and
 keeps existing settings; it refuses incompatible or invalid entries. Empty or
@@ -251,7 +251,7 @@ agents:
     description: Reports three facts about one source file.
     skills: [file-facts]     # names from the skills map; leave out for no skills
     tools: [read, grep, find, ls]
-    timeout: 120             # seconds, required
+    timeout: 120             # optional execution limit, in seconds
     tier: medium             # optional; without it the agent runs on medium
 ```
 
@@ -357,7 +357,7 @@ Limits:
 - **Only tasks of the current conversation can be continued.** A task that
   another process owns is taken over, unless its latest turn is still running
   there.
-- **Time.** Each new turn gets the agent's full `timeout`, and each steering
+- **Time.** When configured, each new turn gets the agent's full `timeout`, and each steering
   message that reaches a running child restarts it. Nothing caps the total time
   of a task.
 - **A new turn queues like any other.** It waits for the `parallel` limit of its

@@ -209,7 +209,7 @@ component TaskCore {
     turn steering, return the delivery outcome not delivered, which ends the
     flow. While it is Live, hand the follow-up message to the turn steering
     of the child driver. When the child driver reports that it delivered it,
-    which restarts the timeout of that child run in the child driver, return
+    which restarts any timeout of that child run in the child driver, return
     the delivery outcome steered, which ends the flow. When it reports that the
     child run had
     already settled, go on as for a settled turn. When it reports that the
@@ -247,7 +247,7 @@ component TaskCore {
     model and its thinking level included, and a follow-up message never
     changes them.
 
-    The timeout of a child run restarts each time a steering message is
+    A timeout of a child run restarts each time a steering message is
     delivered into it, and each new turn gets the whole timeout of the
     agent definition. Nothing bounds the total time of a task across its
     steering messages and turns.
@@ -339,7 +339,7 @@ component TaskCore {
     A follow-up message for a task whose child run is Pending returns queued,
     and once its child driver reports the prompt sent event it is delivered by
     turn steering. A follow-up message for a live child run returns steered,
-    the timeout of that child run starts again, and the turn settles with one
+    any timeout of that child run starts again, and the turn settles with one
     result. A follow-up message for a settled turn returns new turn, and the
     result of that turn holds turn number 2 and comes from the same
     child session.

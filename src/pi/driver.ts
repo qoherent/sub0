@@ -64,6 +64,7 @@ export interface PiDriverOptions {
 
 const MESSAGE_LIMIT = 300;
 const STDERR_TAIL_LIMIT = 4000;
+const MAX_TIMER_MS = 2_147_483_647;
 const LIST_TIMEOUT_MS = 30_000;
 // A cold local model may need this long to load before it answers.
 const CHECK_TIMEOUT_MS = 120_000;
@@ -618,10 +619,17 @@ class PiChildRun {
     if (this.timer !== null) clearTimeout(this.timer);
     if (this.stop !== null || this.finished) return;
     const { agent } = this.request;
-    this.timer = setTimeout(
-      () => this.requestStop({ status: 'failed', failureKind: 'timeout', message: `timed out after ${agent.timeout}s` }),
-      agent.timeout * 1000,
-    );
+    if (agent.timeout === undefined) return;
+    const deadline = performance.now() + agent.timeout * 1000;
+    const checkDeadline = () => {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        this.requestStop({ status: 'failed', failureKind: 'timeout', message: `timed out after ${agent.timeout}s` });
+      } else {
+        this.timer = setTimeout(checkDeadline, Math.min(remaining, MAX_TIMER_MS));
+      }
+    };
+    this.timer = setTimeout(checkDeadline, Math.min(agent.timeout * 1000, MAX_TIMER_MS));
   }
 
   async execute(): Promise<ChildOutcome> {

@@ -2,6 +2,8 @@
 
 ## Unreleased (v0.2)
 
+- Agent execution timeouts are optional; existing configured values still apply.
+
 - A structured event for each ended turn (pi). The pi parent now publishes one
   event on pi's extension event bus, channel `subzero:turn-settled`, whenever a
   turn of one of its tasks ends, in addition to the prose notice. It carries the

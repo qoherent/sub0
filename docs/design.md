@@ -7,7 +7,7 @@ Status: draft · 2026-10-30 · builds on [problem.md](problem.md); integration f
 > differ they win. Folded in below: a **Delegation service** in front of the core; no changed-file list in
 > the result (git is the record and the README warns the user); an `abandoned` task status and an owner
 > process in the index instead of `parent_gone`; an optional **parallel limit** per model endpoint in
-> `endpoints:` instead of a lock-file slot; one required `timeout` in seconds counted from spawn; load and
+> `endpoints:` instead of a lock-file slot; an optional `timeout` in seconds counted from spawn; load and
 > unknown-agent errors; the project root resolved once; and an owner-only store folder that ignores itself.
 > Decisions made while writing them are listed at the end of [decisions.md](decisions.md).
 
@@ -354,7 +354,7 @@ version: 1
 defaults:                    # agent defaults; host, model and thinking come only from models.tiers
   workspace: shared          # shared | worktree  (where the child works)
   permissions: read-only     # read-only | workspace-write | full  (what it may do there; D8)
-  timeout: 1800              # example value. Spike: required, in seconds, wall-clock from spawn to settlement,
+  timeout: 1800              # example value. Spike: optional, in seconds, wall-clock from spawn to settlement,
                              # including skill verification; time spent Pending does not count.
                              # An idle limit (`idle:`) is v0.2.
   process: exit              # exit (kill when the task ends) | keep (stay alive for follow-ups, ttl)
@@ -401,7 +401,7 @@ agents:
       Builds a semantic model of a module. Use for "what does X mean / how is Y modelled".
     skills: [skill-a, skill-b]
     tier: medium             # its own tier when a call names none (else `medium`)
-    timeout: 1200            # required on every agent
+    timeout: 1200            # optional per agent
     tiers:                   # per-agent override of a tier's host, model or thinking, like a compose override
       medium: { thinking: high }
     instructions: |          # appended to the child's system prompt
@@ -518,7 +518,7 @@ directly. That skips subzero and brings back the context pollution. So:
   them from the Kernel; given none, nothing checks a host. The Delegation service and the MCP server's tool listing pass
   them; `subzero init` and the hook process (no Kernel) pass none.
 - **`subzero init`.** Takes a model and the named options `--host` (it may be left out when exactly one is registered; with
-  none registered `init` refuses), `--timeout` (default 1200 seconds, the length of CE's reviewer budget) and `--thinking`
+  none registered `init` refuses), `--timeout` (optional; no execution deadline by default) and `--thinking`
   (default `medium`; the schema requires one). It
   adds a `medium` tier (child host, model, thinking) and a `general` and a read-only `fallback` entry under `agents:`, each only when the map lacks it, using the
   starter tools that the host's child driver offers (for pi, `read, bash, edit, write, grep, find, ls` and

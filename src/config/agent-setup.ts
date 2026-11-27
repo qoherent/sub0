@@ -16,7 +16,6 @@ import path from 'node:path';
 import { isMap, isScalar, parse as parseYaml, type Document, type Pair } from 'yaml';
 import {
   AGENT_FILE,
-  BUILT_IN_TIMEOUT,
   buildCatalog,
   createSplicer,
   DEFAULT_TIER,
@@ -41,9 +40,6 @@ import {
   type ThinkingLevel,
 } from './agent-config.js';
 import { TIER_WORDS } from './tier-words.js';
-
-/** Seconds given to `general` and `fallback` when `init <model>` adds them. */
-export const DEFAULT_SETUP_TIMEOUT = BUILT_IN_TIMEOUT;
 
 /** What setup needs from the caller to write tiers: the host every tier the change set sets runs on. */
 export interface SetupStarterSpec {

@@ -61,7 +61,7 @@ export interface AgentEntry {
   /** Where the entry's children work, when it names one; absent means shared. */
   workspace?: Workspace;
   /** Seconds from spawn to settlement; time spent Pending does not count. */
-  timeout: number;
+  timeout?: number;
   /** The entry's own tier, when it names one. */
   tier?: string;
   /** Per-tier overrides of host, model and thinking, for this agent only. */
@@ -102,7 +102,7 @@ export interface AgentDefinition {
   /** Where the agent's children work, when its entry names one. Absent in an older task record: shared. */
   workspace?: Workspace;
   /** Seconds from spawn to settlement; time spent Pending does not count. */
-  timeout: number;
+  timeout?: number;
   /** Most child runs one process runs at once on this model, or null for no limit. */
   parallel: number | null;
 }
@@ -257,7 +257,7 @@ const agentSchema = z.object({
   description: z.string().min(1, 'needs a description').optional(),
   skills: z.array(z.string().min(1)).default([]),
   tools: z.array(z.string().min(1)).min(1, 'needs at least one tool'),
-  timeout: z.number().positive(),
+  timeout: z.number().positive().optional(),
   tier: z.string().min(1).optional(),
 });
 
@@ -303,9 +303,6 @@ export type StarterAgents = (host: string) => StarterTools | undefined;
 
 /** For callers with no kernel: fills the built-in agents with a tool list that only passes validation. */
 export const PLACEHOLDER_STARTER_AGENTS: StarterAgents = () => ({ general: ['read'], fallback: ['read'] });
-
-/** Seconds of a built-in `general` or `fallback` agent. */
-export const BUILT_IN_TIMEOUT = 1200;
 
 export interface LoadOptions {
   /** Fills each missing `general` and `fallback` agent; none given means they are required entries. */
@@ -579,7 +576,7 @@ function fillBuiltInAgents(entries: Map<string, AgentEntry>, host: string, start
     throw new LoadError(`the child driver of the host "${host}" offers no starter tools, so the built-in ${missing.join(' and ')} agent cannot be filled`);
   }
   for (const name of missing) {
-    entries.set(name, { name, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, extensions: [], timeout: BUILT_IN_TIMEOUT, overrides: new Map() });
+    entries.set(name, { name, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, extensions: [], overrides: new Map() });
   }
 }
 
@@ -747,10 +744,7 @@ function validateAgent(
   if (!reserved && (raw.description === undefined || raw.description === null || raw.description === '')) {
     throw new LoadError(`${label}: description is required`);
   }
-  if (raw.timeout === undefined || raw.timeout === null) {
-    throw new LoadError(`${label}: timeout is required (seconds)`);
-  }
-  if (typeof raw.timeout !== 'number' || !(raw.timeout > 0)) {
+  if (raw.timeout !== undefined && (typeof raw.timeout !== 'number' || !(raw.timeout > 0))) {
     throw new LoadError(`${label}: timeout must be a positive number of seconds`);
   }
 
@@ -802,7 +796,7 @@ function validateAgent(
     tools: def.tools,
     extensions,
     ...(workspace !== undefined ? { workspace } : {}),
-    timeout: def.timeout,
+    ...(def.timeout !== undefined ? { timeout: def.timeout } : {}),
     ...(def.tier !== undefined ? { tier: def.tier } : {}),
     overrides,
   };
@@ -873,7 +867,7 @@ export function resolveAgent(catalog: AgentCatalog, name: string | undefined, op
     tools: entry.tools,
     extensions: entry.extensions,
     ...(entry.workspace !== undefined ? { workspace: entry.workspace } : {}),
-    timeout: entry.timeout,
+    ...(entry.timeout !== undefined ? { timeout: entry.timeout } : {}),
     parallel: catalog.limits.get(resolved.model) ?? null,
   };
 }
@@ -939,7 +933,7 @@ export interface StarterSpec {
   model: string;
   thinking: ThinkingLevel;
   /** Seconds, for both entries. */
-  timeout: number;
+  timeout?: number;
   generalTools: string[];
   fallbackTools: string[];
 }
@@ -986,8 +980,8 @@ export function addStarterEntries(projectRoot: string, spec: StarterSpec): Start
   if (!hasDefault) spliceTiers(splicer, { [DEFAULT_TIER]: { host: spec.host, model: spec.model, thinking: spec.thinking } });
   if (!hasGeneral || !hasFallback) {
     const agents: Record<string, StarterAgent> = {};
-    if (!hasGeneral) agents[GENERAL_AGENT] = { tools: spec.generalTools, timeout: spec.timeout };
-    if (!hasFallback) agents[FALLBACK_AGENT] = { tools: spec.fallbackTools, timeout: spec.timeout };
+    if (!hasGeneral) agents[GENERAL_AGENT] = { tools: spec.generalTools, ...(spec.timeout !== undefined ? { timeout: spec.timeout } : {}) };
+    if (!hasFallback) agents[FALLBACK_AGENT] = { tools: spec.fallbackTools, ...(spec.timeout !== undefined ? { timeout: spec.timeout } : {}) };
     spliceAgents(splicer, agents);
   }
   const next = splicer.result();
@@ -1116,7 +1110,7 @@ export function spliceTiers(s: Splicer, tiers: Record<string, ModelTier | null>)
 export interface StarterAgent {
   tools: string[];
   /** Seconds. */
-  timeout: number;
+  timeout?: number;
 }
 
 /** Plan new agent entries (no skills, no description) into agents, creating it when missing. */
@@ -1126,7 +1120,7 @@ export function spliceAgents(s: Splicer, agents: Record<string, StarterAgent>): 
   const agentsAt = s.mapAt(['agents']);
   const indent = agentsAt?.indent ?? '  ';
   const body = Object.entries(agents)
-    .map(([name, a]) => `${indent}${yamlKey(name)}:\n${indent}  tools: ${flowYaml(a.tools)}\n${indent}  timeout: ${a.timeout}\n`)
+    .map(([name, a]) => `${indent}${yamlKey(name)}:\n${indent}  tools: ${flowYaml(a.tools)}\n${a.timeout !== undefined ? `${indent}  timeout: ${a.timeout}\n` : ''}`)
     .join('');
   if (agentsAt !== undefined) s.insert(agentsAt.end, body);
   else if (s.doc.has('agents')) throw new LoadError('agent file: agents must be a map for init to add entries to it');

@@ -26,6 +26,15 @@ const indexLines = (root: string) => {
 };
 
 describe('DelegationService', () => {
+  it('leaves a no-timeout task running when a result wait expires, then cancels it', async () => {
+    const root = makeProject(DEFAULT_YAML.replace(/  general:\n    tools: \[read, bash, write, edit\]\n    timeout: 9\n/, ''));
+    const { port } = manualPort();
+    const svc = service(root, port, () => STARTER);
+    const reply = await svc.delegate({ briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected live task');
+    expect(await svc.waitFor(reply.taskId, 1)).toMatchObject({ kind: 'running' });
+    expect(await svc.cancel(reply.taskId)).toMatchObject({ kind: 'result', result: { status: 'cancelled' } });
+  });
   it('records cancellation when a child does not stop before shutdown expires', async () => {
     const root = makeProject();
     const svc = service(root, { start: () => ({ outcome: new Promise(() => {}), cancel: () => {} }) });
@@ -548,7 +557,7 @@ describe('DelegationService tiers, general and fallback', () => {
     const { port } = manualPort();
     const svc = service(root, { start: (request, onEvent) => (frozen.push(request.agent), port.start(request, onEvent)) }, () => STARTER);
     const reply: any = await svc.delegate({ agent: 'reviewr', briefText: 'go' }, { wait: false });
-    expect(frozen[0]).toMatchObject({ name: 'fallback', tools: ['read'], timeout: 1200 });
+    expect(frozen[0]).toMatchObject({ name: 'fallback', tools: ['read'] });
     expect(reply.notice).toMatch(/the agent "reviewr" is not configured, so the fallback agent ran instead/);
   });
 
@@ -570,9 +579,9 @@ describe('DelegationService tiers, general and fallback', () => {
       await svc.delegate(delegation, { wait: false });
     }
     expect(frozen.map((f) => [f.name, f.tools, f.timeout])).toEqual([
-      ['general', ['read', 'bash'], 1200],
-      ['general', ['read', 'bash'], 1200],
-      ['general:small', ['read', 'bash'], 1200],
+      ['general', ['read', 'bash'], undefined],
+      ['general', ['read', 'bash'], undefined],
+      ['general:small', ['read', 'bash'], undefined],
     ]);
   });
 
@@ -583,7 +592,7 @@ describe('DelegationService tiers, general and fallback', () => {
     const { port } = manualPort();
     const svc = service(root, { start: (request, onEvent) => (frozen.push(request.agent), port.start(request, onEvent)) }, () => STARTER);
     await svc.delegate({ briefText: 'go' }, { wait: false });
-    expect(frozen[0]).toMatchObject({ name: 'general', host: 'pi', model: 'local/global-medium', thinking: 'low', tools: ['read', 'bash'], timeout: 1200 });
+    expect(frozen[0]).toMatchObject({ name: 'general', host: 'pi', model: 'local/global-medium', thinking: 'low', tools: ['read', 'bash'] });
   });
 
   it('fails with the host-naming error for a global-only project whose child driver has no starter tools', async () => {

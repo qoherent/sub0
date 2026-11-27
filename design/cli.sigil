@@ -48,10 +48,8 @@ component Cli {
     agent file fails to load, print the load error to stderr and exit non-zero
     the same way. On subzero init, take a model from the arguments and, from
     named
-    options, the option host, which names the child host, a timeout that
-    defaults
-    to 1200 seconds and a
-    thinking level
+    options, the option host, which names the child host, an optional timeout
+    and a thinking level
     that defaults to medium, where the option host may be left out when
     exactly one
     supported child host is registered, and ask the driver registry for the
@@ -67,7 +65,8 @@ component Cli {
     service resolved: the medium tier with that child host, that model and that
     thinking level, a general agent with the tool list for a general agent and
     a
-    fallback agent with the tool list that only reads, both with that timeout,
+    fallback agent with the tool list that only reads, both with that timeout
+    when one was given,
     and
     print which entries it added and
     which it found already there. Refuse with a message that says no child host
@@ -208,9 +207,9 @@ component Cli {
     Subzero init in a project with no agent file creates the agent file with a
     medium tier on the one registered child host, the given model and the
     thinking level
-    medium, and a general agent and a read-only fallback agent, each with a
-    timeout
-    of 1200 seconds. Run again, it adds nothing, changes no line and says that
+    medium, and a general agent and a read-only fallback agent, each without a
+    timeout when none was given. Run again, it adds nothing, changes no line
+    and says that
     all
     three entries are already there. With a general agent already in the file,
     it

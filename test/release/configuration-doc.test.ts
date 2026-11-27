@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  BUILT_IN_TIMEOUT,
   LoadError,
   MissingAgentFileError,
   ProjectDisabledError,
@@ -109,11 +108,10 @@ describe('docs/configuration.md', () => {
       // The limit of the model is inherited, and the routing key too.
       expect(catalog.limits.get('local/qwen3-coder-30b')).toBe(1);
       expect(catalog.routing.hook).toBe(true);
-      // Built-in agents fill general and fallback: 1200 seconds, no skills, the host's starter tools.
-      expect(BUILT_IN_TIMEOUT).toBe(1200);
-      expect(DOC).toContain('the timeout is 1200 seconds');
-      expect(catalog.entries.get('general')).toMatchObject({ timeout: 1200, skills: [], tools: STARTER().general });
-      expect(catalog.entries.get('fallback')).toMatchObject({ timeout: 1200, skills: [], tools: STARTER().fallback });
+      // Built-in agents fill general and fallback without an execution timeout.
+      expect(DOC).toContain('no execution timeout');
+      expect(catalog.entries.get('general')).toMatchObject({ skills: [], tools: STARTER().general });
+      expect(catalog.entries.get('fallback')).toMatchObject({ skills: [], tools: STARTER().fallback });
     });
 
     it('turns subzero on with no project file, and a project agent replaces the built-in one', () => {
@@ -306,7 +304,7 @@ describe('docs/configuration.md', () => {
 
     it('defaults.timeout does not give an agent a timeout', () => {
       const root = projectWith(`defaults: { timeout: 99 }\n${MINIMAL}  a:\n    description: d\n    tools: [read]\n`);
-      expect(() => loadAgentFile(root)).toThrow(/timeout is required/);
+      expect(resolveAgent(loadAgentFile(root), 'a').timeout).toBeUndefined();
     });
 
     it.each(['instructions', 'permissions', 'delegates', 'expose', 'result', 'output', 'process', 'record', 'retention'])(
@@ -410,7 +408,7 @@ describe('docs/configuration.md', () => {
       ['description is required', `${MINIMAL}  a:\n    tools: [read]\n    timeout: 5\n`],
       ['model cannot be set on an agent', `${MINIMAL}  a:\n    description: d\n    tools: [read]\n    timeout: 5\n    model: x/y\n`],
       ['unknown key "color"', `${MINIMAL}  a:\n    description: d\n    tools: [read]\n    timeout: 5\n    color: red\n`],
-      ['timeout is required (seconds)', `${MINIMAL}  a:\n    description: d\n    tools: [read]\n`],
+      ['timeout must be a positive number of seconds', `${MINIMAL}  a:\n    description: d\n    tools: [read]\n    timeout: 0\n`],
       ['skill "nope" is not in the skills map', `${MINIMAL}  a:\n    description: d\n    tools: [read]\n    timeout: 5\n    skills: [nope]\n`],
       ['no tier or tier override uses it', MINIMAL.replace('agents:', '  parallel:\n    zzz/y: 1\nagents:')],
       ['the agent file holds "endpoints:"', `endpoints:\n  zzz: { parallel: 1 }\n${MINIMAL}`],

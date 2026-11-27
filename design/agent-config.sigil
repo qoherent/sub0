@@ -52,7 +52,7 @@ component AgentConfig {
     so the merged configuration must hold it.
 
     An agent entry has a *description*, the names of its skills, a *tool list*
-    and a *timeout*, and may list the names of *named extensions* for its
+    and may have a *timeout*. It may list the names of *named extensions* for its
     children, and may name a model tier as its own tier and hold a
     *tier override* for any model tier. The entries named general and fallback
     have
@@ -86,7 +86,8 @@ component AgentConfig {
     parallel limit to each model endpoint, one *endpoints entry* for each, and
     it is no longer part of the agent file or the global file.
 
-    The timeout is a required number of seconds. It limits the wall-clock time
+    A timeout is an optional positive number of seconds. When present, it
+    limits the wall-clock time
     of the child run of each turn from its spawn to its settlement, including
     skill verification, starts again each time a steering message is
     delivered into that child run, and does not run while the child run is
@@ -107,7 +108,7 @@ component AgentConfig {
     for a general agent and the built-in fallback agent has the tool list that
     only reads, both from the starter tools that the caller gives for the child
     host of the medium tier, as the init with a model writes them. A built-in
-    agent has no skills and a timeout of 1200 seconds, and an entry of the
+    agent has no skills or timeout, and an entry of the
     agents map with the same name replaces it. The medium tier, the general agent
     and the fallback agent that
     the init with a model adds to the agent file are the *starter entries*.
@@ -376,8 +377,8 @@ component AgentConfig {
     saying that the map is empty and that the key goes, and guided setup removes
     the key.
 
-    An agent entry must be rejected, naming it, when it has no timeout or its
-    timeout is not a positive number of seconds.
+    An agent entry must be rejected, naming it, when its present timeout is not
+    a positive number of seconds.
 
     An agent entry that names a skill missing from the skills map must be
     rejected with the agent and the skill both named.
@@ -504,8 +505,8 @@ component AgentConfig {
     local/qwen3-coder-30b. With a global file that holds a medium
     tier and no agent file, the project is on, and the general agent resolves
     to a built-in agent on the medium tier with the tool list for a general
-    agent from the starter tools that the caller gives and a timeout of 1200
-    seconds, and the fallback agent to a built-in agent whose tool list only
+    agent from the starter tools that the caller gives and no timeout, and the
+    fallback agent to a built-in agent whose tool list only
     reads. With a global file that holds
     no medium tier and no agent file, the project is off with the off error.
     An agent file that holds only an enabled switch of false is off with the
@@ -635,7 +636,7 @@ component AgentConfig {
     held, and add the starter entries to the agent file under a project root
     that its caller hands over: the medium tier from a child host, a model and
     a thinking level, and the general agent and the fallback agent from the
-    starter tools that the caller gives and a timeout, each only when the
+    starter tools that the caller gives and an optional timeout, each only when the
     agent file does not hold it yet, with no skills, creating the agent file,
     its models map and its agents map when missing. Refuse with the load error
     when the file exists and does not load for a reason other than missing

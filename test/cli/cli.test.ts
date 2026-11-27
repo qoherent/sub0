@@ -234,8 +234,10 @@ writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NA
       const { run, out } = cli(root);
       expect(await run('init', 'r9700/Qwen3.8')).toBe(0);
       expect(out.join('\n')).toMatch(/added.*medium.*general.*fallback/s);
-      expect(getAgent(root, 'general')).toMatchObject({ host: 'pi', model: 'r9700/Qwen3.8', thinking: 'medium', timeout: 1200, tools: FULL, skills: [] });
-      expect(getAgent(root, 'fallback')).toMatchObject({ tools: READ_ONLY, timeout: 1200 });
+      expect(getAgent(root, 'general')).toMatchObject({ host: 'pi', model: 'r9700/Qwen3.8', thinking: 'medium', tools: FULL, skills: [] });
+      expect(getAgent(root, 'fallback')).toMatchObject({ tools: READ_ONLY });
+      expect(getAgent(root, 'general').timeout).toBeUndefined();
+      expect(getAgent(root, 'fallback').timeout).toBeUndefined();
     });
 
     it('takes --timeout, --thinking and --host', async () => {
@@ -286,11 +288,11 @@ writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NA
 
     it('prints the load error, exits non-zero and writes nothing when the file does not load', async () => {
       const text = `models:\n  tiers:\n    medium: { host: pi, model: a/b, thinking: low }\nagents:\n  a:\n    description: d\n    tools: [read]\n`;
-      const root = makeProject(text);
+      const root = makeProject(text + '    timeout: 0\n');
       const { run, err } = cli(root);
       expect(await run('init', 'm/x')).toBe(1);
       expect(err.join('\n')).toMatch(/agent "a": timeout/);
-      expect(readFileSync(agentFile(root), 'utf8')).toBe(text);
+      expect(readFileSync(agentFile(root), 'utf8')).toBe(text + '    timeout: 0\n');
     });
 
     it('prints exactly what it added for a model alone (AE1)', async () => {

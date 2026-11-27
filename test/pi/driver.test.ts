@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { setTimeout as realDelay } from 'node:timers/promises';
+import { describe, expect, it, vi } from 'vitest';
 import { getAgent, type AgentDefinition } from '../../src/config/agent-config.js';
 import { SessionMissingError, type ChildOutcome, type DomainEvent } from '../../src/core/types.js';
 import { PiDriver, type PiDriverOptions } from '../../src/pi/driver.js';
@@ -218,6 +219,45 @@ describe('PiDriver', () => {
     const pi = log[0].pid;
     const grandchild = log.find((l) => l.grandchild).grandchild;
     await until(() => !isAlive(pi) && !isAlive(grandchild));
+  });
+
+  it('keeps a child without an execution timeout running until cancelled', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { start, fake } = setup({ turn: [{ hang: true }] }, 'helper', { timeout: undefined });
+    const run = start();
+    let ended = false;
+    void run.outcome.then(() => { ended = true; });
+    try {
+      for (let i = 0; i < 500 && !commandsSent(fake.log()).includes('prompt'); i++) await realDelay(10);
+      expect(commandsSent(fake.log())).toContain('prompt');
+      await vi.advanceTimersByTimeAsync(1_201_000);
+      expect(ended).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      run.cancel();
+    }
+    expect((await run.outcome).status).toBe('cancelled');
+  });
+
+  it('does not expire a valid timeout longer than the maximum timer delay early', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
+    const { start, fake } = setup({ turn: [{ hang: true }] }, 'helper', { timeout: 2_147_484 });
+    const run = start();
+    let ended = false;
+    void run.outcome.then(() => { ended = true; });
+    try {
+      for (let i = 0; i < 500 && !commandsSent(fake.log()).includes('prompt'); i++) await realDelay(10);
+      expect(commandsSent(fake.log())).toContain('prompt');
+      vi.setSystemTime(Date.now() - 3_600_000);
+      await vi.advanceTimersByTimeAsync(2_147_483_999);
+      expect(ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    const outcome = await Promise.race([run.outcome, realDelay(3000).then(() => null)]);
+    if (outcome === null) run.cancel();
+    expect(outcome).toMatchObject({ status: 'failed', failureKind: 'timeout' });
   });
 
   it('ends as crashed with the stderr tail when pi exits non-zero mid-turn', async () => {
@@ -473,6 +513,15 @@ describe('PiDriver', () => {
       expect(await run.steer!('keep going')).toBe('delivered');
       const outcome = await run.outcome;
       expect(outcome.status).toBe('completed');
+      expect(commandsSent(fake.log())).not.toContain('abort');
+    });
+
+    it('does not arm an execution timeout when steering a child without one', async () => {
+      const { start, fake } = setup({ turn: [{ awaitSteer: true }, { sleep: 200 }, ...settle] }, 'helper', { timeout: undefined });
+      const run = start();
+      await until(() => promptSent(fake));
+      expect(await run.steer!('keep going')).toBe('delivered');
+      expect((await run.outcome).status).toBe('completed');
       expect(commandsSent(fake.log())).not.toContain('abort');
     });
 

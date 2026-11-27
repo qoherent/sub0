@@ -129,7 +129,7 @@ agents:
 |---|---|---|
 | `description` | yes, except on `general` and `fallback` | What the agent is for. The parent sees it in the agent list ([What the parent sees](#what-the-parent-sees)), folded to one line and cut to 100 characters. On `general` and `fallback` a description is an error. |
 | `tools` | yes | The pi tools the child may use, at least one: `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`. Passed to pi's `--tools`. subzero does not check the names. |
-| `timeout` | yes | Seconds from the child's start until it settles. Time spent waiting in the queue does not count. A child past it is stopped and the task fails with `timeout`. A turn added by [`continue`](../README.md#continue-a-task-and-steer-a-running-one) gets the full timeout, and each steering message delivered to a running child restarts it; nothing caps the total time of a task. |
+| `timeout` | no | Optional seconds from the child's start until it settles; omission means no execution timeout. Time spent waiting in the queue does not count. A child past it is stopped and the task fails with `timeout`. A turn added by [`continue`](../README.md#continue-a-task-and-steer-a-running-one) gets the full timeout, and each steering message delivered to a running child restarts it; nothing caps the total time of a task. |
 | `skills` | no | Names from the top-level `skills:` map. Default none. |
 | `extensions` | no | Names of the extensions this agent's children load, each defined under [`hosts.pi.named_extensions`](#hostspinamed_extensions-extensions-an-agent-opts-into) in your global file. Default none. A list of non-empty names without a repeat, each a name and never a path; any other shape is a load error that names the agent. |
 | `workspace` | no | Where the agent's children work: `shared` (the project root, the default) or `worktree` (a git worktree of their own, see [Worktrees](#worktrees-a-child-in-a-git-worktree-of-its-own)). Any other value is a load error that names the agent. A request can override it either way. |
@@ -670,6 +670,11 @@ Claude. It is checked first. The global file is not read, so a broken global
 file cannot fail a project that is off, and the file needs no `medium` tier.
 `enabled: true` is accepted and changes nothing.
 
+Existing numeric timeouts remain effective. Remove an agent timeout to let new tasks
+run without a deadline. Existing tasks keep their saved agent definition when
+continued, including its timeout. A result wait timeout only ends the wait; it
+does not stop the task.
+
 ### Built-in agents
 
 A project that does not define `general` or `fallback` gets a built-in one,
@@ -678,7 +683,7 @@ whatever other agents it defines:
 - the tools are the starter tools of the child driver of the `medium` tier's
   host: the general tool list for `general`, a read-only list for `fallback`
   (for pi, the same lists the example above shows);
-- the timeout is 1200 seconds, and there are no skills;
+- there is no execution timeout, and there are no skills;
 - a project agent with the same name replaces the built-in one.
 
 If the child driver offers no starter tools, delegation fails with an error that
@@ -845,7 +850,7 @@ These appear in design.md but are not read by this preview. The global file
 - **Unknown top-level keys are ignored, not rejected.** In the project file,
   `version:`, `defaults:` and any other key you add do nothing (the global file
   rejects them). In particular `defaults.timeout` does
-  not give agents a timeout: every agent needs its own.
+  not give agents a timeout: configure an optional `timeout` on each agent.
 - **A personal override file and skill-shipped agents.** No
   `.agents/subzero.local.yaml`, and no agent definitions that a skill ships
   (`agents/subzero.yaml`).
@@ -889,7 +894,7 @@ These appear in design.md but are not read by this preview. The global file
 | `agent "<name>": description is required` | A named agent has no description. |
 | `<agent>: <key> cannot be set on an agent` | `host`, `model` or `thinking` is on an agent. Move it to a tier. |
 | `<agent>: unknown key "<key>"` | A key this preview does not read. See [Not supported yet](#not-supported-yet). |
-| `<agent>: timeout is required (seconds)` | Every agent needs its own `timeout`. |
+| `<agent>: timeout must be a positive number of seconds` | A configured `timeout` must be positive; omit it for no execution timeout. |
 | `<agent>: skill "<name>" is not in the skills map` | Add the skill to the top-level `skills:` map, or fix the name. |
 | `the agent file holds "endpoints:"` (or `the global file holds ...`) | The file still has the old `endpoints:` key, which `models.parallel` replaced. The message lists each old limit with the models it covered. Run guided init, which repairs it, or move each limit under `models.parallel` by hand. |
 | `model "<id>": no tier or tier override uses it, so it cannot have a parallel limit` | A `models.parallel` entry in the agent file names a model that no tier or tier override uses. Fix the id, or add the tier. |

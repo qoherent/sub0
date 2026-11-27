@@ -105,7 +105,7 @@ component PiDriver {
 
     On turn steering, send the steering message to pi with the steer command
     while the child run is live. When pi accepts it before agent_settled,
-    restart the timeout of the child run and report that it was delivered,
+    restart the timeout of the child run when it has one and report delivery,
     which ends that flow. When the child run has already reached
     agent_settled, send nothing and report that it had already settled, which
     ends that flow. When a stop is pending, send nothing and report that the
@@ -253,7 +253,8 @@ component PiDriver {
     forwarded
     per token.
 
-    The timeout of the agent definition must start when the driver spawns the
+    When present, the timeout of the agent definition must start when the
+    driver spawns the
     child run and cover skill verification and the turn, it must start again
     each time the driver delivers a steering message into that child run, and
     it must not count the time that the child run waited Pending for its
@@ -333,7 +334,8 @@ component PiDriver {
     skill_mismatch naming it, no prompt is sent and the process is killed.
 
     A steering message sent while pi runs a tool call is accepted, the timeout
-    of the child run starts again, and the child run still settles once with
+    of the child run starts again when present, and the child run still settles
+    once with
     the last assistant text as its summary. A steering message that arrives
     after agent_settled is not sent, and the driver reports that the child run
     had already settled.

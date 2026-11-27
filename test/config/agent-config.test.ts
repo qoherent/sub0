@@ -106,9 +106,12 @@ describe('AgentConfig load', () => {
     expect(() => loadAgentFile(project(VALID + '    colour: red\n'))).toThrow(/^agent "a": unknown key "colour"/);
   });
 
-  it('rejects a missing or non-positive timeout', () => {
-    expect(() => loadAgentFile(project(VALID.replace('    timeout: 10\n', '')))).toThrow(/agent "a": timeout is required/);
+  it('allows an absent timeout but rejects a non-positive timeout', () => {
+    expect(loadAgentFile(project(VALID.replace('    timeout: 10\n', ''))).entries.get('a')?.timeout).toBeUndefined();
     expect(() => loadAgentFile(project(VALID.replace('timeout: 10', 'timeout: 0')))).toThrow(/agent "a": timeout must be a positive/);
+    for (const value of ['-1', 'null', 'slow']) {
+      expect(() => loadAgentFile(project(VALID.replace('timeout: 10', `timeout: ${value}`)))).toThrow(/agent "a": timeout/);
+    }
   });
 
   it('rejects a skill missing from the skills map, naming agent and skill', () => {
@@ -404,6 +407,15 @@ function keepsLines(before: string, after: string): void {
 }
 
 describe('AgentConfig starter entries', () => {
+  it('omits the timeout from block and flow starter entries when not supplied', () => {
+    for (const text of ['models: { tiers: {} }\nagents: {}\n', 'models:\n  tiers:\nagents:\n']) {
+      const root = makeProject(text);
+      addStarterEntries(root, { ...SPEC, timeout: undefined });
+      expect(getAgent(root, 'general').timeout).toBeUndefined();
+      expect(getAgent(root, 'fallback').timeout).toBeUndefined();
+      expect(readFileSync(agentFileOf(root), 'utf8')).not.toMatch(/timeout:/);
+    }
+  });
   it('adds starter entries to empty and flow-style maps while retaining existing entries', () => {
     for (const text of [
       '# keep\nmodels: { tiers: {} }\nagents: {}\n# end\n',
@@ -522,7 +534,7 @@ agents:
   });
 
   it('refuses with the load error and writes nothing when the file does not load for another reason', () => {
-    const bad = `${TIERS}agents:\n  a:\n    description: d\n    tools: [read]\n`;
+    const bad = `${TIERS}agents:\n  a:\n    description: d\n    tools: [read]\n    timeout: 0\n`;
     const root = makeProject(bad);
     expect(() => addStarterEntries(root, SPEC)).toThrow(LoadError);
     expect(() => addStarterEntries(root, SPEC)).toThrow(/agent "a": timeout/);
@@ -585,8 +597,8 @@ describe('AgentConfig global file', () => {
     const root = projectWith(null);
     const catalog = load(root);
     expect(catalog.agentFile).toBe(projectFile(root));
-    expect(catalog.entries.get('general')).toMatchObject({ tools: ['read', 'write', 'bash'], timeout: 1200, skills: [] });
-    expect(catalog.entries.get('fallback')).toMatchObject({ tools: ['read', 'grep'], timeout: 1200, skills: [] });
+    expect(catalog.entries.get('general')).toMatchObject({ tools: ['read', 'write', 'bash'], skills: [] });
+    expect(catalog.entries.get('fallback')).toMatchObject({ tools: ['read', 'grep'], skills: [] });
     expect(catalog.entries.get('general')!.description).toBeUndefined();
     expect(resolveAgent(catalog, undefined)).toMatchObject({ host: 'pi', model: 'r9700/Qwen3.8', thinking: 'low', tools: ['read', 'write', 'bash'] });
   });
@@ -665,7 +677,7 @@ describe('AgentConfig global file', () => {
     const catalog = load(root);
     expect(catalog.tiers.get('medium')).toEqual({ host: 'pi', model: 'r9700/Qwen3.8', thinking: 'low' });
     expect(catalog.limits.get('local/s')).toBe(2);
-    expect(catalog.entries.get('general')).toMatchObject({ timeout: 1200, skills: [] });
+    expect(catalog.entries.get('general')).toMatchObject({ skills: [] });
     // Reached through a link, it is still the same file.
     const link = path.join(tempDir('subzero-link-'), 'global.yaml');
     symlinkSync(shared, link);
@@ -737,7 +749,7 @@ describe('AgentConfig global file', () => {
     withGlobal(GLOBAL_TIERS);
     const own = load(projectWith('agents:\n  general:\n    tools: [read]\n    timeout: 33\n'));
     expect(own.entries.get('general')).toMatchObject({ tools: ['read'], timeout: 33 });
-    expect(own.entries.get('fallback')).toMatchObject({ tools: ['read', 'grep'], timeout: 1200 });
+    expect(own.entries.get('fallback')).toMatchObject({ tools: ['read', 'grep'] });
     expect([...load(projectWith(`skills:\n  alpha: ./skills/alpha\nagents:\n${VALID}`)).entries.keys()].sort()).toEqual(['a', 'fallback', 'general']);
   });
 

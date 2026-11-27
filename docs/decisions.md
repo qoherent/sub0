@@ -605,3 +605,8 @@ These were decided one at a time with the user while planning area C of the `pi-
       follow-up opens a turn does not fall behind the builds. A steady stream of `high` turns can hold a `low` turn back
       without bound; that is accepted. Chosen over slot counts (an ordering fixes the starvation, counts do not) and over
       an integer range (a model picks a word reliably). The queue is still per process.
+
+67. **Optional execution timeout.** An agent may omit its timeout; built-in
+    agents and setup without a timeout have none. Existing numeric timeouts
+    and saved task definitions retain their behavior. This supersedes the
+    required timeout and 1200-second default in decisions 10 and 43.
