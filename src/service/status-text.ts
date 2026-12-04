@@ -52,8 +52,8 @@ function describeReply(reply: DelegateReply | CollectReply, view: { agent: strin
   const line = reply.kind === 'started' || reply.kind === 'running'
     ? formatStatusLine({ state: 'running', startedAt: reply.startedAt }, now)
     : reply.kind === 'queued'
-      ? formatStatusLine({ state: 'queued', model: reply.model, ...(reply.place !== undefined ? { place: reply.place } : {}), enqueuedAt: reply.enqueuedAt }, now)
-      : formatStatusLine(statusFacts({ ...(reply.startedAt !== undefined ? { startedAt: reply.startedAt } : {}), ...(reply.model !== undefined ? { model: reply.model } : {}), createdAt: reply.enqueuedAt }), now);
+      ? formatStatusLine({ state: 'queued', model: reply.model, ...(reply.place !== undefined ? { place: reply.place } : {}) }, now)
+      : formatStatusLine(statusFacts({ ...(reply.startedAt !== undefined ? { startedAt: reply.startedAt } : {}), ...(reply.model !== undefined ? { model: reply.model } : {}) }), now);
   if (reply.kind === 'started' || reply.kind === 'queued') return `${lead} · ${line}; collect it with ${tools.collect} or cancel it with ${tools.cancel}`;
   if (reply.kind === 'other_process') return `${lead} · ${line}; it belongs to another process, so it cannot be collected or cancelled here`;
   return `${lead} · ${line}`;
@@ -181,32 +181,27 @@ export function formatResult(result: Result): string {
 
 /** What a reader knows of a task that has no result yet. */
 export type StatusFacts =
-  | { state: 'queued'; model?: string; place?: number; enqueuedAt: string }
+  | { state: 'queued'; model?: string; place?: number }
   | { state: 'running'; startedAt: string };
 
 /** A task with a start time is running; a task without one has not launched, whatever its stored status says. */
-export function statusFacts(task: { startedAt?: string; model?: string; queuePlace?: number; createdAt: string; enqueuedAt?: string }): StatusFacts {
+export function statusFacts(task: { startedAt?: string; model?: string; queuePlace?: number }): StatusFacts {
   if (task.startedAt !== undefined) return { state: 'running', startedAt: task.startedAt };
   return {
     state: 'queued',
     ...(task.model !== undefined ? { model: task.model } : {}),
     ...(task.queuePlace !== undefined ? { place: task.queuePlace } : {}),
-    // The time waited counts from the enqueue time of the latest turn, which is the creation time for turn 1.
-    enqueuedAt: task.enqueuedAt ?? task.createdAt,
   };
 }
 
-/** The status line of a task with no result: queued with its place and wait, or running with its start time. */
+/** The status line of a task with no result: queued with its place and no clock, or running with its start time. */
 export function formatStatusLine(facts: StatusFacts, now = Date.now()): string {
   if (facts.state === 'running') {
     return `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
   }
-  const waiting = formatElapsed(now - Date.parse(facts.enqueuedAt));
   const model = facts.model ?? 'unknown';
-  const where =
-    facts.place !== undefined
-      ? `place ${facts.place} in this session's queue, waiting ${waiting}`
-      : `in another session's queue, waiting ${waiting}`;
+  // No time waited: a number that grows while the task only waits for a slot reads as a stall.
+  const where = facts.place !== undefined ? `place ${facts.place} in this session's queue` : `in another session's queue`;
   return `queued, not launched yet: no child is running; it starts when model ${model} has room (${where})`;
 }
 

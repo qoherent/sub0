@@ -392,19 +392,20 @@ describe('ClaudeMcpServer', () => {
     const second = textOf(await call('delegate', { agent: 'other', brief: 'two', wait: false }));
     const third = textOf(await call('delegate', { agent: 'other', brief: 'three', wait: false }));
     expect(first).toMatch(/^task: sz-[a-z2-7]{6} · running, started \d{4}-[\d\-T:.Z]+ \(\d+s ago\)/);
-    expect(second).toContain("queued, not launched yet: no child is running; it starts when model local/qwen has room (place 1 in this session's queue, waiting ");
+    expect(second).toContain("queued, not launched yet: no child is running; it starts when model local/qwen has room (place 1 in this session's queue)");
     expect(third).toContain("place 2 in this session's queue");
     for (const reply of [second, third]) expect(reply).not.toMatch(/running, started|still running|\bstarted\b/);
     expect(started.length).toBe(1);
   });
 
-  it('shows queued with its place and wait in tasks(task), never running, and moves the place when the first one is cancelled', async () => {
+  it('shows queued with its place and no wait in tasks(task), never running, and moves the place when the first one is cancelled', async () => {
     const { call, textOf, idIn } = await connectManual();
     await call('delegate', { agent: 'helper', brief: 'one', wait: false });
     const second = idIn(textOf(await call('delegate', { agent: 'other', brief: 'two', wait: false })));
     const third = idIn(textOf(await call('delegate', { agent: 'other', brief: 'three', wait: false })));
     const shown = textOf(await call('tasks', { task: third }));
-    expect(shown).toMatch(/queued, not launched yet: .* \(place 2 in this session's queue, waiting \d+s\)/);
+    expect(shown).toMatch(/queued, not launched yet: .* \(place 2 in this session's queue\)/);
+    expect(shown).not.toMatch(/waiting|\d+s\b/);
     expect(shown).not.toMatch(/running, started|still running|\bstarted\b/);
     expect(textOf(await call('cancel', { task: second }))).toMatch(/cancelled/);
     expect(textOf(await call('tasks', { task: third }))).toContain("place 1 in this session's queue");
@@ -427,7 +428,7 @@ describe('ClaudeMcpServer', () => {
     expect(textOf(await call('await', { tasks: [second], timeout_s: 5 }))).toMatch(/status: completed/);
   });
 
-  it('shows a task queued in another process as queued with its wait and no place', async () => {
+  it('shows a task queued in another process as queued with no place and no wait', async () => {
     const owner = await connectManual();
     await owner.call('delegate', { agent: 'helper', brief: 'one', wait: false });
     const second = owner.idIn(owner.textOf(await owner.call('delegate', { agent: 'other', brief: 'two', wait: false })));
@@ -439,7 +440,8 @@ describe('ClaudeMcpServer', () => {
     await Promise.all([server.connect(a), client.connect(b)]);
     const text = (r: any) => r.content.map((c: any) => c.text).join('\n') as string;
     const shown = text(await client.callTool({ name: 'tasks', arguments: { task: second } }, CallToolResultSchema));
-    expect(shown).toMatch(/queued, not launched yet: .*model local\/qwen .*waiting \d+s/);
+    expect(shown).toMatch(/queued, not launched yet: .*model local\/qwen .*\(in another session's queue\)/);
+    expect(shown).not.toMatch(/waiting|\d+s\b/);
     expect(shown).not.toMatch(/place \d|this session's queue|running, started|still running|\bstarted\b/);
     expect(shown).toMatch(/another process/);
     const listing = text(await client.callTool({ name: 'tasks', arguments: {} }, CallToolResultSchema));

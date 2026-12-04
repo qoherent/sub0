@@ -749,7 +749,7 @@ describe('DelegationService continue', () => {
       store: { probe: { startTime: (pid) => (pid === process.pid ? 'now' : pid === 4242 ? 'other' : null) }, owner: { pid: process.pid, startTime: 'now' } },
     });
     const refused = await svc.continue({ taskId: 'sz-runnng', message: 'no', parentSessionId: 'A' }, { wait: false });
-    expect(refused).toMatchObject({ kind: 'not_delivered', status: expect.stringMatching(/^queued, not launched yet: .*waiting/) });
+    expect(refused).toMatchObject({ kind: 'not_delivered', status: expect.stringMatching(/^queued, not launched yet: .*model .* has room \(in another session's queue\)$/) });
   });
 
   it('covers R4: takes over a settled task whose owner process is alive elsewhere, and refuses a running turn in a live other owner', async () => {

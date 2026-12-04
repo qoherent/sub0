@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatResult, listingStatus, statusFacts, stopNotice } from '../../src/service/status-text.js';
+import { completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatResult, formatStatusLine, listingStatus, statusFacts, stopNotice } from '../../src/service/status-text.js';
 
 describe('status text', () => {
   it('prints an attach invocation as environment assignments before the command, quoted for a shell', () => {
@@ -137,9 +137,28 @@ describe('status text', () => {
     );
   });
 
-  it('counts the time waited from the enqueue time of the latest turn', () => {
-    expect(statusFacts({ createdAt: '2026-01-01T00:00:00.000Z', enqueuedAt: '2026-01-01T01:00:00.000Z' })).toMatchObject({ state: 'queued', enqueuedAt: '2026-01-01T01:00:00.000Z' });
-    expect(statusFacts({ createdAt: '2026-01-01T00:00:00.000Z' })).toMatchObject({ enqueuedAt: '2026-01-01T00:00:00.000Z' });
+  it('covers AE3: words a queued task by its model and place, and the text does not change while it waits', () => {
+    const start = Date.parse('2026-01-01T00:00:00.000Z');
+    const here = formatStatusLine({ state: 'queued', model: 'local/qwen', place: 2 }, start);
+    expect(here).toBe("queued, not launched yet: no child is running; it starts when model local/qwen has room (place 2 in this session's queue)");
+    expect(formatStatusLine({ state: 'queued', model: 'local/qwen', place: 2 }, start + 60_000)).toBe(here);
+    expect(here).not.toMatch(/waiting|\d+s\b/);
+  });
+
+  it('words a task queued in another process by its model and that queue, with no place and no time', () => {
+    const line = formatStatusLine({ state: 'queued', model: 'local/qwen' }, Date.parse('2026-01-01T00:00:00.000Z'));
+    expect(line).toBe("queued, not launched yet: no child is running; it starts when model local/qwen has room (in another session's queue)");
+    expect(line).not.toMatch(/place \d|waiting|\d+s\b/);
+  });
+
+  it('covers AE3: a running task keeps its elapsed time from launch', () => {
+    const line = formatStatusLine({ state: 'running', startedAt: '2026-01-01T00:00:00.000Z' }, Date.parse('2026-01-01T00:01:00.000Z'));
+    expect(line).toBe('running, started 2026-01-01T00:00:00.000Z (1m00s ago)');
+  });
+
+  it('reads a task with no start time as queued, and carries no enqueue time', () => {
+    const record = { createdAt: '2026-01-01T00:00:00.000Z', enqueuedAt: '2026-01-01T01:00:00.000Z', model: 'local/qwen', queuePlace: 1 };
+    expect(statusFacts(record)).toEqual({ state: 'queued', model: 'local/qwen', place: 1 });
   });
 
   it('names turn 2 in a completion notice and lists no turn for turn 1', () => {
