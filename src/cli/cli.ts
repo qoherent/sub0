@@ -5,7 +5,7 @@
 //   subzero config models|show|check|preview|apply
 //                                    guided setup through the setup service, one JSON
 //                                    document on stdout per command
-//   subzero run [--agent A] <brief...>  delegate, wait and print the result (no --agent: general)
+//   subzero run [--agent A] <brief...>  delegate, wait and print the result (no --agent: general, unless the project sets require_agent)
 //   subzero tasks                    list every task
 //   subzero attach <task id>         reopen the child session in the pi terminal interface
 //   subzero show <task id> [-o file] export the child session as HTML
@@ -24,6 +24,7 @@ import {
   StarterHostConflictError,
   THINKING_LEVELS,
   TierError,
+  AgentRequiredError,
   UnknownAgentError,
   UnresolvedRootError,
 } from '../config/agent-config.js';
@@ -58,7 +59,7 @@ const USAGE = `usage:
   subzero config check [--host <host>] <model>:<thinking>...
   subzero config preview [--host <host>] [--scope global|project] ${CHANGE_FLAGS}
   subzero config apply --expect <fingerprint> [--host <host>] [--scope global|project] ${CHANGE_FLAGS}
-  subzero run [--agent <agent>] <brief...>
+  subzero run [--agent <agent>] <brief...>  (--agent is required when the project sets require_agent)
   subzero tasks
   subzero attach <task id>
   subzero discard <task id> [--force]
@@ -72,6 +73,7 @@ const INIT_NEEDS_MODEL =
 
 function knownError(err: unknown): boolean {
   return (
+    err instanceof AgentRequiredError ||
     err instanceof UnknownAgentError ||
     err instanceof TierError ||
     err instanceof StarterHostConflictError ||

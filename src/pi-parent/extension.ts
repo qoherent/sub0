@@ -2,8 +2,8 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
-import { configuredTierNames, describedAgents } from '../config/agent-config.js';
-import { AGENT_PARAM_DESCRIPTION, agentListText } from '../config/agent-list.js';
+import { configuredTierNames, describedAgents, requiresAgent } from '../config/agent-config.js';
+import { AGENT_PARAM_DESCRIPTION, agentListText, DEFAULT_AGENT_SENTENCE } from '../config/agent-list.js';
 import { TIER_WORDS } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { Result } from '../core/types.js';
@@ -55,7 +55,7 @@ function subagentDescription(root: string): string {
   try {
     const tiers = configuredTierNames(root);
     const agents = agentListText(describedAgents(root), 'worktree');
-    return [BASE_DESCRIPTION,
+    return [requiresAgent(root) ? BASE_DESCRIPTION : `${BASE_DESCRIPTION} ${DEFAULT_AGENT_SENTENCE}`,
       ...TIER_WORDS.map(({ tier, phrase }) => tiers.includes(tier)
         ? `${phrase} (${tier}): pass model: "${tier}".`
         : `${phrase} (${tier}): not configured, omit model.`),

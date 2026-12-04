@@ -9,6 +9,7 @@ import {
   loadGlobalChildHostOptions,
   resolveAgent,
   resolveProjectRoot,
+  AgentRequiredError,
   UnknownAgentError,
   UnresolvedRootError,
   type AgentCatalog,
@@ -510,7 +511,7 @@ export class DelegationService {
 
   /**
    * Turn an agent and a brief into a task. Throws the unresolved root error,
-   * EmptyBriefError, the load error, the unknown agent error or the tier error with no task made.
+   * EmptyBriefError, the load error, the agent required error, the unknown agent error or the tier error with no task made.
    */
   async delegate(delegation: Delegation, options: DelegateOptions): Promise<DelegateReply> {
     const { projectRoot, core } = await this.connect();
@@ -684,7 +685,9 @@ export class DelegationService {
   /**
    * The agent entry a delegation runs, resolved at its tier: the one named, `general`
    * for none or for `general`, or `fallback` for a name the agents map does not hold
-   * (with a notice that says so). `general` never falls back.
+   * (with a notice that says so). `general` never falls back. In a project that sets
+   * `require_agent` an omitted name, a name the project file does not define and a built-in
+   * `general` or `fallback` throw the agent required error instead.
    */
   private chooseAgent(
     projectRoot: string,
@@ -695,6 +698,14 @@ export class DelegationService {
     const tier = delegation.tier?.trim().replace(/^tier:/, '').trim();
     const options = { supportedHosts, ...(tier !== undefined && tier !== '' ? { tier } : {}) };
     const named = delegation.agent;
+    if (catalog.requireAgent) {
+      // A name the project file does not define is refused, and so is `general` or `fallback` that only the loader filled in.
+      const asked = named === '' ? undefined : named;
+      const entry = asked === undefined ? undefined : catalog.entries.get(asked);
+      if (entry === undefined || entry.starter === true) {
+        throw new AgentRequiredError(asked, [...catalog.entries.values()].filter((e) => e.starter !== true).map((e) => e.name));
+      }
+    }
     if (named === undefined || named === GENERAL_AGENT || catalog.entries.has(named)) {
       const agent = resolveAgent(catalog, named, options);
       return {

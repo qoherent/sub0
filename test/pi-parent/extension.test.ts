@@ -910,6 +910,22 @@ describe('pi extension agent list', () => {
     expect(text()).toContain('- scout: Scouts the repository');
   });
 
+  it('covers AE6: under require_agent the description leaves out the default agent, and without it says so', async () => {
+    const required = (await start(`require_agent: true\n${WITH_BUILDER}`)).text();
+    expect(required).not.toMatch(/general agent/);
+    expect(required).toContain('- builder (worktree): builds in a worktree');
+    expect((await start(WITH_BUILDER)).text()).toContain('With no agent it runs the general agent.');
+  });
+
+  it('covers AE1 and AE2: under require_agent a subagent call with no agent, delegate or a typo is an error result that lists the named agents', async () => {
+    const { subagent, fake } = await start(`require_agent: true\n${WITH_BUILDER}`);
+    for (const args of [{ task: 'go' }, { task: 'go', agent: 'delegate' }, { task: 'go', agent: 'buidler' }]) {
+      const reply = await subagent.execute('call', args, undefined, undefined, fake.context as any);
+      expect(reply, JSON.stringify(args)).toMatchObject({ isError: true });
+      expect((reply.content[0] as { text: string }).text).toMatch(/requires a named agent.*builder/);
+    }
+  });
+
   it('points the agent field at the list', async () => {
     const { subagent } = await start(WITH_BUILDER);
     const agent = (subagent.parameters as any).properties.agent;

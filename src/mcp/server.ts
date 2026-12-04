@@ -4,8 +4,8 @@
 // names them mcp__plugin_subzero_subzero__<tool>.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { configuredTierNames, describedAgents, LoadError, MissingAgentFileError, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, isWorkspace, WORKSPACES, type Workspace } from '../config/agent-config.js';
-import { AGENT_PARAM_DESCRIPTION, agentListText } from '../config/agent-list.js';
+import { AgentRequiredError, configuredTierNames, describedAgents, LoadError, MissingAgentFileError, requiresAgent, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, isWorkspace, WORKSPACES, type Workspace } from '../config/agent-config.js';
+import { AGENT_PARAM_DESCRIPTION, agentListText, DEFAULT_AGENT_SENTENCE } from '../config/agent-list.js';
 import { mapRequest } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { ChildRunState } from '../core/types.js';
@@ -27,8 +27,11 @@ export const SERVER_INSTRUCTIONS = [
 
 export const MAX_AWAIT_SECONDS = 600;
 
-const DELEGATE_DESCRIPTION =
-  'Delegate a task to a subzero agent running on another model. With no agent it runs the general agent. A tier picks the model the agent runs on. Runs in the background by default and returns the task id; with wait: true it returns the result with the task id first.';
+const DELEGATE_HEAD = 'Delegate a task to a subzero agent running on another model.';
+const DELEGATE_TAIL =
+  'A tier picks the model the agent runs on. Runs in the background by default and returns the task id; with wait: true it returns the result with the task id first.';
+/** The whole text, for a project whose file does not load: it keeps the default-agent sentence. */
+const DELEGATE_DESCRIPTION = [DELEGATE_HEAD, DEFAULT_AGENT_SENTENCE, DELEGATE_TAIL].join(' ');
 
 const PRIORITY_DESCRIPTION =
   'Where a task waits for a free slot of its model: high starts before normal, normal before low, and equal priorities start in the order they were queued. It never stops a running child. Defaults to normal.';
@@ -145,7 +148,7 @@ function toolError(err: unknown): CallToolResult {
     );
   }
   if (err instanceof TierError || err instanceof UnsupportedHostError || err instanceof MissingAgentFileError) return text(`${err.message}. ${PASS_BACK}`, true);
-  if (err instanceof UnknownAgentError || err instanceof LoadError || err instanceof EmptyBriefError || err instanceof BaseRefusedError) {
+  if (err instanceof AgentRequiredError || err instanceof UnknownAgentError || err instanceof LoadError || err instanceof EmptyBriefError || err instanceof BaseRefusedError) {
     return text(err.message, true);
   }
   return text(`subzero failed: ${(err as Error)?.message ?? String(err)}`, true);
@@ -267,9 +270,10 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
       if (root === undefined) return DELEGATE_DESCRIPTION;
       const tiers = routableTiers(root, service.supportedHosts());
       const agentBlock = agentListText(describedAgents(root));
-      const parts = [DELEGATE_DESCRIPTION];
-      if (tiers.length > 0) parts.push(`Tiers you can pass as tier: ${tiers.map((t) => `${t.tier} → ${t.model} (host ${t.host})`).join('; ')}.`);
-      const head = parts.join(' ');
+      const parts = requiresAgent(root) ? [DELEGATE_HEAD, DELEGATE_TAIL].join(' ') : DELEGATE_DESCRIPTION;
+      const pieces = [parts];
+      if (tiers.length > 0) pieces.push(`Tiers you can pass as tier: ${tiers.map((t) => `${t.tier} → ${t.model} (host ${t.host})`).join('; ')}.`);
+      const head = pieces.join(' ');
       return agentBlock === '' ? head : `${head}\n${agentBlock}`;
     } catch {
       return DELEGATE_DESCRIPTION;

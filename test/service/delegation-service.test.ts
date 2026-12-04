@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LoadError, MissingAgentFileError, ProjectDisabledError, TierError, UnknownAgentError, UnresolvedRootError } from '../../src/config/agent-config.js';
+import { AgentRequiredError, LoadError, MissingAgentFileError, ProjectDisabledError, TierError, UnknownAgentError, UnresolvedRootError } from '../../src/config/agent-config.js';
 import { unavailableUsage, type ChildPort, type StarterTools } from '../../src/core/types.js';
 import { DelegationService, EmptyBriefError, renderBrief, type DelegateReply } from '../../src/service/delegation-service.js';
 import { describeTaskReply } from '../../src/service/status-text.js';
@@ -560,6 +560,63 @@ describe('DelegationService', () => {
     expect(indexLines(root)).toEqual([]);
   });
 
+});
+
+describe('DelegationService require_agent', () => {
+  const REQUIRED = `require_agent: true\n${DEFAULT_YAML}`;
+  /** general and fallback are not declared, so the loader fills them in from the starter tools. */
+  const NO_STARTERS = REQUIRED.replace(/  general:\n    tools: \[read, bash, write, edit\]\n    timeout: 9\n  fallback:\n    tools: \[read, grep\]\n    timeout: 8\n/, '');
+  const named = (err: unknown) => (err as AgentRequiredError).named;
+
+  it('refuses an omitted agent, lists the named agents and makes no task, and runs general without the key (AE1)', async () => {
+    const root = makeProject(NO_STARTERS);
+    const { port, started } = manualPort();
+    const svc = service(root, port, () => STARTER);
+    const err = await svc.delegate({ briefText: 'go' }, { wait: false }).catch((e) => e);
+    expect(err).toBeInstanceOf(AgentRequiredError);
+    expect(err.message).toMatch(/^this project requires a named agent; pass agent as one of: helper, other, free$/);
+    expect(named(err)).toEqual(['helper', 'other', 'free']);
+    expect(indexLines(root)).toEqual([]);
+    expect(started).toEqual([]);
+
+    const plain = service(makeProject(DEFAULT_YAML), manualPort().port);
+    expect(await plain.delegate({ briefText: 'go' }, { wait: false })).toMatchObject({ kind: 'started' });
+  });
+
+  it('refuses general and fallback that the file does not declare, a typo and an empty name, and does not run fallback for a typo (AE2)', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(NO_STARTERS), port, () => STARTER);
+    for (const agent of ['general', 'fallback', 'buidler']) {
+      const err = await svc.delegate({ agent, briefText: 'go' }, { wait: false }).catch((e) => e);
+      expect(err, agent).toBeInstanceOf(AgentRequiredError);
+      expect(err.message).toContain(`agent "${agent}" is not an agent this project defines`);
+    }
+    const empty = await svc.delegate({ agent: '', briefText: 'go' }, { wait: false }).catch((e) => e);
+    expect(empty.message).toMatch(/^this project requires a named agent; pass agent as one of/);
+    expect(started).toEqual([]);
+    expect(await svc.delegate({ agent: 'helper', briefText: 'go' }, { wait: false })).toMatchObject({ kind: 'started' });
+  });
+
+  it('allows a declared general and fallback when named, and refuses an omitted agent even then', async () => {
+    const svc = service(makeProject(REQUIRED), manualPort().port);
+    for (const agent of ['general', 'fallback']) {
+      expect(await svc.delegate({ agent, briefText: 'go' }, { wait: false }), agent).toMatchObject({ kind: expect.stringMatching(/started|queued/) });
+    }
+    const err = await svc.delegate({ briefText: 'go' }, { wait: false }).catch((e) => e);
+    expect(err).toBeInstanceOf(AgentRequiredError);
+    expect(named(err)).toEqual(['general', 'fallback', 'helper', 'other', 'free']);
+  });
+
+  it('flattens and cuts a long or control-character name and a long entry name, and shows at most ten names and a count', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `  agent${i}:\n    description: d\n    tools: [read]\n`).join('');
+    const long = `  ${'x'.repeat(60)}:\n    description: d\n    tools: [read]\n`;
+    const svc = service(makeProject(NO_STARTERS.replace('agents:\n', `agents:\n${long}${many}`)), manualPort().port, () => STARTER);
+    const err = await svc.delegate({ agent: `bad\nname ${'y'.repeat(60)}`, briefText: 'go' }, { wait: false }).catch((e) => e);
+    expect(err.message).not.toContain('\n');
+    expect(err.message).toContain(`agent "bad name ${'y'.repeat(30)}…"`);
+    expect(err.message).toContain(`${'x'.repeat(39)}…`);
+    expect(err.message).toMatch(/and 6 more$/);
+  });
 });
 
 describe('DelegationService queued and started status', () => {

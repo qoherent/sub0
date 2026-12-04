@@ -1,10 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_DESCRIPTION, MAX_LISTED_AGENTS, MAX_NAME, agentListText, type ListedAgent } from '../../src/config/agent-list.js';
+import { AGENT_PARAM_DESCRIPTION, DEFAULT_AGENT_SENTENCE, MAX_DESCRIPTION, MAX_LISTED_AGENTS, MAX_NAME, agentListText, listName, type ListedAgent } from '../../src/config/agent-list.js';
 
 const agent = (name: string, description = 'does a thing', workspace?: ListedAgent['workspace']): ListedAgent => ({
   name,
   description,
   ...(workspace !== undefined ? { workspace } : {}),
+});
+
+describe('listName and the parameter text', () => {
+  it('flattens control characters and cuts a name at the bound', () => {
+    expect(listName('a\nb\tc')).toBe('a b c');
+    expect(listName('x'.repeat(60))).toBe(`${'x'.repeat(MAX_NAME - 1)}…`);
+    expect(listName('short')).toBe('short');
+  });
+
+  it('keeps the parameter text neutral and the default-agent sentence apart', () => {
+    expect(AGENT_PARAM_DESCRIPTION).toMatch(/listed in the description of this tool/);
+    expect(AGENT_PARAM_DESCRIPTION).not.toMatch(/general/);
+    expect(DEFAULT_AGENT_SENTENCE).toMatch(/runs the general agent/);
+  });
 });
 
 describe('agentListText', () => {

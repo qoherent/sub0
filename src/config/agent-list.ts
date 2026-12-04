@@ -15,7 +15,10 @@ export const MAX_DESCRIPTION = 100;
 export const MAX_NAME = 40;
 
 /** What the `agent` input of each parent's delegate tool says; the list it points at is in the tool description. */
-export const AGENT_PARAM_DESCRIPTION = 'Name of an agent in .agents/subzero.yaml, listed in the description of this tool; none runs the general agent';
+export const AGENT_PARAM_DESCRIPTION = 'Name of an agent in .agents/subzero.yaml, listed in the description of this tool';
+
+/** Said in a tool description only for a project that does not set `require_agent`. */
+export const DEFAULT_AGENT_SENTENCE = 'With no agent it runs the general agent.';
 
 const HEADER = 'Agents you can pass as agent:';
 

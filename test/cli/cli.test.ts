@@ -73,6 +73,18 @@ describe('Cli', () => {
     expect(JSON.parse(readFileSync(path.join(root, '.agents', 'subzero', 'tasks', taskId, 'task.json'), 'utf8')).brief).toBe('helper');
   });
 
+  it('covers AE5: under require_agent a run with no --agent is refused with the named agents and makes no task, and a named agent runs', async () => {
+    const root = makeProject(`require_agent: true\n${DEFAULT_YAML}`);
+    const { run, out, err } = cli(root);
+    expect(await run('run', 'go')).not.toBe(0);
+    expect(await run('run', '--agent', 'general', 'go')).toBe(0);
+    expect(err.join('\n')).toMatch(/requires a named agent; pass agent as one of: general, fallback, helper/);
+    expect(await run('run', '--agent', 'buidler', 'go')).not.toBe(0);
+    expect(err.join('\n')).toMatch(/agent "buidler" is not an agent this project defines/);
+    expect(await run('run', '--agent', 'helper', 'go')).toBe(0);
+    expect(out.filter((line) => line.startsWith('task:'))).toHaveLength(2);
+  });
+
   it('runs general at the default tier with the host, model and thinking of that tier', async () => {
     const root = makeProject(DEFAULT_YAML);
     const { run, out } = cli(root);

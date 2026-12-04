@@ -1219,6 +1219,43 @@ describe('ClaudeMcpServer continue, early end and wake markers by turn', () => {
   });
 });
 
+describe('ClaudeMcpServer require_agent', () => {
+  const REQUIRED = `require_agent: true\n${WITH_BUILDER}`;
+  const delegateTool = async (client: Awaited<ReturnType<typeof connect>>['client']) => (await client.listTools()).tools.find((t) => t.name === 'delegate')!;
+
+  it('covers AE7: a delegate with no agent is a plain tool error that lists the named agents and has no pass-back or failure prefix, and makes no task', async () => {
+    const h = await connectManual(REQUIRED, 'S');
+    for (const args of [{ brief: 'go' }, { agent: 'delegate', brief: 'go' }, { agent: '', brief: 'go' }, { agent: 'buidler', brief: 'go' }]) {
+      const reply = await h.call('delegate', args);
+      const text = h.textOf(reply);
+      expect(reply.isError, JSON.stringify(args)).toBe(true);
+      expect(text).toMatch(/requires a named agent/);
+      expect(text).toMatch(/builder/);
+      expect(text).not.toMatch(/pass-back|passback|Agent tool|subzero failed/);
+    }
+    expect(h.started).toEqual([]);
+    // A tier error keeps its pass-back.
+    const tier = h.textOf(await h.call('delegate', { agent: 'builder', tier: 'tier:nope', brief: 'go' }));
+    expect(tier).toMatch(/pass-back|passback/);
+    expect(await h.call('delegate', { agent: 'builder', brief: 'go' })).not.toMatchObject({ isError: true });
+  });
+
+  it('covers AE6: the description does not say that no agent runs the general agent, and does without the key', async () => {
+    const required = (await delegateTool((await connect({}, null, undefined, REQUIRED)).client)).description!;
+    expect(required).not.toMatch(/general agent/);
+    expect(required).toMatch(/Delegate a task to a subzero agent/);
+    expect(required).toContain('- builder (worktree): builds in a worktree');
+    const plain = (await delegateTool((await connect({}, null, undefined, WITH_BUILDER)).client)).description!;
+    expect(plain).toContain('With no agent it runs the general agent.');
+  });
+
+  it('keeps the static description, with its default-agent sentence, when the file does not load', async () => {
+    const { client, root } = await connect({}, null, undefined, REQUIRED);
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'agents: [');
+    expect((await delegateTool(client)).description).toContain('With no agent it runs the general agent.');
+  });
+});
+
 describe('ClaudeMcpServer agent list', () => {
   const STARTER_ONLY = TIERED_YAML.slice(0, TIERED_YAML.indexOf('  helper:\n'));
   const delegateTool = async (client: Awaited<ReturnType<typeof connect>>['client']) => (await client.listTools()).tools.find((t) => t.name === 'delegate')!;
