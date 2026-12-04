@@ -154,6 +154,16 @@ describe('TaskStore', () => {
     expect(() => store.writeWorkspace('sz-nosuch', { kind: 'shared' })).toThrow(/no task record/);
   });
 
+  it('keeps the base of a worktree task in its record, with the worktree facts and when the worktree was removed', () => {
+    const { store, create } = setup();
+    create('sz-bbbbbb');
+    const base = { ref: 'subzero/sz-aaaaaa', commit: 'abc123' };
+    store.writeWorkspace('sz-bbbbbb', { kind: 'worktree', path: '/wt/sz-bbbbbb', branch: 'subzero/sz-bbbbbb', startCommit: 'abc123', base });
+    expect(store.readTask('sz-bbbbbb')!.task!.workspace).toEqual({ kind: 'worktree', path: '/wt/sz-bbbbbb', branch: 'subzero/sz-bbbbbb', startCommit: 'abc123', base });
+    store.writeWorkspace('sz-bbbbbb', { kind: 'worktree', removed: true, base });
+    expect(store.readTask('sz-bbbbbb')!.task!.workspace).toEqual({ kind: 'worktree', removed: true, base });
+  });
+
   it('keeps the model and enqueue time from the first write and the start time once it is written, with the status still running', () => {
     const { store, create } = setup();
     create('sz-qqqqqa');

@@ -648,11 +648,11 @@ describe('TaskCore follow-up messages', () => {
 
 /** A workspace port the test controls: a gate before it answers, a failure to raise, and what capture returns. */
 function fakeWorkspace(options: { gate?: Promise<void>; failWith?: string; abortError?: string; captured?: Partial<CapturedWorkspace>; captureGate?: Promise<void> } = {}) {
-  const prepares: { taskId: string; startCommit?: string; signal?: AbortSignal }[] = [];
+  const prepares: { taskId: string; startCommit?: string; base?: string; signal?: AbortSignal }[] = [];
   const captures: { taskId: string; startCommit: string }[] = [];
   const port: WorkspacePort = {
     async prepare(taskId, opts) {
-      prepares.push({ taskId, ...(opts.startCommit !== undefined ? { startCommit: opts.startCommit } : {}), ...(opts.signal !== undefined ? { signal: opts.signal } : {}) });
+      prepares.push({ taskId, ...(opts.startCommit !== undefined ? { startCommit: opts.startCommit } : {}), ...(opts.base !== undefined ? { base: opts.base } : {}), ...(opts.signal !== undefined ? { signal: opts.signal } : {}) });
       await new Promise<void>((resolve, reject) => {
         opts.signal?.addEventListener('abort', () => reject(options.abortError !== undefined
           ? Object.assign(new Error(options.abortError), { cleanupFailure: options.abortError })
@@ -664,7 +664,7 @@ function fakeWorkspace(options: { gate?: Promise<void>; failWith?: string; abort
         workingDirectory: `/wt/${taskId}/sub`,
         path: `/wt/${taskId}`,
         branch: `subzero/${taskId}`,
-        startCommit: opts.startCommit ?? 'start-1',
+        startCommit: opts.startCommit ?? opts.base ?? 'start-1',
         dirtyRoot: true,
       };
     },
@@ -896,6 +896,94 @@ describe('TaskCore workspace', () => {
     reply.turn!.release();
     await until(() => again.prepares.length === 1);
     expect(again.prepares[0]!.startCommit).toBeUndefined();
+  });
+
+  describe('with a base', () => {
+    const base = { ref: 'subzero/sz-aaaaaa', commit: 'base-commit' };
+
+    it('AE1: writes the base into the task record at creation and prepares from its commit', async () => {
+      const { core, port, runs, workspace, agent, store } = worktreeSetup();
+      const task = core.start({ agent, port, brief: 'stacked', workspace: 'worktree', base });
+      expect(store.readTask(task.taskId)!.task!.workspace).toEqual({ kind: 'worktree', base });
+      expect(task.workspaceRecord).toEqual({ kind: 'worktree', base });
+      task.release();
+      await until(() => runs.length === 1);
+      expect(workspace.prepares[0]).toMatchObject({ base: 'base-commit' });
+      expect(workspace.prepares[0]!.startCommit).toBeUndefined();
+      expect(store.readTask(task.taskId)!.task!.workspace).toEqual({
+        kind: 'worktree',
+        path: `/wt/${task.taskId}`,
+        branch: `subzero/${task.taskId}`,
+        startCommit: 'base-commit',
+        base,
+      });
+    });
+
+    it('still passes the base on a later turn when a start commit is recorded', async () => {
+      const { core, port, runs, workspace, agent, root, store } = worktreeSetup();
+      const task = core.start({ agent, port, brief: 'first', workspace: 'worktree', base });
+      task.release();
+      await until(() => runs.length === 1);
+      runs[0]!.emit({ kind: 'prompt_sent' });
+      runs[0]!.settle();
+      await task.result;
+      const again = fakeWorkspace();
+      const resumed = manualPort({ resume: true });
+      const loaded = new TaskCore({ projectRoot: root, store: new TaskStore(root, { warn: () => {} }), workspace: again.port, warn: () => {} }).load(task.taskId, resumed.port)!;
+      expect(loaded.workspaceRecord.base).toEqual(base);
+      const reply = await loaded.followUp('next');
+      reply.turn!.release();
+      await until(() => again.prepares.length === 1);
+      expect(again.prepares[0]).toMatchObject({ startCommit: 'base-commit', base: 'base-commit' });
+      expect(workspace.prepares).toHaveLength(1);
+      expect(store.readTask(task.taskId)!.task!.workspace!.base).toEqual(base);
+    });
+
+    it('AE7: a capture that removed the worktree keeps the base, and the next turn prepares from it', async () => {
+      const { core, port, runs, agent, root, store } = worktreeSetup({ captured: { changed: false, removed: true, commit: undefined as unknown as string } });
+      const task = core.start({ agent, port, brief: 'first', workspace: 'worktree', base });
+      task.release();
+      await until(() => runs.length === 1);
+      runs[0]!.emit({ kind: 'prompt_sent' });
+      runs[0]!.settle();
+      await task.result;
+      expect(store.readTask(task.taskId)!.task!.workspace).toEqual({ kind: 'worktree', removed: true, base });
+      expect(task.workspaceRecord).toEqual({ kind: 'worktree', removed: true, base });
+
+      const again = fakeWorkspace();
+      const resumed = manualPort({ resume: true });
+      const loaded = new TaskCore({ projectRoot: root, store: new TaskStore(root, { warn: () => {} }), workspace: again.port, warn: () => {} }).load(task.taskId, resumed.port)!;
+      const reply = await loaded.followUp('next');
+      reply.turn!.release();
+      await until(() => again.prepares.length === 1);
+      expect(again.prepares[0]!.startCommit).toBeUndefined();
+      expect(again.prepares[0]!.base).toBe('base-commit');
+      await until(() => resumed.runs.length === 1);
+      expect(store.readTask(task.taskId)!.task!.workspace).toMatchObject({ startCommit: 'base-commit', base });
+      expect(store.readTask(task.taskId)!.task!.workspace).not.toHaveProperty('removed');
+    });
+
+    it('puts the base ref in the workspace facts of the result, and no base key for a task without one', async () => {
+      const stacked = worktreeSetup();
+      const one = stacked.core.start({ agent: stacked.agent, port: stacked.port, brief: 'b', workspace: 'worktree', base });
+      one.release();
+      await until(() => stacked.runs.length === 1);
+      stacked.runs[0]!.settle();
+      expect((await one.result).workspace).toMatchObject({ base: 'subzero/sz-aaaaaa', startCommit: 'base-commit' });
+
+      const plain = worktreeSetup();
+      const two = plain.core.start({ agent: plain.agent, port: plain.port, brief: 'b', workspace: 'worktree' });
+      two.release();
+      await until(() => plain.runs.length === 1);
+      plain.runs[0]!.settle();
+      expect((await two.result).workspace).not.toHaveProperty('base');
+    });
+
+    it('records no base for a shared task even when one is passed', () => {
+      const { core, port, agent, store } = worktreeSetup();
+      const task = core.start({ agent, port, brief: 'b', base });
+      expect(store.readTask(task.taskId)!.task).not.toHaveProperty('workspace');
+    });
   });
 
   it('a task record written without workspace fields loads and runs as shared', async () => {

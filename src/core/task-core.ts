@@ -43,6 +43,8 @@ export interface TaskRequest {
   tier?: string;
   /** Where the child works; absent means shared. Kept in the task record. */
   workspace?: Workspace;
+  /** Where a worktree task starts: the ref to show and the commit it resolved to; kept in the task record for every turn. */
+  base?: { ref: string; commit: string };
   /** Caller metadata; kept in the task record and never given to the child port. */
   meta?: TaskMeta;
 }
@@ -228,7 +230,11 @@ export class Turn {
       const startCommit = record.removed === true || record.discarded === true ? undefined : record.startCommit;
       let prepared: PreparedWorkspace;
       try {
-        prepared = await port.prepare(this.task.taskId, { ...(startCommit !== undefined ? { startCommit } : {}), signal: controller.signal });
+        prepared = await port.prepare(this.task.taskId, {
+          ...(startCommit !== undefined ? { startCommit } : {}),
+          ...(record.base !== undefined ? { base: record.base.commit } : {}),
+          signal: controller.signal,
+        });
       } catch (err) {
         if (controller.signal.aborted) {
           const cleanupFailure = err instanceof Error && 'cleanupFailure' in err && typeof err.cleanupFailure === 'string';
@@ -240,7 +246,13 @@ export class Turn {
       // A turn that reuses the worktree finds its record already right, so it writes nothing.
       const kept = this.task.workspaceRecord;
       if (kept.path !== prepared.path || kept.branch !== prepared.branch || kept.startCommit !== prepared.startCommit || kept.removed === true || kept.discarded === true) {
-        this.task.recordWorkspace({ kind: 'worktree', path: prepared.path, branch: prepared.branch, startCommit: prepared.startCommit });
+        this.task.recordWorkspace({
+          kind: 'worktree',
+          path: prepared.path,
+          branch: prepared.branch,
+          startCommit: prepared.startCommit,
+          ...(kept.base !== undefined ? { base: kept.base } : {}),
+        });
       }
       if (this.finalResult !== undefined || controller.signal.aborted) return cancelled();
       try {
@@ -402,12 +414,14 @@ export class Turn {
     } catch (err) {
       captured = { changed: true, removed: false, note: `could not capture the worktree: ${(err as Error).message}` };
     }
-    if (captured.removed) this.task.recordWorkspace({ kind: 'worktree', removed: true });
+    const { base } = this.task.workspaceRecord;
+    if (captured.removed) this.task.recordWorkspace({ kind: 'worktree', removed: true, ...(base !== undefined ? { base } : {}) });
     return {
       kind: 'worktree',
       path: prepared.path,
       branch: prepared.branch,
       startCommit: prepared.startCommit,
+      ...(base !== undefined ? { base: base.ref } : {}),
       ...(captured.commit !== undefined ? { commit: captured.commit } : {}),
       changed: captured.changed,
       ...(prepared.dirtyRoot ? { dirtyRoot: true } : {}),
@@ -717,6 +731,7 @@ export class TaskCore {
 
     const agent = structuredClone(request.agent);
     const createdAt = new Date().toISOString();
+    const workspaceRecord: WorkspaceRecord = { kind: 'worktree', ...(request.base !== undefined ? { base: { ...request.base } } : {}) };
     this.store.createTaskRecord({
       taskId,
       agent,
@@ -724,7 +739,7 @@ export class TaskCore {
       ...(request.parentSessionId !== undefined ? { parentSessionId: request.parentSessionId } : {}),
       model: agent.model,
       ...(request.tier !== undefined ? { tier: request.tier } : {}),
-      ...(request.workspace === 'worktree' ? { workspace: { kind: 'worktree' as const } } : {}),
+      ...(request.workspace === 'worktree' ? { workspace: workspaceRecord } : {}),
       ...(request.meta !== undefined ? { meta: request.meta } : {}),
       createdAt,
     });
@@ -741,7 +756,7 @@ export class TaskCore {
       request.port,
       createdAt,
       request.childHostOptionsSource,
-      request.workspace === 'worktree' ? { kind: 'worktree' } : { kind: 'shared' },
+      request.workspace === 'worktree' ? workspaceRecord : { kind: 'shared' },
       request.meta,
     );
     task.turns.push(new Turn(task, 1, createdAt, { kind: 'brief' }));

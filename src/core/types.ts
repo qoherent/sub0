@@ -96,6 +96,8 @@ export interface WorkspaceFacts {
   branch: string;
   /** The commit the branch was cut from. */
   startCommit: string;
+  /** The base the branch was cut from, as a ref (the task branch, or the short name git reports), when the task has one. */
+  base?: string;
   /** The tip of the task branch, when something changed and the worktree was still on that branch. */
   commit?: string;
   /** The branch tip is not the start commit, or the tree held uncommitted changes. */
@@ -117,6 +119,8 @@ export interface WorkspaceRecord {
   path?: string;
   branch?: string;
   startCommit?: string;
+  /** Where the task was told to start: a ref to show and the commit it resolved to when the task was made. Kept through every turn. */
+  base?: { ref: string; commit: string };
   /** The worktree and branch were removed because nothing changed; the next turn cuts a fresh one. */
   removed?: true;
   /** The worktree and branch were discarded on request; the task takes no more turns. */
@@ -209,7 +213,7 @@ export interface CapturedWorkspace {
  */
 export interface WorkspacePort {
   /** Make the workspace ready before a child run; aborting the signal stops it and removes what it made. */
-  prepare(taskId: string, options: { startCommit?: string; signal?: AbortSignal }): Promise<PreparedWorkspace>;
+  prepare(taskId: string, options: { startCommit?: string; base?: string; signal?: AbortSignal }): Promise<PreparedWorkspace>;
   /** Record the work of the child run that ended. */
   capture(taskId: string, startCommit: string): Promise<CapturedWorkspace>;
 }

@@ -205,7 +205,7 @@ export interface TaskRecordWriter {
   /** Mark that the stop of a turn was reported to the parent model. A marker is never removed. */
   markReported(taskId: string, turn: number): void;
   writeLaunchSpec(taskId: string, spec: LaunchSpec): void;
-  /** Record the workspace of a task: its kind, and for a worktree its path, branch and start commit. */
+  /** Record the workspace of a task: its kind, and for a worktree its path, branch, start commit and base. */
   writeWorkspace(taskId: string, workspace: WorkspaceRecord): void;
   /** Append a domain event to the event log, marked with its turn when it has one. */
   appendEvent(taskId: string, event: DomainEvent, turn?: number): void;

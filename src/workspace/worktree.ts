@@ -5,6 +5,7 @@
 // needs is in git and in the arguments of each call.
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { isTaskId } from '../core/ids.js';
 import { firstLine, GitMissingError, isLockError, runGit, type GitResult } from './git.js';
 
 /** A workspace step that failed with a reason a person can act on. */
@@ -31,8 +32,19 @@ export interface WorktreesOptions {
 export interface PrepareOptions {
   /** The start commit recorded when the worktree was first created, which a reused worktree keeps. */
   startCommit?: string;
+  /** The commit a new branch is cut from instead of the head of the project root, resolved by `resolveBase`. */
+  base?: string;
   /** Aborting it stops the preparation and removes what it made. */
   signal?: AbortSignal;
+}
+
+/** What `resolveBase` makes of a value the caller gave as a base. */
+export interface ResolvedBase {
+  commit: string;
+  /** What to call it: the short name of a branch, tag or remote ref, else the full ref, else the short commit. */
+  ref: string;
+  /** Set when the value names the branch `subzero/<id>` of a well-formed task id. */
+  taskId?: string;
 }
 
 export interface Prepared {
@@ -95,8 +107,8 @@ export class Worktrees {
   }
 
   /**
-   * Make the worktree of a task ready: create it on the task branch cut from the head of the project root,
-   * or reuse the one that exists, or add it again after its directory was lost. Anything the attempt created
+   * Make the worktree of a task ready: create it on the task branch cut from the base commit, else the head of the
+   * project root, or reuse the one that exists, or add it again after its directory was lost. Anything the attempt created
    * is removed when it fails or is aborted, and the error says why.
    */
   async prepare(taskId: string, options: PrepareOptions = {}): Promise<Prepared> {
@@ -107,7 +119,8 @@ export class Worktrees {
     const wt = this.pathOf(taskId);
     const branch = this.branchOf(taskId);
     const registered = await this.listed(wt);
-    let startCommit = options.startCommit ?? root.head;
+    const cutFrom = options.base ?? root.head;
+    let startCommit = options.startCommit ?? cutFrom;
     let createdWorktree = false;
     let createdBranch = false;
 
@@ -130,10 +143,10 @@ export class Worktrees {
       createdBranch = !hadBranch;
       const added = hadBranch
         ? await this.git(root.top, ['worktree', 'add', wt, branch])
-        : await this.git(root.top, ['worktree', 'add', '-b', branch, wt, root.head]);
+        : await this.git(root.top, ['worktree', 'add', '-b', branch, wt, cutFrom]);
       if (added.code !== 0) throw this.creationFailure(added);
       createdWorktree = true;
-      if (!hadBranch) startCommit = root.head;
+      if (!hadBranch) startCommit = cutFrom;
       if (signal?.aborted) throw aborted();
       await this.lock(taskId, wt);
       if (signal?.aborted) throw aborted();
@@ -154,6 +167,26 @@ export class Worktrees {
       }
       throw err;
     }
+  }
+
+  /**
+   * Resolve the base value a caller gave to a commit, or undefined when it names none. A value that is empty, over
+   * 256 characters, starts with a dash or holds a control character is refused before git sees it, so it can never
+   * be read as an option.
+   */
+  async resolveBase(value: string): Promise<ResolvedBase | undefined> {
+    if (value === '' || value.length > 256 || value.startsWith('-') || /[\u0000-\u001f\u007f]/.test(value)) return undefined;
+    const root = await this.locate(false);
+    const verified = await this.git(root.top, ['rev-parse', '--verify', '--quiet', `${value}^{commit}`]);
+    const commit = verified.stdout.trim();
+    if (verified.code !== 0 || commit === '') return undefined;
+    const named = await this.git(root.top, ['rev-parse', '--symbolic-full-name', value]);
+    const full = named.code === 0 ? named.stdout.trim().split('\n')[0] ?? '' : '';
+    const short = /^refs\/(?:heads|tags|remotes)\/(.+)$/.exec(full);
+    const ref = short !== null ? short[1]! : full.startsWith('refs/') ? full : commit.slice(0, 7);
+    const own = /^refs\/heads\/subzero\/(.+)$/.exec(full);
+    const taskId = own !== null && isTaskId(own[1]!) ? own[1]! : undefined;
+    return { commit, ref, ...(taskId !== undefined ? { taskId } : {}) };
   }
 
   /**

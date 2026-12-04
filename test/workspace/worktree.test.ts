@@ -33,6 +33,25 @@ async function failure(promise: Promise<unknown>): Promise<WorkspaceError> {
   throw new Error('expected a WorkspaceError');
 }
 
+/** Counts the git programs that run while fn does, by a wrapper that logs each call before it runs the real one. */
+async function countGitCalls(fn: () => Promise<void>): Promise<number> {
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const dir = mkdtempSync(path.join(tmpdir(), 'subzero-git-count-'));
+  const log = path.join(dir, 'calls');
+  const wrapper = path.join(dir, 'git');
+  writeFileSync(wrapper, `#!/bin/sh\necho call >> '${log}'\nexec '${realGit.replaceAll("'", "'\\''")}' "$@"\n`);
+  chmodSync(wrapper, 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ''}`;
+  try {
+    await fn();
+    return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0;
+  } finally {
+    process.env.PATH = oldPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Inject a failing prune while leaving every other Git operation real. */
 async function withFailingPrune<T>(fn: () => Promise<T>): Promise<T> {
   const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
@@ -678,6 +697,137 @@ describe('Worktrees discard', () => {
     const nothing = await ws.discard(A, { force: true });
     expect(nothing.ok).toBe(true);
     expect(nothing.steps.join(' ')).toMatch(/nothing/);
+  });
+});
+
+/** A settled base task: its branch holds one commit that main does not have. */
+async function settledBase(repo: TestRepo, ws: Worktrees, taskId = A): Promise<string> {
+  const prepared = await ws.prepare(taskId);
+  writeFileSync(path.join(prepared.workingDirectory, 'src', 'base.ts'), `export const base = '${taskId}';\n`);
+  await ws.capture(taskId, prepared.startCommit);
+  return git(repo.repo, 'rev-parse', `subzero/${taskId}`);
+}
+
+describe('Worktrees base', () => {
+  it('cuts the branch at the base commit even when another worktree has that branch checked out', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const tip = await settledBase(repo, ws);
+    expect(existsSync(path.join(repo.store, 'worktrees', A))).toBe(true);
+    const stacked = await ws.prepare(B, { base: tip });
+    expect(stacked.startCommit).toBe(tip);
+    expect(git(repo.repo, 'rev-parse', `subzero/${B}`)).toBe(tip);
+    expect(readFileSync(path.join(stacked.workingDirectory, 'src', 'base.ts'), 'utf8')).toBe(`export const base = '${A}';\n`);
+  });
+
+  it('AE1: a task with no base still starts at HEAD', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    await settledBase(repo, ws);
+    const plain = await ws.prepare(B);
+    expect(plain.startCommit).toBe(git(repo.repo, 'rev-parse', 'HEAD'));
+    expect(existsSync(path.join(plain.workingDirectory, 'src', 'base.ts'))).toBe(false);
+  });
+
+  it('AE7: a worktree created again, with its branch gone, is cut from the base and not from HEAD', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const tip = await settledBase(repo, ws);
+    const first = await ws.prepare(B, { base: tip });
+    expect(await ws.capture(B, first.startCommit)).toMatchObject({ changed: false, removed: true });
+    expect(branchExists(repo, B)).toBe(false);
+    writeFileSync(path.join(repo.repo, 'src', 'other.ts'), 'x\n');
+    git(repo.repo, 'add', '-A');
+    git(repo.repo, 'commit', '-q', '-m', 'move head');
+    const again = await ws.prepare(B, { base: tip });
+    expect(again.startCommit).toBe(tip);
+    expect(git(repo.repo, 'rev-parse', `subzero/${B}`)).toBe(tip);
+  });
+
+  it('AE8: a task that adds nothing to its base is removed at settle with its branch, and the base branch stays', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const tip = await settledBase(repo, ws);
+    const stacked = await ws.prepare(B, { base: tip });
+    expect(await ws.capture(B, stacked.startCommit)).toMatchObject({ changed: false, removed: true });
+    expect(existsSync(stacked.path)).toBe(false);
+    expect(branchExists(repo, B)).toBe(false);
+    expect(branchExists(repo, A)).toBe(true);
+    expect(git(repo.repo, 'rev-parse', `subzero/${A}`)).toBe(tip);
+  });
+
+  it('a stacked task that commits keeps its branch and its commit sits on top of the base', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const tip = await settledBase(repo, ws);
+    const stacked = await ws.prepare(B, { base: tip });
+    writeFileSync(path.join(stacked.workingDirectory, 'src', 'more.ts'), 'export {};\n');
+    const captured = await ws.capture(B, stacked.startCommit);
+    expect(captured).toMatchObject({ changed: true, removed: false });
+    expect(git(repo.repo, 'rev-parse', `subzero/${B}~1`)).toBe(tip);
+  });
+
+  it('a reused worktree keeps its start commit, whatever base is passed', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const tip = await settledBase(repo, ws);
+    const first = await ws.prepare(B, { base: tip });
+    const reused = await ws.prepare(B, { startCommit: first.startCommit, base: tip });
+    expect(reused.startCommit).toBe(tip);
+  });
+});
+
+describe('Worktrees resolveBase', () => {
+  it('names a branch, a tag and a remote ref by their short names', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const head = git(repo.repo, 'rev-parse', 'HEAD');
+    git(repo.repo, 'branch', 'feature/x');
+    git(repo.repo, 'tag', 'v1');
+    git(repo.repo, 'update-ref', 'refs/remotes/origin/dev', head);
+    expect(await ws.resolveBase('feature/x')).toEqual({ commit: head, ref: 'feature/x' });
+    expect(await ws.resolveBase('v1')).toEqual({ commit: head, ref: 'v1' });
+    expect(await ws.resolveBase('origin/dev')).toEqual({ commit: head, ref: 'origin/dev' });
+    expect(await ws.resolveBase('main')).toEqual({ commit: head, ref: 'main' });
+  });
+
+  it('names a commit id by its 7-character commit and any other expression the same way', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const head = git(repo.repo, 'rev-parse', 'HEAD');
+    expect(await ws.resolveBase(head)).toEqual({ commit: head, ref: head.slice(0, 7) });
+    expect(await ws.resolveBase('HEAD')).toMatchObject({ commit: head });
+    expect(await ws.resolveBase('main~0')).toEqual({ commit: head, ref: head.slice(0, 7) });
+  });
+
+  it('gives the task id of a task branch', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const tip = await settledBase(repo, ws);
+    expect(await ws.resolveBase(`subzero/${A}`)).toEqual({ commit: tip, ref: `subzero/${A}`, taskId: A });
+    expect(await ws.resolveBase(`refs/heads/subzero/${A}`)).toMatchObject({ commit: tip, taskId: A });
+  });
+
+  it('resolves to nothing, and runs no git command, for a value that could be read as a flag or is malformed', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const bad = ['', '-x', '--output=/tmp/x', 'a\nb', 'a\u0000b', 'x'.repeat(257)];
+    const calls = await countGitCalls(async () => {
+      for (const value of bad) expect(await ws.resolveBase(value)).toBeUndefined();
+    });
+    expect(calls).toBe(0);
+  });
+
+  it('resolves to nothing for a name that is no commit', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    expect(await ws.resolveBase('no-such-branch')).toBeUndefined();
+    expect(await ws.resolveBase('HEAD:src/app.ts')).toBeUndefined();
+  });
+
+  it('fails with the error of locate in a project root that is not a git repository', async () => {
+    const err = await failure(worktreesOf(makeNonRepo()).resolveBase('main'));
+    expect(err.message).toMatch(/not inside a git repository/);
   });
 });
 
