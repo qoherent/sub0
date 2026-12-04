@@ -64,6 +64,118 @@ describe('DelegationService', () => {
     expect(await svc.sessionTaskIds('B')).toEqual([other.taskId]);
     expect(await svc.sessionTaskIds('C')).toEqual([]);
   });
+  describe('waitAny', () => {
+    async function three() {
+      const { port, started } = manualPort();
+      const svc = service(makeProject(), port);
+      const ids: string[] = [];
+      for (const brief of ['one', 'two', 'three']) {
+        const reply = await svc.delegate({ agent: 'free', briefText: brief, parentSessionId: 'A' }, { wait: false });
+        if (reply.kind === 'result') throw new Error('expected live task');
+        ids.push(reply.taskId);
+      }
+      await until(() => started.length === 3);
+      for (const run of started) run.emit({ kind: 'prompt_sent' });
+      return { svc, started, ids };
+    }
+
+    it('AE1: returns the first result, lists the others as running, and loses no result of theirs', async () => {
+      const { svc, started, ids } = await three();
+      const waiting = svc.waitAny(ids);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      started[1]!.settle({ lastAssistantText: 'second is first' });
+      const { replies, idle } = await waiting;
+      expect(idle).toBe(false);
+      expect(replies.map((r) => r.kind)).toEqual(['running', 'result', 'running']);
+      expect(replies[1]).toMatchObject({ result: { taskId: ids[1], summary: 'second is first' } });
+      expect(svc.store.isCollected(ids[1]!, 1)).toBe(true);
+      expect(svc.store.isCollected(ids[0]!, 1)).toBe(false);
+      started[0]!.settle({ lastAssistantText: 'late' });
+      await until(() => svc.store.readTurns(ids[0]!).some((t) => t.result !== undefined));
+      expect(await svc.collect(ids[0]!, { onlyNew: true })).toMatchObject({ kind: 'result', result: { summary: 'late' } });
+      expect(await svc.collect(ids[0]!, { onlyNew: true })).toMatchObject({ kind: 'delivered' });
+      started[2]!.settle();
+    });
+
+    it('AE2: returns every settled uncollected result at once', async () => {
+      const { svc, started, ids } = await three();
+      started[0]!.settle({ lastAssistantText: 'a' });
+      started[2]!.settle({ lastAssistantText: 'c' });
+      await until(() => [ids[0]!, ids[2]!].every((id) => svc.store.readTurns(id).some((t) => t.result !== undefined)));
+      const { replies, idle } = await svc.waitAny(ids);
+      expect(idle).toBe(false);
+      expect(replies.map((r) => r.kind)).toEqual(['result', 'running', 'result']);
+      started[1]!.settle();
+    });
+
+    it('two tasks that settle in the same tick are both returned', async () => {
+      const { svc, started, ids } = await three();
+      const waiting = svc.waitAny(ids);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      started[0]!.settle({ lastAssistantText: 'a' });
+      started[1]!.settle({ lastAssistantText: 'b' });
+      const { replies } = await waiting;
+      expect(replies.filter((r) => r.kind === 'result')).toHaveLength(2);
+      started[2]!.settle();
+    });
+
+    it('AE3: returns at once, idle and marking nothing, when every task was collected', async () => {
+      const { svc, started, ids } = await three();
+      for (const run of started) run.settle();
+      await until(() => ids.every((id) => svc.store.readTurns(id).some((t) => t.result !== undefined)));
+      for (const id of ids) await svc.collect(id);
+      const { replies, idle } = await svc.waitAny(ids);
+      expect(idle).toBe(true);
+      expect(replies.map((r) => r.kind)).toEqual(['delivered', 'delivered', 'delivered']);
+    });
+
+    it('never waits on a task of another process, an abandoned task or an id with no task', async () => {
+      const root = makeProject();
+      const svc = service(root, manualPort().port);
+      await svc.start();
+      new TaskStore(root, { owner: { pid: 999_999, startTime: 'then' } }).createTaskRecord({ taskId: 'sz-deadaa', agent: { name: 'helper' } as never, brief: 'b', createdAt: new Date().toISOString() });
+      const other = service(root, manualPort().port);
+      const away = await other.delegate({ agent: 'helper', briefText: 'elsewhere' }, { wait: false });
+      if (away.kind === 'result') throw new Error('expected live task');
+      const { replies, idle } = await svc.waitAny(['sz-deadaa', away.taskId, 'sz-nobody']);
+      expect(idle).toBe(true);
+      expect(replies.map((r) => r.kind)).toEqual(['abandoned', 'other_process', 'not_found']);
+    });
+
+    it('lists a repeated id once', async () => {
+      const { svc, started, ids } = await three();
+      started[0]!.settle();
+      const { replies } = await svc.waitAny([ids[0]!, ids[0]!, ids[1]!]);
+      expect(replies).toHaveLength(2);
+      started[1]!.settle();
+      started[2]!.settle();
+    });
+
+    it('AE5: the until signal ends the wait with running statuses, marks nothing and cancels nothing', async () => {
+      const { svc, started, ids } = await three();
+      const typing = new AbortController();
+      const waiting = svc.waitAny(ids, { until: typing.signal });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      typing.abort();
+      const { replies, idle } = await waiting;
+      expect(idle).toBe(false);
+      expect(replies.map((r) => r.kind)).toEqual(['running', 'running', 'running']);
+      expect(started.map((r) => r.cancelled)).toEqual([false, false, false]);
+      for (const run of started) run.settle();
+    });
+
+    it('a completion notice does not mark a turn collected, so a collect after it returns the result once', async () => {
+      const { svc, started, ids } = await three();
+      started[0]!.settle({ lastAssistantText: 'done' });
+      await until(() => svc.store.readTurns(ids[0]!).some((t) => t.result !== undefined));
+      await svc.notice(ids[0]!, 'completed', 'A', 'subzero_await');
+      expect(svc.store.isCollected(ids[0]!, 1)).toBe(false);
+      expect(await svc.collect(ids[0]!, { onlyNew: true })).toMatchObject({ kind: 'result', result: { summary: 'done' } });
+      expect(svc.store.isCollected(ids[0]!, 1)).toBe(true);
+      started[1]!.settle();
+      started[2]!.settle();
+    });
+  });
   it('leaves a no-timeout task running when a result wait expires, then cancels it', async () => {
     const root = makeProject(DEFAULT_YAML.replace(/  general:\n    tools: \[read, bash, write, edit\]\n    timeout: 9\n/, ''));
     const { port } = manualPort();

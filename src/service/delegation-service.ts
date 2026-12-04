@@ -943,6 +943,27 @@ export class DelegationService {
     return this.collect(taskId, collecting);
   }
 
+  /**
+   * Wait for the first of several tasks to have a result that no path collected before. Every task is read without
+   * marking; when none has a result and none is live (each was collected, belongs to another process, was abandoned or is
+   * unknown) the call returns at once with `idle` set. Otherwise it waits for a live task to settle or the until signal,
+   * with no bound, and reads every task again, which marks exactly the turns it returns. A task that did not settle
+   * keeps its result for its completion notice or a later collect.
+   */
+  async waitAny(taskIds: readonly string[], options: { until?: AbortSignal } = {}): Promise<{ replies: CollectReply[]; idle: boolean }> {
+    const ids = [...new Set(taskIds)];
+    const peeks = await Promise.all(ids.map((id) => this.collect(id, { onlyNew: true, mark: false })));
+    const fresh = peeks.some((reply) => reply.kind === 'result' || reply.kind === 'results');
+    const live = ids.flatMap((id, i) => {
+      const kind = peeks[i]!.kind;
+      const task = this.registry.get(id);
+      return (kind === 'running' || kind === 'queued') && task !== undefined && task.settledResult === undefined ? [task] : [];
+    });
+    if (!fresh && live.length === 0) return { replies: peeks, idle: true };
+    if (!fresh) await Promise.race([...live.map((task) => task.result), untilPromise(options.until)]);
+    return { replies: await Promise.all(ids.map((id) => this.collect(id, { onlyNew: true }))), idle: false };
+  }
+
   async cancel(taskId: string): Promise<CollectReply> {
     const { store } = await this.connect();
     store.sweep();
