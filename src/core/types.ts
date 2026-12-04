@@ -110,6 +110,12 @@ export interface WorkspaceFacts {
   note?: string;
 }
 
+/** Where a worktree task starts: the ref to show, and the commit it resolved to when the task was made. */
+export interface WorkspaceBase {
+  ref: string;
+  commit: string;
+}
+
 /** Short text values a caller attached to a task; kept in its task record and never given to a child. */
 export type TaskMeta = Readonly<Record<string, string>>;
 
@@ -120,7 +126,7 @@ export interface WorkspaceRecord {
   branch?: string;
   startCommit?: string;
   /** Where the task was told to start: a ref to show and the commit it resolved to when the task was made. Kept through every turn. */
-  base?: { ref: string; commit: string };
+  base?: WorkspaceBase;
   /** The worktree and branch were removed because nothing changed; the next turn cuts a fresh one. */
   removed?: true;
   /** The worktree and branch were discarded on request; the task takes no more turns. */

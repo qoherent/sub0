@@ -18,7 +18,7 @@ import {
 } from '../config/agent-config.js';
 import { isTaskId } from '../core/ids.js';
 import { Task, TaskCore, type Turn } from '../core/task-core.js';
-import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result, type TaskMeta, type WorkspaceRecord } from '../core/types.js';
+import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result, type TaskMeta, type WorkspaceBase, type WorkspaceRecord } from '../core/types.js';
 import { Worktrees } from '../workspace/worktree.js';
 import type { Kernel } from '../kernel/kernel.js';
 import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskJson, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
@@ -221,13 +221,13 @@ export function attachDirectoryProblem(taskId: string, workspace: WorkspaceRecor
 }
 
 /** What a reply says about a worktree task that starts from a base: its ref and short commit, or only the commit when the base was a commit. */
-function startsFrom(base: { ref: string; commit: string }): string {
+function startsFrom(base: WorkspaceBase): string {
   const short = base.commit.slice(0, 7);
   return base.ref === short ? `commit ${short}` : `${base.ref} at commit ${short}`;
 }
 
 /** Render the files, the expected output, the reply size and the start of the workspace after the brief text, into one brief. */
-export function renderBrief(delegation: Pick<Delegation, 'briefText' | 'files' | 'expectedOutput' | 'replyBudgetChars'>, base?: { ref: string; commit: string }): string {
+export function renderBrief(delegation: Pick<Delegation, 'briefText' | 'files' | 'expectedOutput' | 'replyBudgetChars'>, base?: WorkspaceBase): string {
   let brief = delegation.briefText;
   const files = (delegation.files ?? []).filter((f) => f !== '');
   if (files.length > 0) brief += `\n\n## Files\n\n${files.map((f) => `- ${f}`).join('\n')}`;
@@ -523,7 +523,8 @@ export class DelegationService {
       throw new BaseRefusedError('base needs a worktree, but the workspace is shared; omit base or use a worktree');
     }
     const base = delegation.base !== undefined ? await this.resolveBase(delegation.base) : undefined;
-    const workspace = base !== undefined ? 'worktree' : (delegation.workspace ?? agent.workspace ?? 'shared');
+    const ownWorkspace = delegation.workspace ?? agent.workspace ?? 'shared';
+    const workspace = base !== undefined ? 'worktree' : ownWorkspace;
     const task = core.start({
       agent,
       port,
@@ -538,11 +539,10 @@ export class DelegationService {
     const turn = task.latest;
     this.attachTurn(task, turn, options, agent.parallel, delegation.parentSessionId, delegation.priority ?? DEFAULT_PRIORITY);
 
-    const workspaceNotice =
-      base !== undefined
-        ? `workspace: worktree; the child starts from ${startsFrom(base)}, not from the HEAD of the project root`
-        : workspace === 'worktree' ? WORKTREE_NOTICE : undefined;
-    const needsWorktree = base !== undefined && (delegation.workspace ?? agent.workspace ?? 'shared') === 'shared' ? BASE_NEEDS_WORKTREE_NOTICE : undefined;
+    let workspaceNotice: string | undefined;
+    if (base !== undefined) workspaceNotice = `workspace: worktree; the child starts from ${startsFrom(base)}, not from the HEAD of the project root`;
+    else if (workspace === 'worktree') workspaceNotice = WORKTREE_NOTICE;
+    const needsWorktree = base !== undefined && ownWorkspace === 'shared' ? BASE_NEEDS_WORKTREE_NOTICE : undefined;
     const notices = [notice, needsWorktree, workspaceNotice].filter((text): text is string => text !== undefined);
     const flags = {
       ...(notices.length > 0 ? { notice: notices.join('; ') } : {}),
@@ -559,18 +559,20 @@ export class DelegationService {
    * in this store is checked as that task; any other value is a git ref or commit of the project root, which is not
    * checked against a running task unless git names it as a task branch.
    */
-  private async resolveBase(value: string): Promise<{ ref: string; commit: string }> {
+  private async resolveBase(value: string): Promise<WorkspaceBase> {
     const { store, worktrees } = await this.connect();
     store.sweep();
+    // A bare task id always counts as a task, so an unknown one is refused by name; a branch name counts only for a task of this store.
     const named = /^(?:refs\/heads\/)?subzero\/(.+)$/.exec(value)?.[1] ?? value;
-    let id = isTaskId(named) && (named === value || store.readTask(named) !== null) ? named : undefined;
-    if (id === undefined) {
+    let id: string | undefined = isTaskId(named) ? named : undefined;
+    let record = id !== undefined ? store.readTask(id) : null;
+    if (id === undefined || (record === null && named !== value)) {
       const resolved = await worktrees.resolveBase(value);
       if (resolved === undefined) throw new BaseRefusedError('base names no commit in this project');
-      if (resolved.taskId === undefined || store.readTask(resolved.taskId) === null) return { ref: resolved.ref, commit: resolved.commit };
+      record = resolved.taskId !== undefined ? store.readTask(resolved.taskId) : null;
+      if (resolved.taskId === undefined || record === null) return { ref: resolved.ref, commit: resolved.commit };
       id = resolved.taskId;
     }
-    const record = store.readTask(id);
     if (record === null) throw new BaseRefusedError(`base names task ${id}, which does not exist`);
     const workspace = record.task?.workspace;
     if (workspace?.kind !== 'worktree') throw new BaseRefusedError(`base names task ${id}, which has no worktree and so no branch`);
@@ -584,9 +586,10 @@ export class DelegationService {
     if (record.status === 'abandoned' || record.result?.workspace === undefined || record.result.workspace.note !== undefined) {
       throw new BaseRefusedError(`base names task ${id}, whose work was not fully recorded; continue that task to finish it, or discard it`);
     }
-    const branch = await worktrees.resolveBase(`refs/heads/subzero/${id}`);
+    const branchName = worktrees.branchOf(id);
+    const branch = await worktrees.resolveBase(`refs/heads/${branchName}`);
     if (branch === undefined) throw new BaseRefusedError(`base names task ${id}, whose branch is gone`);
-    return { ref: `subzero/${id}`, commit: branch.commit };
+    return { ref: branchName, commit: branch.commit };
   }
 
   /**

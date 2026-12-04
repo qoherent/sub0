@@ -27,6 +27,7 @@ import {
   type TaskMeta,
   type WorkspaceFacts,
   type WorkspacePort,
+  type WorkspaceBase,
   type WorkspaceRecord,
   unavailableUsage,
 } from './types.js';
@@ -44,7 +45,7 @@ export interface TaskRequest {
   /** Where the child works; absent means shared. Kept in the task record. */
   workspace?: Workspace;
   /** Where a worktree task starts: the ref to show and the commit it resolved to; kept in the task record for every turn. */
-  base?: { ref: string; commit: string };
+  base?: WorkspaceBase;
   /** Caller metadata; kept in the task record and never given to the child port. */
   meta?: TaskMeta;
 }

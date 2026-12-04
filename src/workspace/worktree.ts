@@ -177,9 +177,8 @@ export class Worktrees {
   async resolveBase(value: string): Promise<ResolvedBase | undefined> {
     if (value === '' || value.length > 256 || value.startsWith('-') || /[\u0000-\u001f\u007f]/.test(value)) return undefined;
     const root = await this.locate(false);
-    const verified = await this.git(root.top, ['rev-parse', '--verify', '--quiet', `${value}^{commit}`]);
-    const commit = verified.stdout.trim();
-    if (verified.code !== 0 || commit === '') return undefined;
+    const commit = await this.tip(root.top, `${value}^{commit}`);
+    if (commit === undefined || commit === '') return undefined;
     const named = await this.git(root.top, ['rev-parse', '--symbolic-full-name', value]);
     const full = named.code === 0 ? named.stdout.trim().split('\n')[0] ?? '' : '';
     const short = /^refs\/(?:heads|tags|remotes)\/(.+)$/.exec(full);
