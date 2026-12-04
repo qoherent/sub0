@@ -197,7 +197,7 @@ describe('pi session lifecycle', () => {
     if (!content || content.type !== 'text') throw new Error('expected text');
     const id = /sz-[a-z2-7]{6}/.exec(content.text)![0];
     const controller = new AbortController();
-    const pending = fake.tools.get('subzero_await')!.execute('await', { tasks: [id], timeout_s: 600 }, controller.signal, undefined, fake.context as any);
+    const pending = fake.tools.get('subzero_await')!.execute('await', { tasks: [id] }, controller.signal, undefined, fake.context as any);
     controller.abort();
     expect((await pending).content[0]).toMatchObject({ text: expect.stringMatching(/status: cancelled/) });
     await vi.waitFor(async () => expect((await service.list('pi-session')).map((task) => task.status)).toEqual(['cancelled', 'cancelled']));

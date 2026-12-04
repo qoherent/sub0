@@ -47,6 +47,34 @@ describe('DelegationService', () => {
     expect(await svc.waitFor(reply.taskId, 1)).toMatchObject({ kind: 'running' });
     expect(await svc.cancel(reply.taskId)).toMatchObject({ kind: 'result', result: { status: 'cancelled' } });
   });
+  it('waits without a bound until the task settles', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected live task');
+    await until(() => started.length === 1);
+    let returned = false;
+    const waiting = svc.waitFor(reply.taskId, undefined).then((answer) => { returned = true; return answer; });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(returned).toBe(false);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle({ lastAssistantText: 'done at last' });
+    expect(await waiting).toMatchObject({ kind: 'result', result: { status: 'completed', summary: 'done at last' } });
+  });
+  it('ends a wait without a bound with the until signal, and the child keeps running', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected live task');
+    await until(() => started.length === 1);
+    const typing = new AbortController();
+    const waiting = svc.waitFor(reply.taskId, undefined, { until: typing.signal });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    typing.abort();
+    expect(await waiting).toMatchObject({ kind: 'running' });
+    expect(started[0]!.cancelled).toBe(false);
+    started[0]!.settle();
+  });
   it('records cancellation when a child does not stop before shutdown expires', async () => {
     const root = makeProject();
     const svc = service(root, { start: () => ({ outcome: new Promise(() => {}), cancel: () => {} }) });

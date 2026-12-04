@@ -56,10 +56,13 @@ describe('pi extension', () => {
     expect(fields.async.description).toMatch(/background by default.*false to wait/);
     expect(fields.worktree.description).toMatch(/HEAD without uncommitted changes.*false uses the shared project root/);
     const awaitTool = fake.tools.get('subzero_await')!;
-    expect((awaitTool.parameters as any).properties.timeout_s.description).toMatch(/defaults to 30.*above 600/);
-    expect(() => validateToolArguments(awaitTool, {
-      type: 'toolCall', id: 'await', name: awaitTool.name, arguments: { tasks: ['sz-aaaaaa'], timeout_s: -1 },
-    })).toThrow(/timeout_s/);
+    expect(Object.keys((awaitTool.parameters as any).properties)).toEqual(['tasks']);
+    expect(awaitTool.description).not.toMatch(/\d+ seconds/);
+    const validateAwait = (args: any) => validateToolArguments(awaitTool, { type: 'toolCall', id: 'await', name: awaitTool.name, arguments: args });
+    expect(() => validateAwait({ tasks: ['sz-aaaaaa'] })).not.toThrow();
+    // A parent that still sends the old argument is not refused.
+    expect(() => validateAwait({ tasks: ['sz-aaaaaa'] })).not.toThrow();
+    expect(() => validateAwait({})).toThrow(/tasks/);
     const reply = await subagent.execute('call', { task: 'review', model: 'cheapest capable' }, undefined, undefined, fake.context as any);
     expect(reply.content[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/task: sz-/) });
     expect(started).toHaveLength(1);
@@ -197,7 +200,7 @@ describe('pi extension requests', () => {
     if (!content || content.type !== 'text') throw new Error('expected text');
     const taskId = /sz-[a-z2-7]{6}/.exec(content.text)?.[0];
     expect(taskId).toBeDefined();
-    const collected = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId], timeout_s: 10 }, undefined, undefined, fake.context as any);
+    const collected = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId] }, undefined, undefined, fake.context as any);
     expect(collected.content[0]).toMatchObject({ text: expect.stringMatching(/status: completed/) });
     const argv = child.log()[0].argv as string[];
     expect(argv[argv.indexOf('--model') + 1]).toBe('local/qwen');
@@ -363,7 +366,7 @@ describe('pi extension requests', () => {
       if (!content || content.type !== 'text') throw new Error('expected text');
       return /sz-[a-z2-7]{6}/.exec(content.text)![0];
     });
-    const awaited = fake.tools.get('subzero_await')!.execute('await', { tasks, timeout_s: 10 }, undefined, undefined, fake.context as any);
+    const awaited = fake.tools.get('subzero_await')!.execute('await', { tasks }, undefined, undefined, fake.context as any);
     started[0]!.settle({ lastAssistantText: 'first result' });
     started[1]!.settle({ lastAssistantText: 'second result' });
     const reply = await awaited;
@@ -381,9 +384,9 @@ describe('pi await of a collected turn', () => {
     const reply = await fake.tools.get('subagent')!.execute('call', { task: 'one' }, undefined, undefined, fake.context as any);
     const taskId = /sz-[a-z2-7]{6}/.exec(JSON.stringify(reply))![0];
     started[0]!.settle({ lastAssistantText: 'first result' });
-    const first = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId], timeout_s: 10 }, undefined, undefined, fake.context as any);
+    const first = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId] }, undefined, undefined, fake.context as any);
     expect(first.content[0]).toMatchObject({ text: expect.stringContaining('first result') });
-    const again = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId], timeout_s: 10 }, undefined, undefined, fake.context as any);
+    const again = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId] }, undefined, undefined, fake.context as any);
     expect(again.content[0]).toMatchObject({ text: expect.stringMatching(/already reached you.*read it again with subzero_tasks/) });
   });
 });
@@ -453,7 +456,7 @@ describe('pi subzero_continue and early end of a wait', () => {
     const { runs, fake, run } = await session();
     const ids = (await Promise.all(['one', 'two'].map((task) => run('subagent', { task })))).map((reply) => idOf(textOf(reply)));
     await until(() => runs.length === 2);
-    const pending = run('subzero_await', { tasks: ids, timeout_s: 600 });
+    const pending = run('subzero_await', { tasks: ids });
     await new Promise((resolve) => setTimeout(resolve, 50));
     await fake.emit('input', STEER);
     const text = textOf(await pending);
@@ -486,7 +489,7 @@ describe('pi subzero_continue and early end of a wait', () => {
     const { runs, fake, run } = await session();
     const ids = (await Promise.all(['one', 'two'].map((task) => run('subagent', { task })))).map((reply) => idOf(textOf(reply)));
     await until(() => runs.length === 2);
-    const pending = run('subzero_await', { tasks: ids, timeout_s: 600 });
+    const pending = run('subzero_await', { tasks: ids });
     await new Promise((resolve) => setTimeout(resolve, 50));
     await fake.emit('input', STEER);
     await pending;
@@ -502,11 +505,11 @@ describe('pi subzero_continue and early end of a wait', () => {
     const { runs, fake, run } = await session();
     const id = idOf(textOf(await run('subagent', { task: 'long job' })));
     await until(() => runs.length === 1);
-    const first = run('subzero_await', { tasks: [id], timeout_s: 600 });
+    const first = run('subzero_await', { tasks: [id] });
     await new Promise((resolve) => setTimeout(resolve, 50));
     await fake.emit('input', STEER);
     expect(textOf(await first)).toMatch(/running/);
-    const second = run('subzero_await', { tasks: [id], timeout_s: 600 });
+    const second = run('subzero_await', { tasks: [id] });
     await new Promise((resolve) => setTimeout(resolve, 50));
     runs[0]!.settle({ lastAssistantText: 'the answer' });
     expect(textOf(await second)).toContain('the answer');
@@ -515,13 +518,20 @@ describe('pi subzero_continue and early end of a wait', () => {
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 
-  it('still sends the completion notice when a subzero_await timed out before the turn settled', async () => {
+  it('covers AE1: a subzero_await waits for the result with no time limit, and ignores a stale timeout_s', async () => {
     const { runs, fake, run } = await session();
     const id = idOf(textOf(await run('subagent', { task: 'long job' })));
     await until(() => runs.length === 1);
-    expect(textOf(await run('subzero_await', { tasks: [id], timeout_s: 0 }))).toMatch(/running/);
-    runs[0]!.settle();
-    await until(() => completions(fake).length === 1);
+    let returned = false;
+    // timeout_s: 0 ended the wait at once before; now it is not read.
+    const pending = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(returned).toBe(false);
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    runs[0]!.settle({ lastAssistantText: 'late result' });
+    const text = textOf(await pending);
+    expect(text).toMatch(/status: completed/);
+    expect(text).toMatch(/late result/);
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 
@@ -721,7 +731,7 @@ describe('pi extension settle event and priority', () => {
     const h = await setup();
     const id = idOf(textOf(await h.run('subagent', { task: 'build', async: true })));
     await until(() => h.started.length === 1);
-    const awaiting = h.run('subzero_await', { tasks: [id], timeout_s: 5 });
+    const awaiting = h.run('subzero_await', { tasks: [id] });
     h.settled(h.started[0]!);
     await awaiting;
     await until(() => h.fake.events.length === 1);

@@ -256,15 +256,14 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     },
   });
   pi.registerTool({
-    name: 'subzero_await', label: 'Await subzero tasks', description: 'Collect task results, waiting up to 600 seconds.',
+    name: 'subzero_await', label: 'Await subzero tasks',
+    description: 'Collect task results. Waits until every named task has a result; a message the user types ends the wait and the children keep running.',
     parameters: Type.Object({
       tasks: Type.Array(Type.String()),
-      timeout_s: Type.Optional(Type.Number({ minimum: 0, description: 'Seconds to wait. It defaults to 30 and caps values above 600.' })),
     }),
     async execute(_id, args, signal, _update, ctx) {
       return respond(async () => {
         if (args.tasks.length === 0) throw new Error('await needs at least one task id');
-        const seconds = Math.min(args.timeout_s ?? 30, 600);
         const svc = getService();
         const abort = () => void stopSession(svc, ctx);
         if (signal?.aborted) abort();
@@ -274,7 +273,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         const call = new Promise<void>((resolve) => (returned = resolve));
         for (const id of args.tasks) awaiting.set(id, (awaiting.get(id) ?? new Set()).add(call));
         try {
-          const replies = await Promise.all(args.tasks.map((id) => svc.waitFor(id, seconds * 1000, { until: typing.until })));
+          const replies = await Promise.all(args.tasks.map((id) => svc.waitFor(id, undefined, { until: typing.until })));
           let text = replies.map(describe).join('\n\n');
           if (typing.ended()) {
             text += `\n\n${TYPED_NOTE}`;

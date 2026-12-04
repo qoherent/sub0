@@ -848,8 +848,12 @@ export class DelegationService {
     };
   }
 
-  /** Wait up to timeoutMs for a live task; otherwise answer as collect does. */
-  async waitFor(taskId: string, timeoutMs: number, options: { until?: AbortSignal; mark?: boolean } = {}): Promise<CollectReply> {
+  /**
+   * Wait for a live task; otherwise answer as collect does. With a bound the wait also ends after timeoutMs; without one
+   * it ends only when the task settles or the until signal fires. No bound means no timer: a delay of Infinity is not
+   * used, because a timer delay above 2147483647 ms fires after 1 ms.
+   */
+  async waitFor(taskId: string, timeoutMs: number | undefined, options: { until?: AbortSignal; mark?: boolean } = {}): Promise<CollectReply> {
     const collecting = { onlyNew: true, ...(options.mark !== undefined ? { mark: options.mark } : {}) };
     const first = await this.collect(taskId, collecting);
     const live = this.registry.get(taskId);
@@ -858,7 +862,7 @@ export class DelegationService {
     await Promise.race([
       live.result,
       untilPromise(options.until),
-      new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), Math.max(0, timeoutMs)))),
+      ...(timeoutMs !== undefined ? [new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), Math.max(0, timeoutMs))))] : []),
     ]);
     clearTimeout(timer);
     // Read the task again: it may have been released while this call waited.
