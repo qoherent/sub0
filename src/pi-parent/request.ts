@@ -12,6 +12,7 @@ export interface PiRequest {
   files?: string[];
   expected_output?: string;
   worktree?: boolean;
+  base?: string;
   priority?: string;
   meta?: unknown;
   isolation?: string;
@@ -29,6 +30,10 @@ export function mapPiRequest(request: PiRequest, tiers: readonly string[] | (() 
   if (request.action !== undefined || Object.keys(request).some((key) => key.startsWith('workflow'))) {
     return { error: 'Use subzero_tasks, subzero_await or subzero_cancel to manage tasks.' };
   }
+  if (request.base !== undefined && typeof request.base !== 'string') return { error: 'base must be text' };
+  if (request.base !== undefined && request.worktree === false) {
+    return { error: 'base needs a worktree, but worktree is false; omit base or omit worktree' };
+  }
   const priority = parsePriority(request.priority);
   if ('error' in priority) return { error: priority.error };
   const meta = validateMeta(request.meta);
@@ -42,6 +47,7 @@ export function mapPiRequest(request: PiRequest, tiers: readonly string[] | (() 
     ...(request.files !== undefined ? { files: request.files } : {}),
     ...(request.expected_output !== undefined ? { expectedOutput: request.expected_output } : {}),
     ...(request.worktree !== undefined ? { workspace: request.worktree ? ('worktree' as const) : ('shared' as const) } : {}),
+    ...(request.base !== undefined ? { base: request.base } : {}),
     ...(request.priority !== undefined ? { priority: priority.priority } : {}),
     ...(meta.meta !== undefined ? { meta: meta.meta } : {}),
   };

@@ -12,6 +12,19 @@ describe('pi subagent request', () => {
     expect(mapPiRequest({ task: 'x', worktree: false }, ['medium'], 'session')).toEqual({ delegation: { briefText: 'x', parentSessionId: 'session', workspace: 'shared' } });
     expect(mapPiRequest({ task: 'x' }, ['medium'], 'session')).toEqual({ delegation: { briefText: 'x', parentSessionId: 'session' } });
   });
+  it('AE1: maps base to the delegation and leaves it out when absent', () => {
+    expect(mapPiRequest({ task: 'x', base: 'sz-aaaaaa' }, ['medium'], 'session')).toEqual({ delegation: { briefText: 'x', parentSessionId: 'session', base: 'sz-aaaaaa' } });
+    expect(mapPiRequest({ task: 'x', base: 'main', worktree: true }, ['medium'], 'session')).toEqual({ delegation: { briefText: 'x', parentSessionId: 'session', workspace: 'worktree', base: 'main' } });
+    // An empty base is passed on; the service refuses it as naming no commit.
+    expect(mapPiRequest({ task: 'x', base: '' }, ['medium'], 'session')).toEqual({ delegation: { briefText: 'x', parentSessionId: 'session', base: '' } });
+    expect(mapPiRequest({ task: 'x' }, ['medium'], 'session')).not.toHaveProperty('delegation.base');
+  });
+  it('AE2: refuses base with worktree false, and a base that is not text', () => {
+    expect(mapPiRequest({ task: 'x', base: 'main', worktree: false }, ['medium'], 'session')).toEqual({ error: 'base needs a worktree, but worktree is false; omit base or omit worktree' });
+    for (const base of [7, true, null, ['main'], {}]) {
+      expect(mapPiRequest({ task: 'x', base: base as never }, ['medium'], 'session')).toEqual({ error: 'base must be text' });
+    }
+  });
   it('refuses isolation and management requests before delegating', () => {
     for (const extra of [{ isolation: 'worktree' }, { context: 'fork' }, { worktree: true, isolation: 'worktree' }]) {
       expect(mapPiRequest({ task: 'x', ...extra }, ['medium'], 'session')).toMatchObject({ error: expect.stringMatching(/isolation.*not supported/i) });

@@ -105,6 +105,40 @@ describe('pi extension worktrees', () => {
     expect(h.fake.events[0]!.data).toMatchObject({ taskId, status: 'completed', workspace: { kind: 'worktree', branch: `subzero/${taskId}`, commit: expect.any(String), changed: true } });
   });
 
+  it('AE1: base starts a worktree on a settled task, the brief says where, and a refused base comes back as error text with no task made', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    const execute = h.fake.tools.get('subagent')!.execute;
+    const tip = git(h.root, 'rev-parse', `subzero/${taskId}`);
+    await execute('call', { task: 'next', agent: 'builder', base: taskId, async: true }, undefined, undefined, h.fake.context as any);
+    await until(() => h.started.length === 2);
+    expect(h.started[1]!.request.brief.endsWith(`Workspace starts from subzero/${taskId} at commit ${tip.slice(0, 7)}`)).toBe(true);
+    expect(git(h.started[1]!.request.workingDirectory!, 'rev-parse', 'HEAD')).toBe(tip);
+    const stackedId = h.started[1]!.taskId;
+    const before = (await h.service.list()).length;
+    const running = await execute('call', { task: 'third', agent: 'builder', base: stackedId, async: true }, undefined, undefined, h.fake.context as any);
+    expect(running).toMatchObject({ isError: true });
+    expect((running.content[0] as { text: string }).text).toBe(`base names task ${stackedId}, which has not finished (it is queued or running); wait for it to end, then try again`);
+    const shared = await execute('call', { task: 'x', agent: 'builder', base: 'main', worktree: false, async: true }, undefined, undefined, h.fake.context as any);
+    expect(shared).toMatchObject({ isError: true });
+    expect((await h.service.list()).length).toBe(before);
+    h.started[1]!.settle();
+    await h.service.shutdown(50);
+  });
+
+  it('AE1: the settle event of a stacked task carries the base ref in its worktree facts', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    const execute = h.fake.tools.get('subagent')!.execute;
+    await execute('call', { task: 'next', agent: 'builder', base: taskId, async: true }, undefined, undefined, h.fake.context as any);
+    await until(() => h.started.length === 2);
+    writeFileSync(path.join(h.started[1]!.request.workingDirectory!, 'more.txt'), 'more\n');
+    h.started[1]!.settle();
+    await until(() => h.fake.events.length === 2);
+    expect(h.fake.events[1]!.data).toMatchObject({ workspace: { kind: 'worktree', base: `subzero/${taskId}` } });
+    expect(h.fake.events[0]!.data.workspace).not.toHaveProperty('base');
+  });
+
   it('AE1: the worktree field starts the child in a worktree, and false keeps an agent that defaults to one in the project root', async () => {
     const h = await setup();
     const execute = h.fake.tools.get('subagent')!.execute;

@@ -62,6 +62,13 @@ describe('settle event', () => {
     expect(event.turn).toBe(2);
   });
 
+  it('carries the base ref in the worktree facts of a stacked task, and the facts of a task with no base are unchanged', () => {
+    const facts = { kind: 'worktree' as const, path: '/w', branch: 'subzero/sz-bbbbbb', startCommit: 'abc', commit: 'def', changed: true };
+    expect(settleEvent(report({ workspace: { ...facts, base: 'subzero/sz-aaaaaa' } })).workspace).toEqual({ ...facts, base: 'subzero/sz-aaaaaa' });
+    expect(settleEvent(report({ workspace: facts })).workspace).toEqual(facts);
+    expect(settleEvent(report({ workspace: facts })).workspace).not.toHaveProperty('base');
+  });
+
   it('carries no failure fields for a completed turn', () => {
     const event = settleEvent(report());
     expect(event).not.toHaveProperty('failureKind');

@@ -10,7 +10,7 @@ import { mapRequest } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { ChildRunState } from '../core/types.js';
 import { UnsupportedHostError } from '../kernel/kernel.js';
-import { EmptyBriefError, type DelegationService } from '../service/delegation-service.js';
+import { BaseRefusedError, EmptyBriefError, type DelegationService } from '../service/delegation-service.js';
 import { PRIORITIES, parsePriority } from '../service/priority.js';
 import { cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, pendingOf } from '../service/status-text.js';
 import { deliveredTurns, describeReply, formatAwaitWithShown, formatListing, MCP_TOOL_NAMES, REPLY_BUDGET_CHARS } from './format.js';
@@ -50,6 +50,11 @@ const TOOLS = [
           enum: [...WORKSPACES],
           description:
             'Where the child works: shared is the project root, worktree is a git worktree of its own on a branch subzero/<task id>, so parallel writers do not overwrite each other. It starts from the HEAD of the project root without its uncommitted changes, and its work is committed to the branch when it ends. Omit this field to use the agent\'s setting.',
+        },
+        base: {
+          type: 'string',
+          description:
+            'Start the worktree from an earlier task (its task id) or from any git ref or commit, instead of the HEAD of the project root, so a fresh child sees that work without a merge. It implies a worktree. A task that is still running, or whose work was not fully recorded, is refused.',
         },
         priority: { type: 'string', enum: [...PRIORITIES], description: PRIORITY_DESCRIPTION },
         wait: { type: 'boolean', description: 'Wait for the result; defaults to false, which runs it in the background' },
@@ -140,7 +145,7 @@ function toolError(err: unknown): CallToolResult {
     );
   }
   if (err instanceof TierError || err instanceof UnsupportedHostError || err instanceof MissingAgentFileError) return text(`${err.message}. ${PASS_BACK}`, true);
-  if (err instanceof UnknownAgentError || err instanceof LoadError || err instanceof EmptyBriefError) {
+  if (err instanceof UnknownAgentError || err instanceof LoadError || err instanceof EmptyBriefError || err instanceof BaseRefusedError) {
     return text(err.message, true);
   }
   return text(`subzero failed: ${(err as Error)?.message ?? String(err)}`, true);
@@ -163,7 +168,7 @@ function argumentError(name: string, args: Record<string, unknown>): string | un
     }
   }
   const fields: Record<string, Record<string, 'string' | 'boolean' | 'strings' | 'seconds'>> = {
-    delegate: { agent: 'string', tier: 'string', brief: 'string', files: 'strings', expected_output: 'string', wait: 'boolean' },
+    delegate: { agent: 'string', tier: 'string', brief: 'string', files: 'strings', expected_output: 'string', base: 'string', wait: 'boolean' },
     tasks: { task: 'string' },
     await: { tasks: 'strings', timeout_s: 'seconds' },
     continue: { task: 'string', message: 'string', wait: 'boolean' },
@@ -295,6 +300,8 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
           const expectedOutput = stringArg(args, 'expected_output');
           const workspace: Workspace | undefined = isWorkspace(args.workspace) ? args.workspace : undefined;
           if (args.workspace !== undefined && workspace === undefined) return text('workspace must be shared or worktree', true);
+          const base = stringArg(args, 'base');
+          if (base !== undefined && workspace === 'shared') return text('base needs a worktree, but the workspace is shared; omit base or use a worktree', true);
           const priority = parsePriority(args.priority);
           if ('error' in priority) return text(priority.error, true);
           const wait = options.nonInteractive === true || args.wait === true ||
@@ -329,6 +336,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
             ...(files !== undefined ? { files } : {}),
             ...(expectedOutput !== undefined ? { expectedOutput } : {}),
             ...(workspace !== undefined ? { workspace } : {}),
+            ...(base !== undefined ? { base } : {}),
             ...(args.priority !== undefined ? { priority: priority.priority } : {}),
             replyBudgetChars: REPLY_BUDGET_CHARS,
             ...(parentSessionId !== undefined ? { parentSessionId } : {}),

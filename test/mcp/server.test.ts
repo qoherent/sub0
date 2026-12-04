@@ -187,6 +187,41 @@ describe('ClaudeMcpServer workspace', () => {
     expect((tools.find((t) => t.name === 'delegate')!.inputSchema.properties as any).workspace.enum).toEqual(['shared', 'worktree']);
   });
 
+  it('AE1 and AE2: delegate takes a base that starts the child on an earlier task, and refuses it with a shared workspace or a non-text value', async () => {
+    const h = await connectGit();
+    const first = await builtTask(h);
+    const tip = git(h.root, 'rev-parse', `subzero/${first}`);
+    const second = h.idIn(h.textOf(await h.call('delegate', { agent: 'builder', brief: 'next', base: first, wait: false })));
+    await until(() => h.started.length === 2);
+    expect(h.started[1]!.request.brief.endsWith(`Workspace starts from subzero/${first} at commit ${tip.slice(0, 7)}`)).toBe(true);
+    expect(git(h.started[1]!.request.workingDirectory!, 'rev-parse', 'HEAD')).toBe(tip);
+    const before = (await h.service.list()).length;
+    const shared = await h.call('delegate', { agent: 'builder', brief: 'x', base: first, workspace: 'shared', wait: false });
+    expect(shared.isError).toBe(true);
+    expect(h.textOf(shared)).toBe('base needs a worktree, but the workspace is shared; omit base or use a worktree');
+    for (const base of [7, true, ['main']]) {
+      const reply = await h.call('delegate', { agent: 'builder', brief: 'x', base, wait: false });
+      expect(reply.isError).toBe(true);
+      expect(h.textOf(reply)).toMatch(/base must be a string/);
+    }
+    expect((await h.service.list()).length).toBe(before);
+    // A running base is refused as plain error text, with no failure prefix and no pass-back advice.
+    const running = await h.call('delegate', { agent: 'builder', brief: 'y', base: second, wait: false });
+    expect(running.isError).toBe(true);
+    expect(h.textOf(running)).toBe(`base names task ${second}, which has not finished (it is queued or running); wait for it to end, then try again`);
+    expect(h.textOf(running)).not.toMatch(/subzero failed|passback/);
+    // An empty base is passed on and refused by the service.
+    const empty = await h.call('delegate', { agent: 'builder', brief: 'z', base: '', wait: false });
+    expect(empty.isError).toBe(true);
+    expect(h.textOf(empty)).toBe('base names no commit in this project');
+    const { tools } = await h.client.listTools();
+    const delegate = tools.find((t) => t.name === 'delegate')!;
+    expect((delegate.inputSchema.properties as any).base).toMatchObject({ type: 'string' });
+    expect(delegate.inputSchema.required).toEqual(['brief']);
+    h.started[1]!.settle();
+    await h.service.waitFor(second, 5000);
+  });
+
   it('AE8: the discard tool refuses an unmerged task and names the loss, and force removes it', async () => {
     const h = await connectGit();
     const taskId = await builtTask(h);

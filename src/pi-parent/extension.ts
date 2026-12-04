@@ -206,6 +206,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       files: Type.Optional(Type.Array(Type.String(), { description: 'Paths the child should read.' })),
       expected_output: Type.Optional(Type.String({ description: 'What the result should contain.' })),
       worktree: Type.Optional(Type.Boolean({ description: 'Override the agent workspace: true uses a git worktree starting at the project root HEAD without uncommitted changes; false uses the shared project root. Omit to use the agent setting.' })),
+      base: Type.Optional(Type.String({ description: 'Start the worktree from an earlier task (its task id) or from any git ref or commit, instead of the project root HEAD, so a fresh child sees that work without a merge. Implies a worktree. A task that is still running, or whose work was not fully recorded, is refused.' })),
       isolation: Type.Optional(Type.String()), context: Type.Optional(Type.String()),
       priority: Type.Optional(Type.String({ description: PRIORITY_DESCRIPTION })),
       meta: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: META_DESCRIPTION })),
