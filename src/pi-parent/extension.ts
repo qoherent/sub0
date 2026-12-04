@@ -8,9 +8,9 @@ import { TIER_WORDS } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { Result } from '../core/types.js';
 import type { Kernel } from '../kernel/kernel.js';
-import type { DelegationService, TaskListing } from '../service/delegation-service.js';
+import type { CollectReply, DelegationService, TaskListing } from '../service/delegation-service.js';
 import { parsePriority } from '../service/priority.js';
-import { cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, listingStatus, pendingOf, withNotice } from '../service/status-text.js';
+import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, listingStatus, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
 import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
@@ -24,6 +24,20 @@ const describe = (reply: Parameters<typeof describeTaskReply>[0]) =>
   withNotice(describeTaskReply(reply, undefined, names), 'notice' in reply ? reply.notice : undefined);
 const formatSessionListing = (tasks: TaskListing[]) =>
   tasks.length ? tasks.map((task) => `${task.taskId} · ${task.agent} · ${listingStatus(task)}`).join('\n') : 'no tasks';
+const AWAIT_DESCRIPTION =
+  'Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends, so do not await them again. A message the user types ends either wait and the children keep running.';
+const WAIT_FOR_DESCRIPTION = 'all (the default): wait until every named task has a result. any: return as soon as one named task has a result that was not collected before.';
+const IDLE_ANY_NOTE = 'note: no named task can produce a new result (each one was collected, belongs to another process or was abandoned), so this call did not wait';
+const hasResult = (reply: CollectReply) => reply.kind === 'result' || reply.kind === 'results';
+/** The first line of an `any` reply: how many named tasks have a result, and what becomes of the rest. */
+function anyHeadline(replies: CollectReply[]): string {
+  const have = replies.filter(hasResult).length;
+  const running = replies.filter((reply) => !hasResult(reply) && pendingOf(reply) !== undefined).length;
+  const rest = replies.length - have - running;
+  return `any: ${have} of ${replies.length} named tasks have a result`
+    + (running > 0 ? `; ${running} still running and will report by completion notice, so do not await them again` : '')
+    + (rest > 0 ? `; ${rest} cannot be waited on here (see their status lines)` : '');
+}
 const DISCARD_USAGE = 'Usage: /subzero discard <id> [--force]';
 const USAGE = `Usage: /subzero [attach <id> | cancel [id] | discard <id> [--force] | ${INIT_SYNTAX}]`;
 const CONTINUE_HINT = 'When the user gives information that a running or finished task needs, subzero_continue sends that task a follow-up message, written self-contained like a brief.';
@@ -96,6 +110,18 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   const getService = () => {
     if (!service) throw new Error('subzero session has not started');
     return service;
+  };
+  /**
+   * Fail with an error that names where the problem is, and never repeats the value, when a task id is malformed or no
+   * task has it. It runs before a tool waits, sends or changes anything. `ids` is one id under `name`, or a list whose
+   * positions are `name[i]`.
+   */
+  const checkTaskIds = async (svc: DelegationService, name: string, ids: readonly unknown[], single = false): Promise<void> => {
+    const where = (index: number) => (single ? name : `${name}[${index}]`);
+    const bad = badTaskIdAt(name, ids);
+    if (bad !== undefined) throw new Error(invalidTaskIdText(single ? name : bad, await svc.sessionTaskIds(sessionId)));
+    const first = (await svc.missing(uniqueIds(ids as string[])))[0];
+    if (first !== undefined) throw new Error(unknownTaskIdText(where(ids.indexOf(first)), await svc.sessionTaskIds(sessionId)));
   };
   const respond = async (fn: () => Promise<string>) => {
     try { return result(await fn()); }
@@ -258,26 +284,36 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   });
   pi.registerTool({
     name: 'subzero_await', label: 'Await subzero tasks',
-    description: 'Collect task results. Waits until every named task has a result; a message the user types ends the wait and the children keep running.',
+    description: AWAIT_DESCRIPTION,
     parameters: Type.Object({
       tasks: Type.Array(Type.String()),
+      wait_for: Type.Optional(Type.String({ enum: ['all', 'any'], description: WAIT_FOR_DESCRIPTION })),
     }),
     async execute(_id, args, signal, _update, ctx) {
       return respond(async () => {
+        if (args.wait_for !== undefined && args.wait_for !== 'all' && args.wait_for !== 'any') throw new Error('wait_for must be "all" or "any"');
         if (args.tasks.length === 0) throw new Error('await needs at least one task id');
         const svc = getService();
+        await checkTaskIds(svc, 'tasks', args.tasks);
+        const ids = uniqueIds(args.tasks);
+        const any = args.wait_for === 'any';
         const abort = () => void stopSession(svc, ctx);
         if (signal?.aborted) abort();
         else signal?.addEventListener('abort', abort, { once: true });
         const typing = startWait();
         let returned!: () => void;
         const call = new Promise<void>((resolve) => (returned = resolve));
-        for (const id of args.tasks) awaiting.set(id, (awaiting.get(id) ?? new Set()).add(call));
+        for (const id of ids) awaiting.set(id, (awaiting.get(id) ?? new Set()).add(call));
         try {
-          const replies = await Promise.all(args.tasks.map((id) => svc.waitFor(id, undefined, { until: typing.until })));
+          let replies: CollectReply[];
+          let idle = false;
+          if (any) ({ replies, idle } = await svc.waitAny(ids, { until: typing.until }));
+          else replies = await Promise.all(ids.map((id) => svc.waitFor(id, undefined, { until: typing.until })));
           let text = replies.map(describe).join('\n\n');
-          if (typing.ended()) {
-            text += `\n\n${TYPED_NOTE}`;
+          if (any) text = `${idle ? IDLE_ANY_NOTE : anyHeadline(replies)}\n\n${text}`;
+          if (typing.ended()) text += `\n\n${TYPED_NOTE}`;
+          // A task that is still running reports by completion notice: after a typed message, and after an any wait that returned early.
+          if (typing.ended() || (any && !idle)) {
             for (const reply of replies) {
               const pending = pendingOf(reply);
               if (pending !== undefined) {
@@ -290,7 +326,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         } finally {
           signal?.removeEventListener('abort', abort);
           typing.done();
-          for (const id of args.tasks) {
+          for (const id of ids) {
             const calls = awaiting.get(id);
             calls?.delete(call);
             if (calls?.size === 0) awaiting.delete(id);
@@ -311,6 +347,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     async execute(_id, args, signal, _update, ctx) {
       return respond(async () => {
         const svc = getService();
+        await checkTaskIds(svc, 'task', [args.task], true);
         const priority = parsePriority(args.priority);
         if ('error' in priority) throw new Error(priority.error);
         const forced = ctx.mode === 'print' || ctx.mode === 'json';
@@ -346,7 +383,11 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     parameters: Type.Object({ task: Type.Optional(Type.String()) }),
     async execute(_id, args) {
       return respond(async () => {
-        if (args.task) return describe(await getService().collect(args.task));
+        if (args.task) {
+          const svc = getService();
+          await checkTaskIds(svc, 'task', [args.task], true);
+          return describe(await svc.collect(args.task));
+        }
         const tasks = await getService().list(sessionId);
         return formatSessionListing(tasks);
       });
@@ -365,7 +406,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
           const cancelled = await stopSession(svc, ctx);
           return `${cancelled.count} tasks cancelled${cancelWarnings(cancelled.warnings)}`;
         }
-        if (typeof args.task !== 'string' || !isTaskId(args.task)) throw new Error(`"${args.task}" is not a task id`);
+        if (typeof args.task !== 'string' || !isTaskId(args.task)) throw new Error(invalidTaskIdText('task'));
         const wasLive = (await svc.listLiveSession(sessionId)).some((task) => task.taskId === args.task);
         const reply = await svc.cancel(args.task);
         if (wasLive && reply.kind === 'result' && reply.result.status === 'cancelled' && !session.closed) {
@@ -381,7 +422,9 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     parameters: Type.Object({ task: Type.String(), force: Type.Optional(Type.Boolean()) }),
     async execute(_id, args) {
       return respond(async () => {
-        const reply = await getService().discard({ taskId: args.task, ...(args.force === true ? { force: true } : {}), parentSessionId: sessionId });
+        const svc = getService();
+        await checkTaskIds(svc, 'task', [args.task], true);
+        const reply = await svc.discard({ taskId: args.task, ...(args.force === true ? { force: true } : {}), parentSessionId: sessionId });
         if (reply.kind === 'refused') throw new Error(describeDiscardReply(reply));
         return describeDiscardReply(reply);
       });

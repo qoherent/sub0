@@ -3,6 +3,7 @@ import path from 'node:path';
 import { validateToolArguments, type ToolCall } from '@earendil-works/pi-ai';
 import { describe, expect, it, vi } from 'vitest';
 import { registerPiExtension } from '../../src/pi-parent/extension.js';
+import { invalidTaskIdText } from '../../src/service/status-text.js';
 import { DelegationService } from '../../src/service/delegation-service.js';
 import { unavailableUsage, type ChildPort } from '../../src/core/types.js';
 import { commitAll, git } from '../workspace/helpers.js';
@@ -56,12 +57,15 @@ describe('pi extension', () => {
     expect(fields.async.description).toMatch(/background by default.*false to wait/);
     expect(fields.worktree.description).toMatch(/HEAD without uncommitted changes.*false uses the shared project root/);
     const awaitTool = fake.tools.get('subzero_await')!;
-    expect(Object.keys((awaitTool.parameters as any).properties)).toEqual(['tasks']);
-    expect(awaitTool.description).not.toMatch(/\d+ seconds/);
+    expect(Object.keys((awaitTool.parameters as any).properties)).toEqual(['tasks', 'wait_for']);
+    expect(awaitTool.description).not.toMatch(/\d+ seconds|timeout/);
+    expect(awaitTool.description).toMatch(/"all".*"any"/);
     const validateAwait = (args: any) => validateToolArguments(awaitTool, { type: 'toolCall', id: 'await', name: awaitTool.name, arguments: args });
     expect(() => validateAwait({ tasks: ['sz-aaaaaa'] })).not.toThrow();
+    expect(() => validateAwait({ tasks: ['sz-aaaaaa'], wait_for: 'any' })).not.toThrow();
     // A parent that still sends the old argument is not refused.
-    expect(() => validateAwait({ tasks: ['sz-aaaaaa'] })).not.toThrow();
+    expect(() => validateAwait({ tasks: ['sz-aaaaaa'], timeout_s: 0 })).not.toThrow();
+    expect(() => validateAwait({ tasks: ['sz-aaaaaa'], wait_for: 'sometimes' })).toThrow();
     expect(() => validateAwait({})).toThrow(/tasks/);
     const reply = await subagent.execute('call', { task: 'review', model: 'cheapest capable' }, undefined, undefined, fake.context as any);
     expect(reply.content[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/task: sz-/) });
@@ -566,6 +570,194 @@ describe('pi subzero_continue and early end of a wait', () => {
     const text = textOf(await pending);
     expect(text).toMatch(/status: completed/);
     expect(text).toMatch(/late result/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  async function three() {
+    const { runs, fake, run } = await session();
+    const ids = (await Promise.all(['one', 'two', 'three'].map((task) => run('subagent', { task })))).map((reply) => idOf(textOf(reply)));
+    await until(() => runs.length === 3);
+    for (const r of runs) r.emit({ kind: 'prompt_sent' });
+    return { runs, fake, run, ids };
+  }
+
+  it('covers AE1: wait_for any returns the first result at once, lists the others by status and cancels nothing', async () => {
+    const { runs, fake, run, ids } = await three();
+    let returned = false;
+    const pending = run('subzero_await', { tasks: ids, wait_for: 'any' }).then((reply) => { returned = true; return reply; });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(returned).toBe(false);
+    runs[1]!.settle({ lastAssistantText: 'quick one' });
+    const text = textOf(await pending);
+    expect(text).toMatch(/^any: 1 of 3 named tasks have a result; 2 still running and will report by completion notice/);
+    expect(text).toContain('quick one');
+    expect(text.match(/status: running|running/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(runs.map((r) => r.cancelled)).toEqual([false, false, false]);
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE2: wait_for any returns every settled uncollected result at once', async () => {
+    const { runs, fake, run, ids } = await three();
+    runs[0]!.settle({ lastAssistantText: 'zero done' });
+    runs[2]!.settle({ lastAssistantText: 'two done' });
+    await until(() => completions(fake).length === 2);
+    const text = textOf(await run('subzero_await', { tasks: ids, wait_for: 'any' }));
+    expect(text).toMatch(/^any: 2 of 3 named tasks have a result/);
+    expect(text).toContain('zero done');
+    expect(text).toContain('two done');
+    runs[1]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE3: wait_for any over tasks that were all collected returns their status lines at once, not as an error', async () => {
+    const { runs, fake, run, ids } = await three();
+    for (const r of runs) r.settle({ lastAssistantText: 'finished' });
+    const first = await run('subzero_await', { tasks: ids });
+    expect(textOf(first)).toContain('finished');
+    const reply = await run('subzero_await', { tasks: ids, wait_for: 'any' });
+    expect(reply).not.toHaveProperty('isError');
+    expect(textOf(reply)).toMatch(/^note: no named task can produce a new result/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE10: wait_for all, and no wait_for, wait until every task settles', async () => {
+    for (const extra of [{ wait_for: 'all' }, {}]) {
+      const { runs, fake, run, ids } = await three();
+      let returned = false;
+      const pending = run('subzero_await', { tasks: ids, ...extra }).then((reply) => { returned = true; return reply; });
+      runs[0]!.settle({ lastAssistantText: 'a' });
+      runs[1]!.settle({ lastAssistantText: 'b' });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect(returned).toBe(false);
+      runs[2]!.settle({ lastAssistantText: 'c' });
+      const text = textOf(await pending);
+      expect(text).not.toMatch(/^any:/);
+      expect(text).toMatch(/a[\s\S]*b[\s\S]*c/);
+      await fake.emit('session_shutdown', { reason: 'quit' });
+    }
+  });
+
+  it('covers AE5: a typed message ends a wait_for any wait, cancels nothing, and each loser later sends one notice', async () => {
+    const { runs, fake, run, ids } = await three();
+    const pending = run('subzero_await', { tasks: ids, wait_for: 'any' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await fake.emit('input', STEER);
+    const text = textOf(await pending);
+    expect(text).toMatch(/running/);
+    expect(text).toMatch(/you sent a message, so this call stopped waiting/);
+    expect(runs.map((r) => r.cancelled)).toEqual([false, false, false]);
+    for (const r of runs) r.settle();
+    await until(() => completions(fake).length >= 3);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    for (const id of ids) expect(completions(fake).filter((notice) => notice.startsWith(`task ${id} `))).toHaveLength(1);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE4: a loser of a wait_for any wait sends one notice when it settles, and a later await returns its result once', async () => {
+    const { runs, fake, run, ids } = await three();
+    const pending = run('subzero_await', { tasks: ids, wait_for: 'any' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    runs[0]!.settle({ lastAssistantText: 'winner' });
+    await pending;
+    runs[1]!.settle({ lastAssistantText: 'loser' });
+    await until(() => completions(fake).length === 1);
+    expect(completions(fake)[0]).toContain(ids[1]);
+    const later = textOf(await run('subzero_await', { tasks: [ids[1]!] }));
+    expect(later).toContain('loser');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(completions(fake).filter((notice) => notice.startsWith(`task ${ids[1]} `))).toHaveLength(1);
+    runs[2]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('rejects a wait_for that is neither all nor any, and waits for nothing', async () => {
+    const { runs, fake, run, ids } = await three();
+    expect(await run('subzero_await', { tasks: ids, wait_for: 'sometimes' })).toMatchObject({ isError: true });
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE6 and AE7: a malformed id fails the whole call, names its position, repeats nothing and leaves tasks uncollected', async () => {
+    const { runs, fake, run, ids } = await three();
+    const garbage = 'Status: timeout while waiting for the child. '.repeat(6);
+    const alone = await run('subzero_await', { tasks: [garbage] });
+    expect(alone).toMatchObject({ isError: true });
+    expect(textOf(alone)).toContain('invalid task id at tasks[0]');
+    expect(textOf(alone)).not.toContain('Status');
+    for (const id of ids) expect(textOf(alone)).toContain(id);
+    const mixed = await run('subzero_await', { tasks: [ids[0], 'garbage'], wait_for: 'any' });
+    expect(mixed).toMatchObject({ isError: true });
+    expect(textOf(mixed)).toContain('invalid task id at tasks[1]');
+    expect(textOf(mixed)).not.toContain('garbage');
+    runs[0]!.settle({ lastAssistantText: 'zero' });
+    await until(() => completions(fake).length === 1);
+    expect(await run('subzero_await', { tasks: [ids[0]] })).toMatchObject({ content: [{ text: expect.stringContaining('zero') }] });
+    runs[1]!.settle(); runs[2]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE8: an id that no task has fails with the session list, and a task of another session is still returned', async () => {
+    const root = makeProject(TIERED_YAML);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    const svc = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => svc);
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    const mine = idOf(textOf(await run('subagent', { task: 'mine' })));
+    const theirs = await svc.delegate({ briefText: 'theirs', parentSessionId: 'an-earlier-session' }, { wait: false });
+    if (theirs.kind === 'result') throw new Error('expected live task');
+    await until(() => runs.length === 2);
+    const unknown = await run('subzero_await', { tasks: ['sz-aaaaaa'] });
+    expect(unknown).toMatchObject({ isError: true });
+    expect(textOf(unknown)).toContain('unknown task id at tasks[0]; no task has that id');
+    expect(textOf(unknown)).toContain(mine);
+    expect(textOf(unknown)).not.toContain(theirs.taskId);
+    runs[1]!.settle({ lastAssistantText: 'from before' });
+    expect(textOf(await run('subzero_await', { tasks: [theirs.taskId] }))).toContain('from before');
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('subzero_continue, subzero_discard and subzero_tasks check the id before they act, and an empty task still lists', async () => {
+    const { runs, fake, run, ids } = await three();
+    for (const name of ['subzero_continue', 'subzero_discard', 'subzero_tasks']) {
+      for (const [bad, expected] of [['nonsense value', /invalid task id at task;/], ['sz-aaaaaa', /unknown task id at task;/]] as const) {
+        const reply = await run(name, { task: bad, message: 'more' });
+        expect(reply).toMatchObject({ isError: true });
+        expect(textOf(reply)).toMatch(expected);
+        expect(textOf(reply)).not.toContain(bad);
+        expect(textOf(reply)).toContain(ids[0]!);
+      }
+    }
+    expect(runs).toHaveLength(3);
+    expect(runs.every((r) => r.steers.length === 0)).toBe(true);
+    const listing = await run('subzero_tasks', { task: '' });
+    expect(listing).not.toHaveProperty('isError');
+    for (const id of ids) expect(textOf(listing)).toContain(id);
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('subzero_cancel reports a malformed id in the shared words, without the value and without a list', async () => {
+    const { runs, fake, run } = await three();
+    for (const bad of ['', null, 'x']) {
+      const reply = await run('subzero_cancel', { task: bad });
+      expect(reply).toMatchObject({ isError: true });
+      expect(textOf(reply)).toBe(invalidTaskIdText('task'));
+    }
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('shows at most 20 session ids in an id error and counts the rest', async () => {
+    const { runs, fake, run } = await session(undefined, TIERED_YAML.replace(/^  parallel:\n(?:    .*\n)+/m, ''));
+    for (let i = 0; i < 22; i++) await run('subagent', { task: `t${i}` });
+    await until(() => runs.length === 22);
+    const reply = await run('subzero_await', { tasks: ['sz-aaaaaa'] });
+    expect(textOf(reply)).toMatch(/, and 2 more$/);
+    for (const r of runs) r.settle();
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 
