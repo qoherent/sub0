@@ -227,7 +227,9 @@ component ClaudeMcpServer {
 
     On a delegate call, map its tier text and its agent name through
     AgentConfig:
-    an agent alias names the general agent, an empty tier text keeps the
+    the agent alias delegate and the empty agent name name no agent, so that
+    the general agent runs a call that names none when the project does not
+    require an agent, an explicit general reaches the service as general, an empty tier text keeps the
     agent's
     own tier or the medium tier, and an unmatched tier text or a model tier
     that
@@ -316,6 +318,12 @@ component ClaudeMcpServer {
     the pass-back. A project whose agent file is missing and whose global file
     holds a medium tier delegates like any other.
 
+    When the agent file holds a require-agent switch that is true, a delegation
+    that names no agent, or names an agent that the agent file does not define,
+    must return the agent required error as a *tool error* that lists the
+    agents that the agent file defines, with no task made and with no
+    pass-back. The description of the delegate tool then does not say that a
+    call with no agent runs the general agent.
     An error of the driver registry for a child host with no registered
     child driver is
     returned like a tier error, and a tier error must be returned as a
@@ -464,8 +472,10 @@ component ClaudeMcpServer {
     builder has the workspace worktree, shows a line for each in the delegate
     description and marks builder. With only the starter entries the
     description names no agent. An agent added to the agent file shows at the
-    next listing.
-
+    next listing. With a require-agent switch that is true the description does
+    not say that a call with no agent runs the general agent, and a delegate
+    call with no agent returns the agent required error as a tool error with no
+    pass-back.
     A delegate call that waits for a final message of 20,000 characters
     returns it whole, and the tasks tool and the await tool return it whole.
 

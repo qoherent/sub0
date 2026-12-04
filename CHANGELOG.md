@@ -131,6 +131,17 @@
   background unless the call sets `wait: true`, as `subagent` and
   `subzero_continue` already do on pi. A non-interactive or unidentified
   session still always waits.
+- A project can require a named agent: `require_agent: true` in the project
+  agent file refuses a delegation with no agent, `general` or `fallback` that the
+  file does not declare, and an unknown name, on pi, Claude Code and `subzero run`
+  (decision 71). Claude Code's generic routing is then off and the session-start
+  text says so. The `agent` parameter text no longer says an omitted agent runs
+  `general`; that sentence moved to the tool description.
+- A delegation that matches a queued or running task of the same session starts
+  nothing and returns that task with a notice. pi's `subagent` takes an optional
+  `key` (1 to 64 characters) that is compared alone; without one the agent,
+  model, workspace, base and brief must all match. Distinct keys start distinct
+  tasks.
 
 ## 0.1.0-preview.1
 

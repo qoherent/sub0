@@ -72,7 +72,7 @@ agents:
       medium: { thinking: high }
 ```
 
-The top-level keys are `enabled`, `skills`, `models`, `routing` and `agents`.
+The top-level keys are `enabled`, `require_agent`, `skills`, `models`, `routing` and `agents`.
 `models` holds `tiers` and `parallel`. A file that still holds an `endpoints`
 key fails to load; see [`endpoints:` is a load error](#endpoints-is-a-load-error).
 After merging with the global file, the configuration must contain
@@ -207,7 +207,33 @@ gets the built-in one.
 Runs a request whose agent name is not configured. Its reply starts with a
 notice that the named agent is not configured and lists the configured ones.
 A project that does not define `fallback` gets the built-in one, which is
-read-only, so a mistyped name cannot write files or run commands.
+read-only, so a mistyped name cannot write files or run commands. With
+[`require_agent: true`](#require_agent) a name that is not configured is refused
+instead.
+
+### `require_agent`
+
+```yaml
+require_agent: true
+```
+
+Optional, `true` or `false`, and `false` when absent. With `true`, every
+delegation must name an agent that this file defines: a call with no agent, a name
+that is not configured, and `general` or `fallback` unless this file declares them
+under `agents:` (the built-in ones do not count) are refused with an error that
+lists the named agents, and no task is made. The rule holds on pi, on Claude Code
+and for `subzero run`. `delegate` and the empty string count as no agent.
+
+- **Only the project file** holds it. The global file refuses it like any key it
+  does not hold.
+- **A named agent is required.** `require_agent: true` in a file with no agent
+  beyond `general` and `fallback` fails to load. Guided `init` does the same, so
+  add a named agent by hand first.
+- **Claude Code's generic routing is off.** The hook lets every Agent spawn
+  through, and the session-start text says routing is off because the project
+  requires a named agent. `delegate` with an agent still works.
+- **The tool descriptions** no longer say that a call with no agent runs
+  `general`.
 
 ### Resolving an agent to a model
 
@@ -459,7 +485,8 @@ Both are optional, and any other key is an error. How routing uses the tiers:
   `large` is "session model". At session start Claude is told which of these
   words go to subzero: the ones whose tier is configured and routable. No
   routable word means no text.
-- **The hook.** A generic Agent spawn is denied, with an instruction to call
+- **The hook.** With [`require_agent: true`](#require_agent) the hook allows every
+  spawn and routing is off. Otherwise a generic Agent spawn is denied, with an instruction to call
   `delegate`, when the tier its model maps to is configured: `haiku` is
   `small`, `sonnet` is `medium`, no model is `large`, and `opus` and `fable`
   never map. Spawns with `isolation`, forks (`subagent_type: "fork"`) and named
@@ -931,6 +958,10 @@ These appear in design.md but are not read by this preview. The global file
 | `subzero is switched off for this project` | The project file says `enabled: false`. Remove it to turn subzero on here. |
 | `the medium tier is required in models.tiers` | The file has no `medium` tier. Add one, or run `init`. |
 | `agent "<name>": description is required` | A named agent has no description. |
+| `require_agent is true, but this project defines no named agent` | `require_agent: true` in a file whose only agents are `general` and `fallback`. Add a named agent, or remove the key. |
+| `this project requires a named agent` / `agent "<name>" is not an agent this project defines` | A call named no agent, or one the project file does not define, under `require_agent: true`. The message lists the named agents; pass one of them. |
+| `no new task started: <id> is already running` | A call matched a queued or running task of the same session, by `key` (pi's `subagent`) or as an identical call, so it started nothing and returned that task. Cancel it first to replace it, or pass a different `key` to start another. |
+| `require_agent must be true or false` | The key is not a boolean. |
 | `<agent>: <key> cannot be set on an agent` | `host`, `model` or `thinking` is on an agent. Move it to a tier. |
 | `<agent>: unknown key "<key>"` | A key this preview does not read. See [Not supported yet](#not-supported-yet). |
 | `<agent>: timeout must be a positive number of seconds` | A configured `timeout` must be positive; omit it for no execution timeout. |

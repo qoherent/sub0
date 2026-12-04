@@ -179,7 +179,10 @@ component PiExtension {
     the agents. The flow ends there.
 
     The subagent tool describes its brief text, workspace override, base and
-    async default, including the forced wait in print and JSON modes. Its agent list
+    async default, a key that names the task so that a repeat call while it
+    runs returns that task and distinct keys start distinct tasks, a default
+    agent only when the agent file does not hold a require-agent switch that is
+    true, including the forced wait in print and JSON modes. Its agent list
     text names worktree as the field that overrides the marked workspace.
 
     The subzero tools reject an invalid supplied task id for subzero_cancel
@@ -193,8 +196,11 @@ component PiExtension {
     management field, such as action or a workflow field, with a message that
     points
     to the subzero tools, which ends the flow. Map its agent name through
-    AgentConfig, so that an agent alias names the general agent, and map its
-    tier text to a model tier. An unmatched tier text is treated as no tier text,
+    AgentConfig, so that the agent alias delegate and the empty agent name name
+    no agent, and map its tier text to a model tier. Refuse an optional key
+    that is not 1 to 64 characters of letters, digits, underscore, dot, hyphen
+    and colon, with an error that names the limit and not the value, before any
+    task starts, and pass a valid key to the delegation. An unmatched tier text is treated as no tier text,
     and the
     reply says the value was not used. Make a delegation with the brief text,
     the
@@ -415,6 +421,11 @@ component PiExtension {
     names the enabled switch and does not say to run subzero init. With a
     medium tier in the global file and no agent
     file, the same call runs the general agent on the medium tier.
+
+    With a require-agent switch that is true in the agent file, a subagent tool
+    call with no agent, or with an agent that the agent file does not define,
+    returns the agent required error as an error result that lists the agents
+    that the agent file defines, and starts no task.
 
     With the medium tier configured, a subagent tool call with no model runs on
     the

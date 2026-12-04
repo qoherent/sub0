@@ -36,8 +36,12 @@ component Cli {
     the arguments, with no parent session id, wait
     for
     it
-    and print the result. When no agent name is given or the agent name is
-    general, the general agent runs. When the agent name is a name other than
+    and print the result. Unless the agent file holds a require-agent switch
+    that is true, when no agent name is given or the agent name is
+    general, the general agent runs. With that switch true, a run with no agent
+    name, or with a name that the agent file does not define, is refused with
+    the agent required error on stderr and a non-zero exit, and no task is made.
+    When the agent name is a name other than
     general that the
     agent entries of the merged configuration do not hold, a built-in agent
     included, runs the fallback agent and the printed result
@@ -191,7 +195,8 @@ component Cli {
 
     Subzero run with an unknown agent name runs the fallback agent, a built-in
     one when the agent file holds none. Subzero run with
-    no agent name runs the general agent. Subzero init with the child host pi,
+    no agent name runs the general agent, and with a require-agent switch that
+    is true in the agent file it is refused with the agent required error. Subzero init with the child host pi,
     in
     an
     agent file whose medium tier is on the child host claude, prints the error

@@ -697,3 +697,47 @@ These were decided one at a time with the user while planning area C of the `pi-
     - **The other id tools change wording only.** pi's `subzero_cancel` and Claude Code's `tasks` and `cancel` use the same
       shape wording, without the value; they get no list and no existence check. The slash commands keep their messages.
     Plan: [plans/2026-12-04-1729-feat-pi-await-any-and-task-id-hardening-plan.md](plans/2026-12-04-1729-feat-pi-await-any-and-task-id-hardening-plan.md).
+
+71. **A project can require a named agent, and a repeated delegation does not start the same work twice.**
+    This narrows decision 16 (an omitted agent or `general` runs `general`) and decision 19 (`subzero run` may omit the
+    agent) for projects that opt in, and adds duplicate suppression. Decision 66 (`meta` stays opaque) stands, which is why
+    `key` is a separate field. Decisions 69 and 70 hold their numbers; this one is 71.
+    - **The guard is an opt-in project key, `require_agent: true`.** Chosen over on by default whenever a project has named
+      agents, and over a soft notice that still runs `general`: a default would change every existing project and the Claude
+      routing hook, which rely on an omitted agent running `general`. Only the project file can set it (the global file
+      refuses it like any key it does not hold), because the project file defines the agents and a requirement with no
+      agents to require means nothing. `require_agent: true` with no agent beyond `general` and `fallback` is a load error,
+      except in the lenient loads that guided setup uses to repair a file.
+    - **It covers omission, `general`, `fallback` and an unknown name.** Chosen over covering omission only: a typo that
+      silently runs a weaker read-only agent is the same failure. `general` and `fallback` count as defined only when the
+      project file declares them; the built-in ones the loader fills in do not. `delegate` and the empty string count as
+      omitted. The refusal makes no task and lists the named agents.
+    - **One rule everywhere, including `subzero run`.** Chosen over exempting the command line: a second code path for a
+      person who can pass `--agent`. The check sits in the agent chooser of the delegation service, before any base work.
+    - **Claude Code's generic routing is switched off under the guard, and says so.** The hook sends generic spawns with no
+      agent and passes them back to Claude when `delegate` is refused, so the guard would turn routing off with no signal.
+      Chosen over rejecting the combination at load time, and over exempting the hook's call, which would leave `general`
+      open to any model. The hook allows every spawn, the session-start text says routing is off because the project
+      requires a named agent, and a refusal carries no advice to pass the spawn back.
+    - **The agent parameter text becomes neutral for everyone.** The pi schema text is fixed when the tool is registered, so
+      "no agent runs the general agent" moves to the tool description, which is rebuilt per project and leaves it out under
+      the key. Chosen over a per-project parameter description.
+    - **Duplicates are suppressed by a key and by an identical call, with the key first.** A call matches an active task
+      (queued or running) of the same session. With a `key` only the key is compared. Without one, the resolved agent, the
+      model, the workspace, the base commit and the rendered brief must all be the same, and the earliest started task is
+      returned. Chosen over brief matching alone, which would have caught none of the three `a4` spawns of the
+      `q-fleet-egg` swarm (their briefs differed in a few words), and over a key alone, which a weak model omits.
+    - **`key` is a separate field on pi's `subagent` only.** 1 to 64 characters of letters, digits, `_`, `.`, `-` and `:`.
+      It is kept in memory with the task and never written to the task record. Chosen over reading a `meta` value, and over
+      giving Claude Code's `delegate` one: that tool still gets the identical-call match, which lives in the service.
+    - **A repeated key with a different brief returns the existing task.** Chosen over refusing: a retrying model gets a
+      usable answer and not an error it may retry again. The notice names the task, says the brief, files, priority and
+      metadata of the call were not used, and says that cancelling the task first replaces it.
+    - **A suppressed call owns nothing.** It attaches no abort cancel, no event, no queue admission and does not report a
+      task to its front end; a waited one waits on the existing task. A task with a result never suppresses a call, and a
+      settled task reopened by a continuation counts as active while its new turn runs. The lookup, the start and the
+      record are one run with no wait, so two calls made together match each other. A call with no session is never
+      suppressed, and the match looks only at this process.
+    - **Best-of-N needs distinct keys.** A caller that wants the same brief run several times on the same model gets
+      suppression unless it passes distinct keys; the notice says so and the key is the way out.
+    Plan: [plans/2026-12-04-1730-feat-require-agent-guard-and-active-task-dedup-plan.md](plans/2026-12-04-1730-feat-require-agent-guard-and-active-task-dedup-plan.md).

@@ -51,7 +51,9 @@ component DelegationService {
     workspace of a task is the delegation, else the agent definition, else
     shared, decided once when the task is made. A delegation also holds an
     optional *base*, the id of an earlier task or any git ref or commit, which
-    starts the worktree of the task from that commit, and implies a worktree.
+    starts the worktree of the task from that commit, and implies a worktree. A
+    delegation also holds an optional *key*, kept in memory with the task that
+    it starts and never written to the task record.
     A *discard* is the request of a
     front end to remove the worktree and the task branch of a task, with a task
     id, an optional *force* and the optional parent session id of its caller.
@@ -226,7 +228,11 @@ component DelegationService {
     tools of the child driver of the child host of the medium tier, which
     fill each built-in agent. When the load fails, return the load error to
     the caller, or the off error when the project is off, and end the flow
-    with no task made. First choose the agent. When the delegation names no agent
+    with no task made. First choose the agent. When the agent file holds a require-agent switch
+    that is true, refuse the delegation with the agent required error when it
+    names no agent, or names an agent that the agent file does not define, a
+    built-in agent that the load filled in not counting, and end the flow with
+    no task made. Otherwise, when the delegation names no agent
     or
     names the agent
     general, take the general agent. When it names another agent, look up that
@@ -265,7 +271,23 @@ component DelegationService {
     the
     driver registry is asked, and no task is made.
     Otherwise render the files, the expected output and the reply budget after
-    the brief text into one brief, start the task in TaskCore with that
+    the brief text into one brief. Then, when the delegation has a non-empty
+    parent session id, look among the tasks of that parent session whose latest
+    turn is Pending or Live for an *active match*, after the base of the
+    delegation is resolved and with no wait between this lookup and the start of
+    the task, so that two calls made together match each other. When the
+    delegation holds a key, the match is the earliest started such task that
+    was started with the same key, and nothing else is compared. Otherwise it is
+    the earliest started such task whose agent name, model, workspace, base
+    commit and rendered brief are all the same. A task with a result never
+    matches, and a settled task that a continuation reopened matches while its
+    new turn runs. On a match start nothing and return the reply of the existing
+    task, or wait for its result when the caller waits, with a notice that
+    names the task and says that it is queued or running, how it matched, that
+    the brief, files, priority and task meta of this call were not used and that
+    cancelling the task first replaces it. That call adds no cancel on abort, no
+    event offer and no queue admission, and reports no task to its caller.
+    Otherwise start the task in TaskCore with that
     agent definition, that brief, that child port, a source of the child host
     options for that child host, which reads the global file each time a child
     run of the task starts, and the parent session id,
@@ -570,6 +592,10 @@ component DelegationService {
     enqueue time and never with a start time, and the time it waits must not
     count toward its timeout.
 
+    A call that matched an active task must own nothing: aborting its signal
+    must not cancel the existing task. A delegation with no parent session id
+    must never be matched.
+
     Continuations of one task must run one at a time through its
     continuation queue, so that two continuations of a settled task open
     exactly one turn and the second steers or holds into it. An until signal
@@ -625,6 +651,25 @@ component DelegationService {
 
     A delegation while the agent file is malformed returns the load error and
     writes no task record.
+
+    With a require-agent switch that is true and the named agents builder,
+    explorer and critic, a delegation with no agent, one that names general or
+    fallback that the agent file does not define, and one that names buidler are
+    each refused with the agent required error that lists the three, and make no
+    task. A delegation that names builder runs it. With the switch absent the
+    delegation with no agent runs the general agent with no notice.
+
+    Two delegations of one session with the key a4, the second with another
+    brief, made while the first runs, start one task, and the reply of the second
+    names it and says that it was matched on the key. Two delegations of one
+    session with the same agent, model, workspace, base and brief and no key
+    start one task, and a different model starts a second. Two with the same
+    brief and different keys start two tasks. After the first task settles,
+    fails or is cancelled the same delegation starts a new task, and two
+    delegations with no parent session id start two tasks. Two identical
+    delegations started together by one Promise.all start one task and both
+    replies name it. Aborting the signal of a waited delegation that matched
+    leaves the existing task running.
 
     Two delegations to agents on one model whose parallel limit is 1, through
     two model tiers that both name it, start two child runs. The second stays

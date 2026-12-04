@@ -38,7 +38,10 @@ component AgentConfig {
     value holds a *removal entry*, which takes it out of the merged
     configuration.
     The agent file may hold an *enabled switch*, and an agent file whose enabled
-    switch is false switches subzero off for its project.
+    switch is false switches subzero off for its project. The agent file may
+    also hold a *require-agent switch*, which is false when absent. A project
+    whose agent file holds a require-agent switch that is true requires every
+    delegation to name an agent that the agent file defines.
 
     The models map holds a *tiers map* and a *parallel map*. The tiers map
     gives each *model tier* by name a
@@ -189,7 +192,7 @@ component AgentConfig {
     against the *agent-file schema*, which consists only of the validation rules in
     this
     AgentConfig contract, merge the two layers by name, fill each default
-    agent, and validate the merged configuration: every model tier, every agent
+    agent, which marks that entry as a built-in agent, and validate the merged configuration: every model tier, every agent
     entry,
     the general agent, the fallback agent and the medium tier included, and every
     tier override. Resolve each skill folder relative to the directory of the
@@ -199,7 +202,12 @@ component AgentConfig {
     as the global layer, and the
     agent file layer is then empty, as if the agent file were missing, so
     that its enabled switch is not read and a key meant only for the agent
-    file is a global file error. The flow returns each agent entry, each
+    file is a global file error. The require-agent switch is read from the agent
+    file layer only. When it is true and the agent file defines no agent entry
+    other than general and fallback, the load fails with a load error that names
+    the switch, says that the project defines no named agent and names the agent
+    file, except in the lenient loads that guided setup uses to repair a file.
+    The flow returns each agent entry, each
     model tier, the child host options and the names of each routable tier to its
     caller, or stops with the off error when
     the agent file is missing and the merged configuration holds no medium tier,
@@ -322,7 +330,8 @@ component AgentConfig {
     The global file must be rejected with a load error that names the global
     file and the key when it holds anything other than a models map with a
     tiers map and a parallel map, the routing block or the child host options,
-    the enabled switch, a skills map and an agents map included. The key
+    the enabled switch, the require-agent switch, a skills map and an agents map
+    included. The key
     hosts must be a map whose every value is a map, and anything else gives a
     load error that names the global file, the key hosts and, for a value that
     is not a map, its child host. The load checks
@@ -689,6 +698,13 @@ component AgentConfig {
 
     List the names of every agent entry of the merged configuration, the
     built-in agents included, so that a caller can report them in an error.
+
+    Provide whether the project requires an agent, which is the require-agent
+    switch of the agent file, so that a caller that builds a description or
+    decides on a spawn reads it from the one place that loads it. Return an
+    *agent required error* that names the agent that was refused, when one was
+    named, and lists every agent entry that the agent file defines, a built-in
+    agent that the load filled in left out, so that a front end can show it.
 
     Return an *unknown agent error* that names the unknown name and every
     configured agent entry when a name is not configured, so that a front end

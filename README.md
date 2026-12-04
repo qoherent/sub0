@@ -274,6 +274,14 @@ that named the agent ran it, with or without a skill, and the child's reply
 followed the skill's format. The agent file is read again on each delegation,
 so a new agent works without restarting Claude Code.
 
+To make sure every delegation runs a named agent, put `require_agent: true` in
+the project's agent file. A call with no agent, `general` or `fallback` (unless
+you declare them) or a misspelled name is then refused with the list of your
+agents, and Claude Code's generic routing is switched off. Separately, a call that
+matches a queued or running task of the same session starts nothing and returns
+that task; on pi, `subagent` takes an optional `key` that says which calls count
+as the same, and distinct keys start distinct tasks.
+
 All agent keys are in the [configuration reference](docs/configuration.md#agents-what-you-can-ask-for-by-name).
 Limits of named agents in this preview:
 
@@ -282,7 +290,7 @@ Limits of named agents in this preview:
   that fits the description but does not name the agent goes to `general` (or
   stays on Claude), even when the description matches it word for word. Listing
   agents for Claude is planned for a later version.
-- **A misspelled name runs `fallback`.** The reply starts with a notice that the
+- **A misspelled name runs `fallback`** unless the file sets `require_agent: true`. The reply starts with a notice that the
   agent is not configured and lists the configured agents. Without a `fallback`
   entry it is an error and no task is made.
 - **A skill missing from the `skills` map fails the whole file to load**, so no

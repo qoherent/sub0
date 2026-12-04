@@ -291,7 +291,7 @@ describe('docs/configuration.md', () => {
   });
 
   it('names every key of a tier, an agent, and the routing block', () => {
-    for (const key of ['host', 'model', 'thinking', 'description', 'tools', 'timeout', 'skills', 'tier', 'tiers', 'hook', 'generic_agents', 'parallel', 'enabled']) {
+    for (const key of ['host', 'model', 'thinking', 'description', 'tools', 'timeout', 'skills', 'tier', 'tiers', 'hook', 'generic_agents', 'parallel', 'enabled', 'require_agent']) {
       expect(DOC, key).toContain(`\`${key}\``);
     }
   });
