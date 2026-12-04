@@ -10,6 +10,7 @@ import {
   getAgent,
   getRouting,
   globalFile,
+  requiresAgent,
   LoadError,
   describedAgents,
   listAgentNames,
@@ -632,7 +633,7 @@ describe('AgentConfig global file', () => {
 
   it('refuses an agents, skills, enabled or unknown key in the global file, naming the file and the key (AE5)', () => {
     const root = projectWith(null);
-    for (const key of ['agents', 'skills', 'enabled', 'colour']) {
+    for (const key of ['agents', 'skills', 'enabled', 'require_agent', 'colour']) {
       const file = withGlobal(`${GLOBAL_TIERS}${key}: {}\n`);
       const err = errorOf(() => load(root));
       expect(err).toBeInstanceOf(LoadError);
@@ -719,6 +720,57 @@ describe('AgentConfig global file', () => {
       expect(err.message).toMatch(/enabled must be true or false/);
       expect(err.message).toContain(projectFile(root));
     }
+  });
+
+  describe('require_agent', () => {
+    const NAMED = '  builder:\n    description: b\n    tools: [read]\n';
+    const text = (value: string, agents: string) => `require_agent: ${value}\nagents:\n${agents}`;
+
+    it('is false when absent and true when the project file sets it with a named agent', () => {
+      withGlobal(GLOBAL_TIERS);
+      expect(load(projectWith(`agents:\n${NAMED}`)).requireAgent).toBe(false);
+      expect(load(projectWith(text('true', NAMED))).requireAgent).toBe(true);
+      expect(load(projectWith(text('false', NAMED))).requireAgent).toBe(false);
+    });
+
+    it('is a load error naming the project file when it is not a boolean', () => {
+      withGlobal(GLOBAL_TIERS);
+      for (const bad of ['"true"', '1', '']) {
+        const root = projectWith(text(bad, NAMED));
+        const err = errorOf(() => load(root));
+        expect(err).toBeInstanceOf(LoadError);
+        expect(err.message).toMatch(/require_agent must be true or false/);
+        expect(err.message).toContain(projectFile(root));
+      }
+    });
+
+    it('is a load error when no agent beyond general and fallback is defined, and only a strict load says so', () => {
+      withGlobal(GLOBAL_TIERS);
+      for (const agents of [`${GENERAL}${FALLBACK}`, GENERAL, '']) {
+        const root = projectWith(`require_agent: true\nagents:\n${agents}`);
+        const err = errorOf(() => load(root));
+        expect(err).toBeInstanceOf(LoadError);
+        expect(err.message).toMatch(/require_agent is true, but this project defines no named agent/);
+        expect(err.message).toContain(projectFile(root));
+        expect(() => buildCatalog(GLOBAL_TIERS, readFileSync(projectFile(root), 'utf8'), { agentFile: projectFile(root), allowMissingStarter: true })).not.toThrow();
+      }
+      const none = projectWith('require_agent: true\n');
+      expect(errorOf(() => load(none)).message).toMatch(/no named agent/);
+    });
+
+    it('marks the built-in agents it fills in and not the ones the project file declares', () => {
+      withGlobal(GLOBAL_TIERS);
+      const own = load(projectWith(text('true', `${NAMED}${GENERAL}`)));
+      expect(own.entries.get('general')).not.toHaveProperty('starter');
+      expect(own.entries.get('builder')).not.toHaveProperty('starter');
+      expect(own.entries.get('fallback')).toMatchObject({ starter: true });
+    });
+
+    it('is read by requiresAgent, false for a project with no file', () => {
+      withGlobal(GLOBAL_TIERS);
+      expect(requiresAgent(projectWith(null))).toBe(false);
+      expect(requiresAgent(projectWith(text('true', NAMED)))).toBe(true);
+    });
   });
 
   it('refuses a removal entry in the global file, naming the file', () => {

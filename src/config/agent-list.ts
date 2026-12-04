@@ -24,6 +24,11 @@ function flatten(text: string): string {
   return text.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim();
 }
 
+/** A name as the lists and the refusals show it: one line, at most `MAX_NAME` characters. */
+export function listName(name: string): string {
+  return cut(flatten(name), MAX_NAME);
+}
+
 /** Keep at most `max` characters, ending in an ellipsis when it cuts; code points, so a pair is never split. */
 function cut(text: string, max: number): string {
   const chars = Array.from(text);
@@ -38,7 +43,7 @@ export function agentListText(agents: readonly ListedAgent[], overrideParameter:
   if (agents.length === 0) return '';
   const shown = agents.slice(0, MAX_LISTED_AGENTS);
   const lines = shown.map((agent) => {
-    const name = cut(flatten(agent.name), MAX_NAME);
+    const name = listName(agent.name);
     const description = cut(flatten(agent.description), MAX_DESCRIPTION);
     const marker = agent.workspace === 'worktree' ? ' (worktree)' : '';
     return description === '' ? `- ${name}${marker}` : `- ${name}${marker}: ${description}`;

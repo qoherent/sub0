@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { isMap, parse as parseYaml, parseDocument, stringify as stringifyYaml, type Document } from 'yaml';
 import { z } from 'zod';
 import type { ChildHostOptions, StarterTools } from '../core/types.js';
-import type { ListedAgent } from './agent-list.js';
+import { listName, MAX_LISTED_AGENTS, type ListedAgent } from './agent-list.js';
 
 export const AGENT_FILE = path.join('.agents', 'subzero.yaml');
 
@@ -54,6 +54,8 @@ export interface AgentEntry {
   name: string;
   /** Absent on `general` and `fallback`. */
   description?: string;
+  /** Set on a `general` or `fallback` the loader filled in, which the project file did not declare. */
+  starter?: true;
   skills: SkillRef[];
   tools: string[];
   /** The names of the named extensions the entry's children load, in order; resolved by the child driver. */
@@ -119,6 +121,8 @@ export interface AgentCatalog {
   entries: Map<string, AgentEntry>;
   tiers: Map<string, ModelTier>;
   routing: RoutingSettings;
+  /** The project file sets `require_agent: true`: a delegation must name an agent the project file defines. */
+  requireAgent: boolean;
   /** The most child runs one process runs at once, by full model id. */
   limits: Map<string, number>;
   /**
@@ -176,6 +180,26 @@ export class MissingDefaultTierError extends LoadError {
   constructor(agentFile?: string) {
     super(`the medium tier is required in models.tiers${RUN_INIT}${agentFile !== undefined ? ` (agent file ${agentFile})` : ''}`);
     this.name = 'MissingDefaultTierError';
+  }
+}
+
+/** A delegation named no agent, or one the project file does not define, in a project that requires one. */
+export class AgentRequiredError extends Error {
+  readonly code = 'agent_required';
+  constructor(
+    /** Undefined when the request named no agent. */
+    readonly agent: string | undefined,
+    /** The agents the project file defines, in file order. */
+    readonly named: string[],
+  ) {
+    const shown = named.slice(0, MAX_LISTED_AGENTS).map(listName);
+    const list = shown.length > 0 ? `${shown.join(', ')}${named.length > shown.length ? ` and ${named.length - shown.length} more` : ''}` : '(none)';
+    super(
+      agent === undefined
+        ? `this project requires a named agent; pass agent as one of: ${list}`
+        : `agent "${listName(agent)}" is not an agent this project defines; this project requires a named agent: ${list}`,
+    );
+    this.name = 'AgentRequiredError';
   }
 }
 
@@ -421,6 +445,7 @@ export function parseCatalog(text: string, agentFile: string, options: ParseOpti
 /** What one file holds, before the two are merged. A null tier or limit removes the inherited one. */
 interface Layer {
   enabled: boolean;
+  requireAgent: boolean;
   tiers: Map<string, ModelTier | null>;
   limits: Map<string, number | null>;
   /** The old `endpoints:` map: endpoint to its limit, null when it is not a number. */
@@ -480,6 +505,10 @@ function build(readGlobal: () => string | null, projectText: string | null, opti
     }
   });
 
+  if (project?.requireAgent === true && options.allowMissingStarter !== true && !Object.keys(project.agents).some((name) => name !== GENERAL_AGENT && name !== FALLBACK_AGENT)) {
+    throw new LoadError(`require_agent is true, but this project defines no named agent beyond ${GENERAL_AGENT} and ${FALLBACK_AGENT}; add a named agent or remove require_agent in ${agentFile}`);
+  }
+
   const legacyEndpoints = legacyLimits(global, globalPath, project, agentFile, tiers, entries);
   if (legacyEndpoints.length > 0 && options.allowLegacyEndpoints !== true) throw legacyEndpointsError(legacyEndpoints, globalPath);
 
@@ -513,6 +542,7 @@ function build(readGlobal: () => string | null, projectText: string | null, opti
     entries,
     tiers,
     routing: { hook: routing.hook ?? true, ...(routing.genericAgents !== undefined ? { genericAgents: routing.genericAgents } : {}) },
+    requireAgent: project?.requireAgent === true,
     limits,
     legacyEndpoints,
     childHostOptions: global?.childHostOptions ?? {},
@@ -576,7 +606,7 @@ function fillBuiltInAgents(entries: Map<string, AgentEntry>, host: string, start
     throw new LoadError(`the child driver of the host "${host}" offers no starter tools, so the built-in ${missing.join(' and ')} agent cannot be filled`);
   }
   for (const name of missing) {
-    entries.set(name, { name, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, extensions: [], overrides: new Map() });
+    entries.set(name, { name, starter: true, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, extensions: [], overrides: new Map() });
   }
 }
 
@@ -604,6 +634,7 @@ function parseLayer(text: string, file: string, kind: 'global' | 'project', opti
     throw new LoadError(`the project file holds a "hosts" key, but child host options are allowed in the global file only (a repo must not load code into your children): ${file}`);
   }
   if (doc.enabled !== undefined && typeof doc.enabled !== 'boolean') throw new LoadError('enabled must be true or false');
+  if ('require_agent' in doc && typeof doc.require_agent !== 'boolean') throw new LoadError('require_agent must be true or false');
   const agentsMap = doc.agents ?? {};
   if (!isRecord(agentsMap)) throw malformed('expected an "agents" map');
   const skillsMap = doc.skills ?? {};
@@ -662,6 +693,7 @@ function parseLayer(text: string, file: string, kind: 'global' | 'project', opti
 
   return {
     enabled: doc.enabled !== false,
+    requireAgent: doc.require_agent === true,
     tiers,
     limits,
     legacyEndpoints,
@@ -926,6 +958,11 @@ export function routableTiers(projectRoot: string, supportedHosts?: string[]): R
 /** The hook switch and generic agent list as the agent file gives them. */
 export function getRouting(projectRoot: string): RoutingSettings {
   return lookup(projectRoot).routing;
+}
+
+/** Whether the project file sets `require_agent: true`. Throws as the other lookups do. */
+export function requiresAgent(projectRoot: string): boolean {
+  return lookup(projectRoot).requireAgent;
 }
 
 export interface StarterSpec {
