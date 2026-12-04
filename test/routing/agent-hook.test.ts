@@ -36,6 +36,25 @@ function setup(yaml: string | undefined, marker = true) {
 
 const spawnOf = (prompt: string, extra: Partial<SpawnInput> = {}): SpawnInput => ({ prompt, description: 'review things', ...extra });
 
+describe('decideAgentSpawn under require_agent', () => {
+  const NAMED = '  helper:\n    description: h\n    tools: [read]\n    timeout: 5\n';
+
+  it('covers AE7: allows a generic spawn that the alias table would deny, and leaves the deny memory empty', () => {
+    const { data, ctx } = setup(`${config(['medium'], 'require_agent: true\n')}${NAMED}`);
+    expect(decideAgentSpawn(spawnOf('do it', { model: 'sonnet', subagent_type: 'general-purpose' }), ctx()).decision).toBe('allow');
+    expect(decideAgentSpawn(spawnOf('do it', { model: 'sonnet', description: 'passback do it' }), ctx()).decision).toBe('allow');
+    expect(existsSync(path.join(data, 'sessions', 'deny'))).toBe(false);
+    // Without the key the same spawn is denied.
+    const plain = setup(`${config(['medium'])}${NAMED}`);
+    expect(decideAgentSpawn(spawnOf('do it', { model: 'sonnet', subagent_type: 'general-purpose' }), plain.ctx()).decision).toBe('deny');
+  });
+
+  it('allows when require_agent is set in a file that does not load', () => {
+    const { ctx } = setup(config(['medium'], 'require_agent: true\n'));
+    expect(decideAgentSpawn(spawnOf('do it', { model: 'sonnet' }), ctx()).decision).toBe('allow');
+  });
+});
+
 describe('decideAgentSpawn', () => {
   it('ignores the task mode an older server wrote into its readiness marker: the deny reason is the same', () => {
     const { root, data, ctx } = setup(config(['medium']));

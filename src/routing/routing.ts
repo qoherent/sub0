@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { AGENT_FILE, globalFile, getRouting, MissingAgentFileError, routableTiers, type RoutableTier } from '../config/agent-config.js';
+import { AGENT_FILE, globalFile, getRouting, MissingAgentFileError, requiresAgent, routableTiers, type RoutableTier } from '../config/agent-config.js';
 import { TIER_WORDS } from '../config/tier-words.js';
 import { liveReadinessMarkers } from '../mcp/parent-session.js';
 import { lockAvailable, lockProgram, withDenyLock } from './deny-lock.js';
@@ -92,13 +92,19 @@ export function buildLockWarning(program: string = lockProgram()): string {
   return `subzero routing is off: the ${program} utility is not installed, and the routing hook needs it to coordinate sessions. Every subagent runs on Claude until ${program} is installed.`;
 }
 
+/** One line telling Claude that routing is off because the project requires a named agent. */
+export function buildRequireAgentNotice(): string {
+  return `subzero routing is off: ${AGENT_FILE} sets require_agent: true, so the project requires a named agent. Every subagent stays on Claude, and delegate takes only an agent that the file defines.`;
+}
+
 /**
  * What SessionStart adds to Claude's context for a project, or undefined for nothing.
  * A project that is off (no medium tier in the merged config, or enabled: false), no
  * project root, no routable tier word and any error other than a load error all add
  * nothing (R13, R18). A project that would route, on a machine without the deny lock's
  * utility, gets the lock warning instead of the routing text, because the hook then
- * allows every spawn through.
+ * allows every spawn through. A project that sets `require_agent` gets a line saying
+ * routing is off, for the same reason.
  */
 export function routingContext(
   projectRoot: string | undefined,
@@ -108,6 +114,7 @@ export function routingContext(
   try {
     const tiers = wordTiers(routableTiers(projectRoot));
     if (tiers.length === 0) return undefined;
+    if (requiresAgent(projectRoot)) return buildRequireAgentNotice();
     return lockReady() ? buildRoutingText(tiers) : buildLockWarning();
   } catch (err) {
     if (err instanceof MissingAgentFileError) return undefined;
@@ -256,6 +263,8 @@ export function decideAgentSpawn(spawn: SpawnInput, ctx: HookContext): HookDecis
     const prompt = spawn.prompt;
     if (typeof prompt !== 'string' || prompt === '' || ctx.sessionId.trim() === '') return ALLOW;
     if (!getRouting(ctx.projectRoot).hook) return ALLOW;
+    // A project that requires a named agent is not routed: every spawn stays on Claude, and no deny memory is read.
+    if (requiresAgent(ctx.projectRoot)) return ALLOW;
     // The hook has no Kernel: every configured tier that a tier word maps to is routable.
     const routable = new Set(wordTiers(routableTiers(ctx.projectRoot)).map((t) => t.tier));
     if (routable.size === 0) return ALLOW;
