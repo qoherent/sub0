@@ -16,6 +16,7 @@ import {
   type RootSources,
   type Workspace,
 } from '../config/agent-config.js';
+import { isTaskId } from '../core/ids.js';
 import { Task, TaskCore, type Turn } from '../core/task-core.js';
 import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result, type TaskMeta, type WorkspaceRecord } from '../core/types.js';
 import { Worktrees } from '../workspace/worktree.js';
@@ -40,6 +41,11 @@ export interface Delegation {
   replyBudgetChars?: number;
   /** Where the child works, which overrides the agent's own setting in either direction; none leaves it to the agent. */
   workspace?: Workspace;
+  /**
+   * Where a worktree task starts instead of the HEAD of the project root: the id of an earlier task, or any git ref or
+   * commit in the project root. It implies a worktree, and the call is refused before any task exists when it cannot be used.
+   */
+  base?: string;
   /** Orders this task among the waiting tasks of its model; none is `normal`. */
   priority?: Priority;
   /** Caller metadata, already checked by the front end; echoed in every settle report of the task, never given to the child. */
@@ -63,6 +69,15 @@ export class EmptyBriefError extends Error {
   constructor() {
     super('the brief is empty; write a self-contained brief for the child');
     this.name = 'EmptyBriefError';
+  }
+}
+
+/** A base that cannot be used: the delegation makes no task. Its message names the field and a well-formed task id, never another caller string. */
+export class BaseRefusedError extends Error {
+  readonly code = 'base_refused';
+  constructor(message: string) {
+    super(message);
+    this.name = 'BaseRefusedError';
   }
 }
 
@@ -186,6 +201,9 @@ interface Connected {
   worktrees: Worktrees;
 }
 
+/** Said before the workspace notice when an agent whose own workspace is shared runs in a worktree because of its base. */
+const BASE_NEEDS_WORKTREE_NOTICE = 'base needs a worktree, so this task runs in one';
+
 /** What a delegate reply says about a worktree task, which cannot yet know whether the root has uncommitted changes. */
 const WORKTREE_NOTICE = 'workspace: worktree; the child starts from the HEAD of the project root without its uncommitted changes';
 
@@ -202,8 +220,14 @@ export function attachDirectoryProblem(taskId: string, workspace: WorkspaceRecor
   return `the working directory of task ${taskId} is missing (${cwd})`;
 }
 
-/** Render the files, the expected output and the reply size after the brief text, into one brief. */
-export function renderBrief(delegation: Pick<Delegation, 'briefText' | 'files' | 'expectedOutput' | 'replyBudgetChars'>): string {
+/** What a reply says about a worktree task that starts from a base: its ref and short commit, or only the commit when the base was a commit. */
+function startsFrom(base: { ref: string; commit: string }): string {
+  const short = base.commit.slice(0, 7);
+  return base.ref === short ? `commit ${short}` : `${base.ref} at commit ${short}`;
+}
+
+/** Render the files, the expected output, the reply size and the start of the workspace after the brief text, into one brief. */
+export function renderBrief(delegation: Pick<Delegation, 'briefText' | 'files' | 'expectedOutput' | 'replyBudgetChars'>, base?: { ref: string; commit: string }): string {
   let brief = delegation.briefText;
   const files = (delegation.files ?? []).filter((f) => f !== '');
   if (files.length > 0) brief += `\n\n## Files\n\n${files.map((f) => `- ${f}`).join('\n')}`;
@@ -214,6 +238,7 @@ export function renderBrief(delegation: Pick<Delegation, 'briefText' | 'files' |
     const size = delegation.replyBudgetChars.toLocaleString('en-US');
     brief += `\n\n## Reply size\n\nKeep your final reply under ${size} characters. It is returned to the parent whole, never cut.`;
   }
+  if (base !== undefined) brief += `\n\n## Workspace\n\nWorkspace starts from ${startsFrom(base)}`;
   return brief;
 }
 
@@ -494,21 +519,31 @@ export class DelegationService {
     const { agent, notice, tier } = this.chooseAgent(projectRoot, delegation);
     const port = this.options.kernel.childPort(agent.host);
 
-    const workspace = delegation.workspace ?? agent.workspace ?? 'shared';
+    if (delegation.base !== undefined && delegation.workspace === 'shared') {
+      throw new BaseRefusedError('base needs a worktree, but the workspace is shared; omit base or use a worktree');
+    }
+    const base = delegation.base !== undefined ? await this.resolveBase(delegation.base) : undefined;
+    const workspace = base !== undefined ? 'worktree' : (delegation.workspace ?? agent.workspace ?? 'shared');
     const task = core.start({
       agent,
       port,
       workspace,
       childHostOptionsSource: this.childHostOptionsSource(agent.host),
       tier,
-      brief: renderBrief(delegation),
+      brief: renderBrief(delegation, base),
+      ...(base !== undefined ? { base } : {}),
       ...(delegation.parentSessionId !== undefined ? { parentSessionId: delegation.parentSessionId } : {}),
       ...(delegation.meta !== undefined ? { meta: delegation.meta } : {}),
     });
     const turn = task.latest;
     this.attachTurn(task, turn, options, agent.parallel, delegation.parentSessionId, delegation.priority ?? DEFAULT_PRIORITY);
 
-    const notices = [notice, workspace === 'worktree' ? WORKTREE_NOTICE : undefined].filter((text): text is string => text !== undefined);
+    const workspaceNotice =
+      base !== undefined
+        ? `workspace: worktree; the child starts from ${startsFrom(base)}, not from the HEAD of the project root`
+        : workspace === 'worktree' ? WORKTREE_NOTICE : undefined;
+    const needsWorktree = base !== undefined && (delegation.workspace ?? agent.workspace ?? 'shared') === 'shared' ? BASE_NEEDS_WORKTREE_NOTICE : undefined;
+    const notices = [notice, needsWorktree, workspaceNotice].filter((text): text is string => text !== undefined);
     const flags = {
       ...(notices.length > 0 ? { notice: notices.join('; ') } : {}),
       ...(delegation.parentSessionId === undefined ? { continuable: false as const } : {}),
@@ -516,6 +551,42 @@ export class DelegationService {
     const withFlags = <T extends DelegateReply>(reply: T): T => ({ ...reply, ...flags });
     if (!options.wait) return withFlags(this.liveReply(task));
     return withFlags(await this.waitTurn(task, turn, options));
+  }
+
+  /**
+   * Resolve the base of a delegation to the ref to show and the commit, once and before any task exists, and refuse
+   * it with a reason of its own when it cannot be used. A task id, `subzero/<id>` or `refs/heads/subzero/<id>` of a task
+   * in this store is checked as that task; any other value is a git ref or commit of the project root, which is not
+   * checked against a running task unless git names it as a task branch.
+   */
+  private async resolveBase(value: string): Promise<{ ref: string; commit: string }> {
+    const { store, worktrees } = await this.connect();
+    store.sweep();
+    const named = /^(?:refs\/heads\/)?subzero\/(.+)$/.exec(value)?.[1] ?? value;
+    let id = isTaskId(named) && (named === value || store.readTask(named) !== null) ? named : undefined;
+    if (id === undefined) {
+      const resolved = await worktrees.resolveBase(value);
+      if (resolved === undefined) throw new BaseRefusedError('base names no commit in this project');
+      if (resolved.taskId === undefined || store.readTask(resolved.taskId) === null) return { ref: resolved.ref, commit: resolved.commit };
+      id = resolved.taskId;
+    }
+    const record = store.readTask(id);
+    if (record === null) throw new BaseRefusedError(`base names task ${id}, which does not exist`);
+    const workspace = record.task?.workspace;
+    if (workspace?.kind !== 'worktree') throw new BaseRefusedError(`base names task ${id}, which has no worktree and so no branch`);
+    if (workspace.discarded === true) throw new BaseRefusedError(`base names task ${id}, whose worktree was discarded`);
+    if (record.status === 'running') {
+      throw new BaseRefusedError(`base names task ${id}, which has not finished (it is queued or running); wait for it to end, then try again`);
+    }
+    if (workspace.removed === true || workspace.path === undefined) {
+      throw new BaseRefusedError(`base names task ${id}, which made no changes, so it has no branch; omit base`);
+    }
+    if (record.status === 'abandoned' || record.result?.workspace === undefined || record.result.workspace.note !== undefined) {
+      throw new BaseRefusedError(`base names task ${id}, whose work was not fully recorded; continue that task to finish it, or discard it`);
+    }
+    const branch = await worktrees.resolveBase(`refs/heads/subzero/${id}`);
+    if (branch === undefined) throw new BaseRefusedError(`base names task ${id}, whose branch is gone`);
+    return { ref: `subzero/${id}`, commit: branch.commit };
   }
 
   /**

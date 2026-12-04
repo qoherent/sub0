@@ -134,7 +134,7 @@ export function describeWorkspace(workspace: WorkspaceRecord | undefined, direct
   if (workspace.removed === true) return 'worktree removed (nothing changed)';
   if (workspace.path === undefined || workspace.branch === undefined) return undefined;
   return directoryExists
-    ? `worktree ${workspace.path} (task branch ${workspace.branch})`
+    ? `worktree ${workspace.path} (task branch ${workspace.branch}${workspace.base !== undefined ? `, base ${workspace.base.ref}` : ''})`
     : `worktree directory is missing (${workspace.path}); check branch ${workspace.branch} for committed work`;
 }
 
@@ -152,7 +152,7 @@ function workspaceLines(workspace: WorkspaceFacts): string[] {
     `workspace: worktree ${workspace.path}`,
     `branch ${workspace.branch}`,
     ...(workspace.commit !== undefined ? [`commit ${workspace.commit}`] : []),
-    `start ${workspace.startCommit}`,
+    `start ${workspace.startCommit}${workspace.base !== undefined ? ` (base ${workspace.base})` : ''}`,
     ...(workspace.changed !== undefined ? [workspace.changed ? 'changed' : 'unchanged'] : []),
   ];
   const lines = [parts.join(' · ')];

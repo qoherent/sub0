@@ -42,6 +42,19 @@ describe('status text', () => {
     expect(describeWorkspace(undefined, false)).toBeUndefined();
   });
 
+  it('R10: a result and a listing name the base ref next to the start commit, and nothing changes without a base', () => {
+    const base = { taskId: 'sz-bbbbbb', agent: 'builder', status: 'completed' as const, summary: 'done' };
+    const facts = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-bbbbbb', startCommit: 'a1b2c3d', commit: 'e4f5a6b', changed: true };
+    expect(formatResult({ ...base, workspace: { ...facts, base: 'subzero/sz-aaaaaa' } })).toContain(
+      'workspace: worktree /wt · branch subzero/sz-bbbbbb · commit e4f5a6b · start a1b2c3d (base subzero/sz-aaaaaa) · changed',
+    );
+    expect(formatResult({ ...base, workspace: facts })).toContain('· start a1b2c3d · changed');
+    const record = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-bbbbbb', startCommit: 'a1', base: { ref: 'feature/x', commit: 'abc' } };
+    expect(describeWorkspace(record, true)).toBe('worktree /wt (task branch subzero/sz-bbbbbb, base feature/x)');
+    expect(describeWorkspace(record, false)).toBe('worktree directory is missing (/wt); check branch subzero/sz-bbbbbb for committed work');
+    expect(describeWorkspace({ ...record, removed: true }, false)).toBe('worktree removed (nothing changed)');
+  });
+
   it('R12 and R17: a listing row and an abandoned task show the worktree, and a discard reply lists its steps or its refusal', () => {
     const row = { taskId: 'sz-aaaaaa', agent: 'builder', status: 'abandoned' as const, createdAt: 'x', enqueuedAt: 'x', updatedAt: 'x', workspace: 'worktree /wt on subzero/sz-aaaaaa' };
     expect(listingStatus(row)).toBe('abandoned · worktree /wt on subzero/sz-aaaaaa');

@@ -2,7 +2,9 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ChildPort } from '../../src/core/types.js';
-import { DelegationService, type DelegateReply } from '../../src/service/delegation-service.js';
+import { BaseRefusedError, DelegationService, type DelegateReply } from '../../src/service/delegation-service.js';
+import { TaskStore } from '../../src/store/task-store.js';
+import { WorkspaceError } from '../../src/workspace/worktree.js';
 import { commitAll, git } from '../workspace/helpers.js';
 import { DEFAULT_YAML, kernelWithPort, makeProject, manualPort, until } from '../helpers.js';
 
@@ -227,5 +229,244 @@ describe('DelegationService workspace', () => {
     const reply = await svc.attachCommand(taskId);
     expect(reply).toMatchObject({ kind: 'error' });
     expect((reply as { message: string }).message).toContain(dir);
+  });
+});
+
+/** The message of the refusal a delegate call with a base ends with, or fails the test when it is not one. */
+async function refusal(svc: DelegationService, base: string, extra: Partial<Parameters<DelegationService['delegate']>[0]> = {}): Promise<string> {
+  try {
+    await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'next', base, ...extra }, { wait: false });
+  } catch (err) {
+    expect(err).toBeInstanceOf(BaseRefusedError);
+    return (err as Error).message;
+  }
+  throw new Error(`expected base ${JSON.stringify(base)} to be refused`);
+}
+
+const wtDir = (root: string, taskId: string) => path.join(root, '.agents', 'subzero', 'worktrees', taskId);
+
+describe('DelegationService base', () => {
+  it('AE1: a task id as the base starts the child on that work, and the brief, the record and the notice say where', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const base = await settledBuilder(root, svc, started, 'first.txt');
+    const tip = git(root, 'rev-parse', `subzero/${base.taskId}`);
+    const reply = liveReply(await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'next', replyBudgetChars: 2000, base: base.taskId }, { wait: false }));
+    await until(() => started.length === 2);
+    const line = `Workspace starts from subzero/${base.taskId} at commit ${tip.slice(0, 7)}`;
+    const record = svc.store.readTask(reply.taskId)!;
+    expect(record.task!.brief.endsWith(`\n\n## Workspace\n\n${line}`)).toBe(true);
+    expect(record.task!.brief).toMatch(/## Reply size[\s\S]*## Workspace/);
+    expect(record.task!.workspace).toMatchObject({ kind: 'worktree', startCommit: tip, base: { ref: `subzero/${base.taskId}`, commit: tip } });
+    expect(started[1]!.request.brief.endsWith(line)).toBe(true);
+    expect((reply as { notice?: string }).notice).toBe(
+      `workspace: worktree; the child starts from subzero/${base.taskId} at commit ${tip.slice(0, 7)}, not from the HEAD of the project root`,
+    );
+    expect(existsSync(path.join(started[1]!.request.workingDirectory!, 'first.txt'))).toBe(true);
+    await svc.shutdown(50);
+  });
+
+  it('AE1: the same with the task branch as the base, a plain branch, a tag and a commit id; a commit id reads without a ref', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const base = await settledBuilder(root, svc, started, 'first.txt', 'other-session');
+    const head = git(root, 'rev-parse', 'HEAD');
+    git(root, 'branch', 'feature/x');
+    git(root, 'tag', 'v1');
+    for (const value of [`subzero/${base.taskId}`, 'feature/x', 'v1', head, 'main']) {
+      const reply = await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'n', base: value, parentSessionId: 'B' }, { wait: false });
+      expect(reply.kind).not.toBe('result');
+    }
+    const byCommit = await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'n', base: head }, { wait: false });
+    expect(byCommit.notice).toBe(`workspace: worktree; the child starts from commit ${head.slice(0, 7)}, not from the HEAD of the project root`);
+    const brief = svc.store.readTask((byCommit as { taskId: string }).taskId)!.task!.brief;
+    expect(brief.endsWith(`## Workspace\n\nWorkspace starts from commit ${head.slice(0, 7)}`)).toBe(true);
+    await svc.shutdown(50);
+  });
+
+  it('AE2: a base with an explicit shared workspace is refused and makes no task; a shared-default agent runs in a worktree and says so', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    expect(await refusal(svc, 'main', { workspace: 'shared' })).toBe('base needs a worktree, but the workspace is shared; omit base or use a worktree');
+    expect(svc.store.list()).toEqual([]);
+    const reply = await svc.delegate({ agent: 'free', briefText: 'c', base: 'main' }, { wait: false });
+    expect(reply.notice).toMatch(/^base needs a worktree, so this task runs in one; workspace: worktree; the child starts from main at commit [0-9a-f]{7}, not from the HEAD of the project root$/);
+    await until(() => started.length === 1);
+    expect(svc.store.readTask((reply as { taskId: string }).taskId)!.task!.workspace?.kind).toBe('worktree');
+    await svc.shutdown(50);
+  });
+
+  it('AE3: a task that waits in the queue starts from the commit the base had when the call was made', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    git(root, 'branch', 'feature/x');
+    const old = git(root, 'rev-parse', 'feature/x');
+    const first = liveReply(await svc.delegate({ agent: 'builder', briefText: 'hold the slot' }, { wait: false }));
+    await until(() => started.length === 1);
+    const queued = await svc.delegate({ agent: 'builder', briefText: 'queued', base: 'feature/x' }, { wait: false });
+    expect(queued.kind).toBe('queued');
+    git(root, 'checkout', '-q', 'feature/x');
+    writeFileSync(path.join(root, 'later.txt'), 'later\n');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'later');
+    git(root, 'checkout', '-q', 'main');
+    expect(git(root, 'rev-parse', 'feature/x')).not.toBe(old);
+    started[0]!.settle();
+    await svc.waitFor(first.taskId, 5000);
+    await until(() => started.length === 2);
+    const taskId = (queued as { taskId: string }).taskId;
+    expect(svc.store.readTask(taskId)!.task!.workspace).toMatchObject({ startCommit: old, base: { ref: 'feature/x', commit: old } });
+    expect(git(started[1]!.request.workingDirectory!, 'rev-parse', 'HEAD')).toBe(old);
+    expect(existsSync(path.join(started[1]!.request.workingDirectory!, 'later.txt'))).toBe(false);
+    await svc.shutdown(50);
+  });
+
+  it('AE4: a running, a queued and a continued task are refused as a base by id and by branch; main and a raw commit id are not', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const running = liveReply(await svc.delegate({ agent: 'builder', briefText: 'a', parentSessionId: 'A' }, { wait: false }));
+    await until(() => started.length === 1);
+    const queued = liveReply(await svc.delegate({ agent: 'builder', briefText: 'b', parentSessionId: 'A' }, { wait: false }));
+    for (const id of [running.taskId, queued.taskId]) {
+      for (const value of [id, `subzero/${id}`]) {
+        expect(await refusal(svc, value)).toBe(`base names task ${id}, which has not finished (it is queued or running); wait for it to end, then try again`);
+      }
+    }
+    const tip = git(root, 'rev-parse', `subzero/${running.taskId}`);
+    expect(tip).toBe(git(root, 'rev-parse', 'main'));
+    const ok = await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'c', base: 'main' }, { wait: false });
+    expect(ok.kind).not.toBe('result');
+    const byCommit = await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'd', base: tip }, { wait: false });
+    expect(byCommit.kind).not.toBe('result');
+    await svc.shutdown(50);
+
+    const again = gitProject();
+    const second = manualPort({ resume: true });
+    const svc2 = service(again, second.port);
+    const settled = await settledBuilder(again, svc2, second.started, 'x.txt');
+    await svc2.continue({ taskId: settled.taskId, message: 'more', parentSessionId: 'A' }, { wait: false });
+    await until(() => second.started.length === 2);
+    expect(await refusal(svc2, settled.taskId)).toMatch(/has not finished/);
+    expect(await refusal(svc2, `subzero/${settled.taskId}`)).toMatch(/has not finished/);
+    await svc2.shutdown(50);
+  });
+
+  it('AE5: a base whose last result carries a capture note, one ended by a forced cancel and an abandoned one are refused with the advice', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true, lateCancel: true });
+    const svc = service(root, port);
+    const advice = (id: string) => `base names task ${id}, whose work was not fully recorded; continue that task to finish it, or discard it`;
+
+    const reply = liveReply(await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'note', parentSessionId: 'A' }, { wait: false }));
+    await until(() => started.length === 1);
+    writeFileSync(path.join(started[0]!.request.workingDirectory!, 'x.txt'), 'x\n');
+    git(started[0]!.request.workingDirectory!, 'checkout', '--detach', '-q');
+    started[0]!.settle();
+    await svc.waitFor(reply.taskId, 5000);
+    expect(svc.store.readResult(reply.taskId)!.workspace!.note).toBeDefined();
+    expect(await refusal(svc, reply.taskId)).toBe(advice(reply.taskId));
+    expect(await refusal(svc, `subzero/${reply.taskId}`)).toBe(advice(reply.taskId));
+
+    const dead = 'sz-abcdef';
+    new TaskStore(root, { owner: { pid: 999_999, startTime: 'then' } }).createTaskRecord({
+      taskId: dead,
+      agent: { name: 'builder' } as never,
+      brief: 'b',
+      workspace: { kind: 'worktree', path: wtDir(root, dead), branch: `subzero/${dead}`, startCommit: git(root, 'rev-parse', 'HEAD') },
+      createdAt: new Date().toISOString(),
+    });
+    expect(await refusal(svc, dead)).toBe(advice(dead));
+
+    const hung = liveReply(await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'forced', parentSessionId: 'A' }, { wait: false }));
+    await until(() => started.length === 2);
+    expect(await svc.shutdown(20)).toBe(false);
+    expect(svc.store.readResult(hung.taskId)!.workspace).toBeUndefined();
+    expect(await refusal(svc, hung.taskId)).toBe(advice(hung.taskId));
+  });
+
+  it('AE6: each refusal that is not about a running or incomplete task has a message of its own, and none repeats a value that is not a task id', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const quiet = await settledBuilder(root, svc, started, '');
+    expect(await refusal(svc, quiet.taskId)).toBe(`base names task ${quiet.taskId}, which made no changes, so it has no branch; omit base`);
+    const shared = liveReply(await svc.delegate({ agent: 'free', briefText: 'a', parentSessionId: 'A' }, { wait: false }));
+    await until(() => started.length === 2);
+    started[1]!.settle();
+    await svc.waitFor(shared.taskId, 5000);
+    expect(await refusal(svc, shared.taskId)).toBe(`base names task ${shared.taskId}, which has no worktree and so no branch`);
+    const busy = await settledBuilder(root, svc, started, 'w.txt');
+    await svc.discard({ taskId: busy.taskId, force: true });
+    expect(await refusal(svc, busy.taskId)).toBe(`base names task ${busy.taskId}, whose worktree was discarded`);
+    expect(await refusal(svc, 'sz-zzzzzz')).toBe('base names task sz-zzzzzz, which does not exist');
+    const gone = await settledBuilder(root, svc, started, 'g.txt');
+    git(root, 'worktree', 'remove', '--force', wtDir(root, gone.taskId));
+    git(root, 'branch', '-D', `subzero/${gone.taskId}`);
+    expect(await refusal(svc, gone.taskId)).toBe(`base names task ${gone.taskId}, whose branch is gone`);
+
+    for (const garbled of ['no-such-branch', 'sz-AAAAAA', '-x', '--output=/tmp/leak', 'a\nb', '', 'x'.repeat(300), 'subzero/sz-zzzzzz']) {
+      const message = await refusal(svc, garbled);
+      expect(message).toBe('base names no commit in this project');
+      if (garbled !== '') expect(message).not.toContain(garbled);
+    }
+    expect(svc.store.list().some((row) => row.status === 'running')).toBe(false);
+  });
+
+  it('a task that was cancelled before it started, with no worktree made, is refused as having made no changes', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const holder = liveReply(await svc.delegate({ agent: 'builder', briefText: 'a', parentSessionId: 'A' }, { wait: false }));
+    await until(() => started.length === 1);
+    const queued = liveReply(await svc.delegate({ agent: 'builder', briefText: 'b', parentSessionId: 'A' }, { wait: false }));
+    await svc.cancel(queued.taskId);
+    await svc.waitFor(queued.taskId, 5000);
+    expect(await refusal(svc, queued.taskId)).toBe(`base names task ${queued.taskId}, which made no changes, so it has no branch; omit base`);
+    started[0]!.settle();
+    await svc.waitFor(holder.taskId, 5000);
+  });
+
+  it('a subzero branch of a task that is not in this store is accepted like any other branch', async () => {
+    const root = gitProject();
+    const { port } = manualPort({ resume: true });
+    const svc = service(root, port);
+    git(root, 'branch', 'subzero/sz-qqqqqq', 'main');
+    const reply = await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'n', base: 'subzero/sz-qqqqqq' }, { wait: false });
+    expect(reply.kind).not.toBe('result');
+    await svc.shutdown(50);
+  });
+
+  it('a base in a project root that is not a git repository fails with the workspace error and makes no task', async () => {
+    const root = makeProject(YAML);
+    const { port } = manualPort({ resume: true });
+    const svc = service(root, port);
+    await expect(svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'n', base: 'main' }, { wait: false })).rejects.toBeInstanceOf(WorkspaceError);
+    expect(svc.store.list()).toEqual([]);
+  });
+
+  it('AE7: a stacked task that changed nothing is continued after its worktree was removed and starts at the base commit, not at main', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const base = await settledBuilder(root, svc, started, 'first.txt');
+    const tip = git(root, 'rev-parse', `subzero/${base.taskId}`);
+    const stacked = liveReply(await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'n', base: base.taskId, parentSessionId: 'A' }, { wait: false }));
+    await until(() => started.length === 2);
+    started[1]!.emit({ kind: 'prompt_sent' });
+    started[1]!.settle();
+    await svc.waitFor(stacked.taskId, 5000);
+    expect(svc.store.readTask(stacked.taskId)!.task!.workspace).toMatchObject({ removed: true, base: { commit: tip } });
+    expect(existsSync(wtDir(root, stacked.taskId))).toBe(false);
+    expect(git(root, 'branch', '--list', `subzero/${base.taskId}`)).not.toBe('');
+    git(root, 'commit', '-q', '--allow-empty', '-m', 'main moves');
+    await svc.continue({ taskId: stacked.taskId, message: 'again', parentSessionId: 'A' }, { wait: false });
+    await until(() => started.length === 3);
+    expect(git(started[2]!.request.workingDirectory!, 'rev-parse', 'HEAD')).toBe(tip);
+    await svc.shutdown(50);
   });
 });

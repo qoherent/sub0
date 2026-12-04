@@ -164,6 +164,16 @@ describe('DelegationService', () => {
     expect(renderBrief({ briefText: 'Do X.', files: ['a.ts'] })).not.toMatch(/Reply size/);
   });
 
+  it('renders the start of the workspace last, after the reply size, only when a base is given', () => {
+    const base = { ref: 'subzero/sz-aaaaaa', commit: 'abcdef0123456789' };
+    expect(renderBrief({ briefText: 'Do X.', replyBudgetChars: 1000 }, base)).toBe(
+      'Do X.\n\n## Reply size\n\nKeep your final reply under 1,000 characters. It is returned to the parent whole, never cut.\n\n' +
+        '## Workspace\n\nWorkspace starts from subzero/sz-aaaaaa at commit abcdef0',
+    );
+    expect(renderBrief({ briefText: 'Do X.' }, { ref: 'abcdef0', commit: 'abcdef0123456789' })).toBe('Do X.\n\n## Workspace\n\nWorkspace starts from commit abcdef0');
+    expect(renderBrief({ briefText: 'Do X.' })).toBe('Do X.');
+  });
+
   it('covers R17: tiers that name one model share its limit, and a model on the same endpoint with no entry does not', async () => {
     const root = makeProject(DEFAULT_YAML.replace('    cloud: { host: pi, model: cloud/model, thinking: low }', '    cloud: { host: pi, model: local/qwen-free, thinking: low }'));
     const { port, started } = manualPort();
