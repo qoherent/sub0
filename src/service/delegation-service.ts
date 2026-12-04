@@ -1027,6 +1027,22 @@ export class DelegationService {
     return views.map((view) => this.row(view, store.readTaskJson(view.taskId)));
   }
 
+  /** The ids of `ids` that no task in the store has, in order. It reads the index only and marks nothing. */
+  async missing(ids: readonly string[]): Promise<string[]> {
+    const { store } = await this.connect();
+    const known = store.readLatest();
+    return ids.filter((id) => !known.has(id));
+  }
+
+  /** The ids of the tasks of one parent session, newest first. */
+  async sessionTaskIds(parentSessionId: string): Promise<string[]> {
+    const { store } = await this.connect();
+    return store
+      .list(parentSessionId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.taskId.localeCompare(a.taskId))
+      .map((view) => view.taskId);
+  }
+
   async listLiveSession(parentSessionId: string): Promise<TaskListing[]> {
     const ids = this.sessions.get(parentSessionId) ?? new Set<string>();
     const { store, views } = await this.views(parentSessionId);

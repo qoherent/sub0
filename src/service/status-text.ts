@@ -4,6 +4,7 @@
 // or a person whether a child has started, and every result text, comes through
 // here, so that no front end imports another front end for it.
 import type { StarterResult } from '../config/agent-config.js';
+import { isTaskId } from '../core/ids.js';
 import { isUnavailable, type AttachInvocation, type DomainEvent, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
 import type { CollectReply, ContinueReply, DelegateReply, DiscardReply, TaskListing } from './delegation-service.js';
 
@@ -11,6 +12,41 @@ import type { CollectReply, ContinueReply, DelegateReply, DiscardReply, TaskList
 export function pendingOf(reply: CollectReply): Extract<CollectReply, { kind: 'running' | 'queued' }> | undefined {
   const last = reply.kind === 'results' ? reply.then : reply;
   return last !== undefined && (last.kind === 'running' || last.kind === 'queued') ? last : undefined;
+}
+
+/** A list of ids with each repeated id dropped, in first-seen order. */
+export function uniqueIds(ids: readonly string[]): string[] {
+  return [...new Set(ids)];
+}
+
+/** The position (`name[i]`) of the first value that is not a task id, or undefined when every value is one; the value itself is never returned. */
+export function badTaskIdAt(name: string, values: readonly unknown[]): string | undefined {
+  const index = values.findIndex((value) => typeof value !== 'string' || !isTaskId(value));
+  return index === -1 ? undefined : `${name}[${index}]`;
+}
+
+const SESSION_LIST_LIMIT = 20;
+
+/** The ids of this session that a model can recover with, newest first as the caller gave them. */
+export function sessionTasksText(sessionIds: readonly string[]): string {
+  if (sessionIds.length === 0) return 'this session has no tasks';
+  const shown = sessionIds.slice(0, SESSION_LIST_LIMIT).join(', ');
+  const more = sessionIds.length - SESSION_LIST_LIMIT;
+  return `this session's tasks, newest first: ${shown}${more > 0 ? `, and ${more} more` : ''}`;
+}
+
+function withSessionTasks(first: string, sessionIds: readonly string[] | undefined): string {
+  return sessionIds === undefined ? first : `${first}\n${sessionTasksText(sessionIds)}`;
+}
+
+/** The error for a value that is not a task id. It names where the value was and never repeats it. */
+export function invalidTaskIdText(position: string, sessionIds?: readonly string[]): string {
+  return withSessionTasks(`invalid task id at ${position}; a task id is "sz-" followed by six letters or digits, such as sz-abc234`, sessionIds);
+}
+
+/** The error for a well-formed task id that no task has. It names where the value was and never repeats it. */
+export function unknownTaskIdText(position: string, sessionIds?: readonly string[]): string {
+  return withSessionTasks(`unknown task id at ${position}; no task has that id`, sessionIds);
 }
 
 export function formatProgress(agent: string, latest: string, elapsedMs: number): string {

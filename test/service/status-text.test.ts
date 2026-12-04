@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatResult, formatStatusLine, listingStatus, statusFacts, stopNotice } from '../../src/service/status-text.js';
+import { badTaskIdAt, completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatResult, formatStatusLine, invalidTaskIdText, listingStatus, sessionTasksText, statusFacts, stopNotice, uniqueIds, unknownTaskIdText } from '../../src/service/status-text.js';
 
 describe('status text', () => {
   it('prints an attach invocation as environment assignments before the command, quoted for a shell', () => {
@@ -177,5 +177,38 @@ describe('status text', () => {
   it('names turn 2 in a completion notice and lists no turn for turn 1', () => {
     expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await', 2)).toMatch(/^task sz-aaaaaa turn 2 completed/);
     expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await')).toMatch(/^task sz-aaaaaa completed/);
+  });
+
+  describe('task id errors', () => {
+    it('AE6: names the position of the first bad value and never repeats it', () => {
+      const garbage = 'Status: timeout while waiting for the child. '.repeat(6);
+      expect(badTaskIdAt('tasks', [garbage])).toBe('tasks[0]');
+      const text = invalidTaskIdText('tasks[0]', ['sz-aaaaaa']);
+      expect(text).not.toContain('Status');
+      expect(text).toContain('invalid task id at tasks[0]; a task id is "sz-" followed by six letters or digits, such as sz-abc234');
+    });
+
+    it('finds a bad id behind a good one, treats a non-string as bad, and passes an empty list', () => {
+      expect(badTaskIdAt('tasks', ['sz-aaaaaa', 'nope'])).toBe('tasks[1]');
+      expect(badTaskIdAt('tasks', [42])).toBe('tasks[0]');
+      expect(badTaskIdAt('tasks', [null])).toBe('tasks[0]');
+      expect(badTaskIdAt('tasks', ['sz-aaaaaa', 'sz-bbbbbb'])).toBeUndefined();
+      expect(badTaskIdAt('tasks', [])).toBeUndefined();
+    });
+
+    it('counts a repeated id once, keeping the first-seen order', () => {
+      expect(uniqueIds(['sz-aaaaaa', 'sz-bbbbbb', 'sz-aaaaaa'])).toEqual(['sz-aaaaaa', 'sz-bbbbbb']);
+    });
+
+    it('lists at most 20 session ids and counts the rest, or says the session has none, or adds no line', () => {
+      const ids = Array.from({ length: 25 }, (_, i) => `sz-a${String(i).padStart(5, '0')}`);
+      const long = sessionTasksText(ids);
+      expect(long).toBe(`this session's tasks, newest first: ${ids.slice(0, 20).join(', ')}, and 5 more`);
+      expect(sessionTasksText(ids.slice(0, 3))).toBe(`this session's tasks, newest first: ${ids.slice(0, 3).join(', ')}`);
+      expect(sessionTasksText([])).toBe('this session has no tasks');
+      expect(invalidTaskIdText('task')).not.toContain('\n');
+      expect(unknownTaskIdText('tasks[0]')).toBe('unknown task id at tasks[0]; no task has that id');
+      expect(unknownTaskIdText('tasks[0]', ['sz-aaaaaa'])).toBe("unknown task id at tasks[0]; no task has that id\nthis session's tasks, newest first: sz-aaaaaa");
+    });
   });
 });

@@ -38,6 +38,32 @@ describe('DelegationService', () => {
     await until(() => typeof finish === 'function');
     expect(await svc.cancelSession('A')).toMatchObject({ warnings: [{ taskId: task.taskId, message: 'cleanup failed: worktree remains' }] });
   });
+  it('missing names the well-formed ids that no task has, counts another session\'s task as found, and marks nothing', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const mine = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    const other = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'B' }, { wait: false });
+    if (mine.kind === 'result' || other.kind === 'result') throw new Error('expected live tasks');
+    await until(() => started.length === 1);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle({ lastAssistantText: 'done' });
+    await until(() => svc.store.readTurns(mine.taskId).some((t) => t.result !== undefined));
+    expect(svc.store.isCollected(mine.taskId, 1)).toBe(false);
+    expect(await svc.missing(['sz-aaaaaa', mine.taskId, other.taskId])).toEqual(['sz-aaaaaa']);
+    expect(svc.store.isCollected(mine.taskId, 1)).toBe(false);
+  });
+  it('sessionTaskIds lists the ids of one parent session, newest first', async () => {
+    const { port } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const second = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    const other = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'B' }, { wait: false });
+    if (first.kind === 'result' || second.kind === 'result' || other.kind === 'result') throw new Error('expected live tasks');
+    expect(await svc.sessionTaskIds('A')).toEqual([second.taskId, first.taskId]);
+    expect(await svc.sessionTaskIds('B')).toEqual([other.taskId]);
+    expect(await svc.sessionTaskIds('C')).toEqual([]);
+  });
   it('leaves a no-timeout task running when a result wait expires, then cancels it', async () => {
     const root = makeProject(DEFAULT_YAML.replace(/  general:\n    tools: \[read, bash, write, edit\]\n    timeout: 9\n/, ''));
     const { port } = manualPort();
