@@ -287,6 +287,8 @@ describe('ClaudeMcpServer workspace', () => {
     const { tools } = await h.client.listTools();
     const delegate = tools.find((t) => t.name === 'delegate')!;
     expect((delegate.inputSchema.properties as any).base).toMatchObject({ type: 'string' });
+    // Claude Code's delegate takes no key: it gets the identical-call match only.
+    expect(delegate.inputSchema.properties).not.toHaveProperty('key');
     expect(delegate.inputSchema.required).toEqual(['brief']);
     h.started[1]!.settle();
     await h.service.waitFor(second, 5000);

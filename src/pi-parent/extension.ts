@@ -45,6 +45,8 @@ const PRIORITY_DESCRIPTION =
   'Where the task waits for a free slot of its model: high starts before normal, normal before low, equal priorities in the order queued. It never stops a running child. Defaults to normal.';
 const META_DESCRIPTION =
   'Your own bookkeeping, up to 8 short text values such as {goal_id: "g7"}. It is echoed in the structured event on subzero:turn-settled for each turn of this task and is never shown to the child.';
+const KEY_DESCRIPTION =
+  'Names this task. While a task of this session with the same key is queued or running, a call with that key starts nothing and returns that task, whatever its other arguments; use a different key for a task that should run as well. 1 to 64 characters of letters, digits, _, ., - and :.';
 const BASE_DESCRIPTION = `Delegate a task to a child agent. Await background tasks with subzero_await before using their results. ${CONTINUE_HINT}`;
 
 /**
@@ -236,6 +238,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       isolation: Type.Optional(Type.String()), context: Type.Optional(Type.String()),
       priority: Type.Optional(Type.String({ description: PRIORITY_DESCRIPTION })),
       meta: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: META_DESCRIPTION })),
+      key: Type.Optional(Type.String({ description: KEY_DESCRIPTION })),
       action: Type.Optional(Type.String()), workflow: Type.Optional(Type.Unknown()),
     }),
     async execute(_id, args, signal, _update, ctx) {

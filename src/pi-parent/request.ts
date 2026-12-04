@@ -2,6 +2,7 @@
 import { mapRequest } from '../config/tier-words.js';
 import type { Delegation } from '../service/delegation-service.js';
 import { parsePriority } from '../service/priority.js';
+import { validateKey } from '../service/task-key.js';
 import { validateMeta } from '../service/task-meta.js';
 
 export interface PiRequest {
@@ -15,6 +16,7 @@ export interface PiRequest {
   base?: string;
   priority?: string;
   meta?: unknown;
+  key?: unknown;
   isolation?: string;
   context?: string;
   action?: string;
@@ -38,6 +40,8 @@ export function mapPiRequest(request: PiRequest, tiers: readonly string[] | (() 
   if ('error' in priority) return { error: priority.error };
   const meta = validateMeta(request.meta);
   if ('error' in meta) return { error: meta.error };
+  const key = validateKey(request.key);
+  if ('error' in key) return { error: key.error };
   const mapped = mapRequest(request.agent, request.model, typeof tiers === 'function' ? tiers() : tiers);
   const delegation: Delegation = {
     briefText: request.task,
@@ -50,6 +54,7 @@ export function mapPiRequest(request: PiRequest, tiers: readonly string[] | (() 
     ...(request.base !== undefined ? { base: request.base } : {}),
     ...(request.priority !== undefined ? { priority: priority.priority } : {}),
     ...(meta.meta !== undefined ? { meta: meta.meta } : {}),
+    ...(key.key !== undefined ? { key: key.key } : {}),
   };
   return mapped.tier.kind === 'unmatched'
     ? { delegation, notice: `model "${mapped.tier.value}" was not used` }

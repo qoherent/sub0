@@ -40,6 +40,14 @@ describe('pi subagent request', () => {
     });
     expect(mapPiRequest({ task: 'x' }, ['medium'], 'session')).toEqual({ delegation: { briefText: 'x', parentSessionId: 'session' } });
   });
+  it('maps a valid key to the delegation, leaves it out when absent, and refuses a bad one without echoing it', () => {
+    expect(mapPiRequest({ task: 'x', key: 'a4' }, ['medium'], 'session')).toEqual({ delegation: { briefText: 'x', parentSessionId: 'session', key: 'a4' } });
+    expect(mapPiRequest({ task: 'x' }, ['medium'], 'session')).not.toHaveProperty('delegation.key');
+    for (const key of ['', 'k'.repeat(65), 'has space', 'new\nline', 7]) {
+      expect(mapPiRequest({ task: 'x', key }, ['medium'], 'session')).toEqual({ error: expect.stringMatching(/1 to 64 characters/) });
+    }
+    expect(JSON.stringify(mapPiRequest({ task: 'x', key: 'secret value' }, ['medium'], 'session'))).not.toContain('secret value');
+  });
   it('refuses metadata over a bound, naming the limit', () => {
     const nine = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`k${i}`, 'v']));
     expect(mapPiRequest({ task: 'x', meta: nine }, ['medium'], 'session')).toEqual({ error: expect.stringMatching(/at most 8 keys/) });

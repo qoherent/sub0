@@ -1056,6 +1056,29 @@ describe('pi extension settle event and priority', () => {
     expect(h.started).toHaveLength(0);
   });
 
+  it('covers AE8 and AE13: a second call with the same key while the first runs returns the first task with the notice, and a bad key starts no task', async () => {
+    const h = await setup();
+    const first = textOf(await h.run('subagent', { task: 'build a4', async: true, key: 'a4' }));
+    const second = textOf(await h.run('subagent', { task: 'build a4 final', async: true, key: 'a4' }));
+    expect(idOf(second)).toBe(idOf(first));
+    expect(second).toMatch(/no new task started: sz-[a-z2-7]{6} is already running \(matched on key "a4"\)/);
+    await until(() => h.started.length === 1);
+    expect(h.started).toHaveLength(1);
+    const bad = await h.run('subagent', { task: 'x', async: true, key: 'has space' });
+    expect((bad as { isError?: boolean }).isError).toBe(true);
+    expect(textOf(bad)).toMatch(/1 to 64 characters/);
+    expect(h.started).toHaveLength(1);
+    // Distinct keys start distinct tasks.
+    expect(idOf(textOf(await h.run('subagent', { task: 'build a4', async: true, key: 'a5' })))).not.toBe(idOf(first));
+  });
+
+  it('holds key as an optional string in the subagent schema', async () => {
+    const h = await setup();
+    const properties = (h.fake.tools.get('subagent')!.parameters as any).properties;
+    expect(properties.key).toMatchObject({ type: 'string', description: expect.stringMatching(/same key/) });
+    expect((h.fake.tools.get('subagent')!.parameters as any).required ?? []).not.toContain('key');
+  });
+
   it('queues a high subagent task ahead of a waiting normal task', async () => {
     const h = await setup(LIMITED);
     await h.run('subagent', { task: 'running', async: true });
