@@ -268,7 +268,7 @@ export class Worktrees {
    * Remove the worktree and the task branch of a task. Unmerged commits and uncommitted changes are
    * refused unless forced, and a branch counts as merged only when the head of the project root reaches it.
    */
-  async discard(taskId: string, options: { force?: boolean } = {}): Promise<DiscardReport> {
+  async discard(taskId: string, options: { force?: boolean; startCommit?: string } = {}): Promise<DiscardReport> {
     const root = await this.locate(false);
     const wt = this.pathOf(taskId);
     const branch = this.branchOf(taskId);
@@ -294,8 +294,10 @@ export class Worktrees {
       } else if (merged.code === 1) {
         const count = (await this.git(root.top, ['rev-list', '--count', `HEAD..refs/heads/${branch}`])).stdout.trim() || 'some';
         const plural = `commit${count === '1' ? '' : 's'}`;
+        const split = options.startCommit !== undefined ? await this.commitSplit(root.top, branch, options.startCommit) : undefined;
         reasons.push(
-          `the branch ${branch} holds ${count} ${plural} that the project root's HEAD does not reach ` +
+          `the branch ${branch} holds ${count} ${plural} that the project root's HEAD does not reach` +
+            (split !== undefined ? `: ${split.added} new since its start and ${split.inherited} inherited from its base ` : ' ') +
             `(a squash or rebase merge is not seen as merged)`,
         );
         const tip = (await this.tip(root.top, `refs/heads/${branch}`))?.slice(0, 7);
@@ -384,6 +386,19 @@ export class Worktrees {
       if (err instanceof GitMissingError) throw new WorkspaceError(err.message);
       throw err;
     }
+  }
+
+  /**
+   * The commits of a task branch that are new since its start commit and the commits that came from its base, when the
+   * start commit is not reachable from the head of the project root. Undefined when it is reachable, or when git cannot say.
+   */
+  private async commitSplit(top: string, branch: string, startCommit: string): Promise<{ added: string; inherited: string } | undefined> {
+    const reached = await this.git(top, ['merge-base', '--is-ancestor', startCommit, 'HEAD']);
+    if (reached.code !== 1) return undefined;
+    const added = await this.git(top, ['rev-list', '--count', `${startCommit}..refs/heads/${branch}`]);
+    const inherited = await this.git(top, ['rev-list', '--count', `HEAD..${startCommit}`]);
+    if (added.code !== 0 || inherited.code !== 0 || added.stdout.trim() === '' || inherited.stdout.trim() === '') return undefined;
+    return { added: added.stdout.trim(), inherited: inherited.stdout.trim() };
   }
 
   /** The repository of the project root, its relative folder and head; refuses a folder git cannot make a worktree of. */

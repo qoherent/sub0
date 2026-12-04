@@ -469,4 +469,32 @@ describe('DelegationService base', () => {
     expect(git(started[2]!.request.workingDirectory!, 'rev-parse', 'HEAD')).toBe(tip);
     await svc.shutdown(50);
   });
+
+  it('AE9: a stacked task with 2 new and 3 inherited commits is refused by discard with both counts, and force still removes it', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const base = await settledBuilder(root, svc, started, 'first.txt');
+    const baseWt = wtDir(root, base.taskId);
+    for (const name of ['i2', 'i3']) {
+      writeFileSync(path.join(baseWt, `${name}.txt`), name);
+      git(baseWt, 'add', '-A');
+      git(baseWt, 'commit', '-q', '-m', name);
+    }
+    const stacked = liveReply(await svc.delegate({ agent: 'builder', tier: 'cloud', briefText: 'n', base: base.taskId, parentSessionId: 'A' }, { wait: false }));
+    await until(() => started.length === 2);
+    const wt = started[1]!.request.workingDirectory!;
+    for (const name of ['n1', 'n2']) {
+      writeFileSync(path.join(wt, `${name}.txt`), name);
+      git(wt, 'add', '-A');
+      git(wt, 'commit', '-q', '-m', name);
+    }
+    started[1]!.emit({ kind: 'prompt_sent' });
+    started[1]!.settle();
+    await svc.waitFor(stacked.taskId, 5000);
+    const refused = await svc.discard({ taskId: stacked.taskId });
+    expect(refused).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/holds 5 commits.*2 new since its start and 3 inherited from its base.*force/) });
+    expect(await svc.discard({ taskId: stacked.taskId, force: true })).toMatchObject({ kind: 'discarded' });
+    expect(svc.store.readTask(stacked.taskId)!.task!.workspace).toEqual({ kind: 'worktree', discarded: true });
+  });
 });

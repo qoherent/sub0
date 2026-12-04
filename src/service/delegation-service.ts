@@ -1080,7 +1080,12 @@ export class DelegationService {
       if (record.status === 'running') {
         return refuse(`task ${taskId} is still running (queued, or running in this or another process); wait for it to end, or cancel it, first`);
       }
-      const report = await worktrees.discard(taskId, request.force === true ? { force: true } : {});
+      const { base, startCommit } = record.task.workspace;
+      const report = await worktrees.discard(taskId, {
+        ...(request.force === true ? { force: true } : {}),
+        // Only a task with a base gets the split counts, so a task cut from HEAD keeps its text when the root moves.
+        ...(base !== undefined && startCommit !== undefined ? { startCommit } : {}),
+      });
       if (!report.ok) return refuse(report.refused ?? report.steps.join('; '));
       const discarded: WorkspaceRecord = { kind: 'worktree', discarded: true };
       const live = this.registry.get(taskId);

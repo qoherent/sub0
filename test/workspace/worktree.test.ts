@@ -777,6 +777,72 @@ describe('Worktrees base', () => {
   });
 });
 
+describe('Worktrees discard of a stacked task', () => {
+  /** A base task with 3 commits ahead of main, and a task on top of it with 2 more. */
+  async function stacked() {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const base = await ws.prepare(A);
+    for (const name of ['i1', 'i2', 'i3']) {
+      writeFileSync(path.join(base.workingDirectory, `${name}.txt`), name);
+      git(base.path, 'add', '-A');
+      git(base.path, 'commit', '-q', '-m', name);
+    }
+    const tip = git(repo.repo, 'rev-parse', `subzero/${A}`);
+    const top = await ws.prepare(B, { base: tip });
+    for (const name of ['n1', 'n2']) {
+      writeFileSync(path.join(top.workingDirectory, `${name}.txt`), name);
+      git(top.path, 'add', '-A');
+      git(top.path, 'commit', '-q', '-m', name);
+    }
+    return { repo, ws, tip, top };
+  }
+
+  it('AE9: refuses with the new and the inherited commits counted apart, and force still discards and lists the loss', async () => {
+    const { repo, ws, tip } = await stacked();
+    const refused = await ws.discard(B, { startCommit: tip });
+    expect(refused.ok).toBe(false);
+    expect(refused.refused).toContain(
+      `the branch subzero/${B} holds 5 commits that the project root's HEAD does not reach: 2 new since its start and 3 inherited from its base ` +
+        '(a squash or rebase merge is not seen as merged)',
+    );
+    const forced = await ws.discard(B, { force: true, startCommit: tip });
+    expect(forced.ok).toBe(true);
+    expect(forced.steps.join('\n')).toMatch(/lost 5 commits that the project root's HEAD does not reach/);
+    expect(branchExists(repo, B)).toBe(false);
+  });
+
+  it('a task cut from HEAD keeps today\'s text, also when the root has moved to another branch', async () => {
+    const repo = makeRepo();
+    const ws = worktreesOf(repo);
+    const one = await ws.prepare(A);
+    writeFileSync(path.join(one.workingDirectory, 'x.txt'), 'x');
+    await ws.capture(A, one.startCommit);
+    git(repo.repo, 'checkout', '-q', '-b', 'elsewhere');
+    writeFileSync(path.join(repo.repo, 'y.txt'), 'y');
+    git(repo.repo, 'add', '-A');
+    git(repo.repo, 'commit', '-q', '-m', 'elsewhere');
+    git(repo.repo, 'checkout', '-q', '--detach', 'HEAD~1');
+    const refused = await ws.discard(A);
+    expect(refused.refused).toContain(`the branch subzero/${A} holds 1 commit that the project root's HEAD does not reach (a squash or rebase merge is not seen as merged)`);
+    expect(refused.refused).not.toMatch(/inherited/);
+  });
+
+  it('reports today\'s text with the total when the start commit was merged into HEAD', async () => {
+    const { repo, ws, tip } = await stacked();
+    git(repo.repo, 'merge', '-q', '--ff-only', tip);
+    const refused = await ws.discard(B, { startCommit: tip });
+    expect(refused.refused).toContain(`the branch subzero/${B} holds 2 commits that the project root's HEAD does not reach (a squash or rebase merge is not seen as merged)`);
+    expect(refused.refused).not.toMatch(/inherited/);
+  });
+
+  it('does not refuse a merged stacked branch', async () => {
+    const { repo, ws, tip } = await stacked();
+    git(repo.repo, 'merge', '-q', '--ff-only', `subzero/${B}`);
+    expect((await ws.discard(B, { startCommit: tip })).ok).toBe(true);
+  });
+});
+
 describe('Worktrees resolveBase', () => {
   it('names a branch, a tag and a remote ref by their short names', async () => {
     const repo = makeRepo();
