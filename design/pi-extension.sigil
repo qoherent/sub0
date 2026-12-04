@@ -55,10 +55,12 @@ component PiExtension {
     that the
     completion notice names, and it collects the result of tasks started without
     waiting,
-    waits up to an *await timeout* that defaults to 30 seconds and never exceeds
-    600
-    seconds,
-    and answers a task that has not settled with its status line. The tool
+    waits until every task it names has a result, with no timeout and no
+    parameter to set one, so that it ends early only for a mid-turn user message
+    or an abort,
+    and answers a task that has not settled, because a mid-turn user message
+    ended the wait or because another process owns it, with its status line.
+    The tool
     subzero_tasks lists the tasks of the session core, and the tool
     subzero_cancel
     cancels one task by its task id or every task of the session core. The

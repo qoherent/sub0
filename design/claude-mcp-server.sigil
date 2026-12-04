@@ -81,9 +81,9 @@ component ClaudeMcpServer {
     Each reply about a task that has no result gives its status line and each
     reply about a settled task gives its result text, worded by
     DelegationService, so that a queued task of this process names the
-    model, the queue place and the time waited, a queued task of
+    model and the queue place, a queued task of
     another
-    process names the model and the time waited with no queue place,
+    process names the model with no queue place, neither gives a time waited,
     and
     a task whose child run has a start time gives that start time. An await
     reply may give a deferred line instead of a result text. ClaudeMcpServer

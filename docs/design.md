@@ -653,7 +653,7 @@ its probes, [spike-results.md](spike-results.md)). The contract is `design/claud
   session's tasks. A stopped task gets a stop notice that says it was stopped and that no action is needed;
   it does not say who stopped it.
 - **Status and results.** A task waiting for endpoint capacity is reported as queued, not launched yet,
-  with its endpoint, place and wait; a running one shows its start time. That wording belongs to the
+  with its endpoint and place and no elapsed time (decision 68); a running one shows its start time. That wording belongs to the
   Delegation service and is shared by the MCP server and the CLI. Results are never cut (decision 24):
   `await` gives each result whole while the reply fits Claude Code's 50,000-character inline limit and
   lists the rest for `tasks(<id>)`, and each brief tells the child to keep its reply under 48,000 characters.

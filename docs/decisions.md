@@ -610,3 +610,21 @@ These were decided one at a time with the user while planning area C of the `pi-
     agents and setup without a timeout have none. Existing numeric timeouts
     and saved task definitions retain their behavior. This supersedes the
     required timeout and 1200-second default in decisions 10 and 43.
+
+68. **The pi await has no cap, and a queued task shows its place and no clock.**
+    - **Await on pi.** `subzero_await` waits until every task it names has a result. It has no timeout and no
+      parameter to set one, so the pi tool call line shows none and the parent model cannot send one. It still ends
+      early when the user types (the children keep running) or presses Escape (which stops the session's tasks), as
+      decision 38 says. Chosen over keeping the 30-second default with the number hidden, and over a longer default: the
+      parent model sent a timeout of its own and treated the "still running" reply as trouble. A hung child with no
+      execution timeout (decision 67) now keeps the parent blocked until the user types or presses Escape; that is
+      accepted. A task another process owns is still answered at once with its status line.
+    - **Claude Code.** `await` there keeps its 30-second default and 600-second cap, because Claude Code ends a wait
+      through a hook (decision 57) and has call limits of its own. Chosen over removing the cap there too. The service
+      wait takes an optional bound, so the two front ends share it.
+    - **Queued status.** A queued task's status line names its model and its place, or the model and "another
+      session's queue", and gives no time waited. The wording belongs to the Delegation service, so it changes on pi,
+      Claude Code and the CLI together. Chosen over showing the wait once when the task starts, and over a clock
+      refreshed only when the place changes: a growing number reads as a stall while the task only waits for a slot.
+      A running task keeps its elapsed time from launch, and the Claude Code progress line keeps its own.
+    Plan: [plans/2026-12-04-1256-feat-pi-await-wait-and-queued-status-plan.md](plans/2026-12-04-1256-feat-pi-await-wait-and-queued-status-plan.md).

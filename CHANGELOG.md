@@ -9,6 +9,11 @@
 
 - Agent execution timeouts are optional; existing configured values still apply.
 
+- pi's `subzero_await` waits until its tasks settle. It no longer takes `timeout_s`, so the parent model cannot send
+  a timeout and gets no "still running" reply from one; typing a message still ends the wait and Escape still stops the
+  session's tasks. A queued task now shows its model and its place and no elapsed time, on pi, Claude Code and the CLI.
+  Claude Code's `await` keeps its 30-second default and 600-second cap.
+
 - A structured event for each ended turn (pi). The pi parent now publishes one
   event on pi's extension event bus, channel `subzero:turn-settled`, whenever a
   turn of one of its tasks ends, in addition to the prose notice. It carries the

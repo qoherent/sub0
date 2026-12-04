@@ -144,12 +144,15 @@ component DelegationService {
 
     A *status line* reports a task whose latest turn has no result yet. For a
     queued task of
-    this process it gives the model, the queue place and the time
-    waited since the enqueue time, and for a queued task of another process it
-    gives the model and the time waited with no queue place:
+    this process it gives the model and the queue place, and for a queued task
+    of another process it gives the model with no queue place. It gives no time
+    waited, so that the text of a queued task does not change while the task
+    waits:
     ```text
     queued, not launched yet: no child is running; it starts when model <m>
-    has room (place <n> in this session's queue, waiting <elapsed>)
+    has room (place <n> in this session's queue)
+    queued, not launched yet: no child is running; it starts when model <m>
+    has room (in another session's queue)
     ```
     For a task whose child run has a start time the status line gives that
     start time and how long ago it was:
@@ -342,7 +345,9 @@ component DelegationService {
     A waited delegation, a waited continuation and a wait up to a bound each
     end when their turn settles, when their bound passes or when their until
     signal fires, which returns the current state of the task and cancels
-    nothing, and only the abort of the wait handle cancels. A forced wait
+    nothing, and only the abort of the wait handle cancels. The bound of a wait
+    is optional: a wait that a front end gives no bound has no time limit and
+    ends only when the turn settles or the until signal fires. A forced wait
     also waits for each turn that the held follow-up messages of the awaited
     turn open, and returns each result in order, which ends that flow.
 
