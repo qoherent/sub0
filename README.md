@@ -378,7 +378,9 @@ Claude sees your message. The children keep running, and each one that is still
 running reports by a completion notice when it ends (on Claude Code, by a wake
 marker).
 
-- **pi:** any message typed during the wait ends it.
+- **pi:** any message typed during the wait ends it. `subzero_await` waits for every task it names by default;
+  with `wait_for: "any"` it returns at the first result and reports the others by status line and later by completion
+  notice.
 - **Claude Code:** a hook records your message and the server follows it, for a
   waited `delegate`, `continue` or `await` that the main conversation made. A
   call made inside a Claude Code subagent never ends early, because your message

@@ -672,7 +672,7 @@ pi is the second parent host. The contract is `design/pi-extension.sigil`; the p
   never read, because it may leak in from the shell that started pi.
 - **Tools.** The `subagent` tool (brief, optional agent, `model` as the tier text, `async`, files, expected
   output) takes the name compound-engineering asks for, so subzero replaces pi-subagents for CE and warns when
-  pi-subagents is still loaded. `subzero_await` (30 s default wait, 600 s cap), `subzero_tasks` and
+  pi-subagents is still loaded. `subzero_await` (waits until its tasks settle, with no cap; `wait_for: "any"` returns at the first result), `subzero_tasks` and
   `subzero_cancel` mean what `await`, `tasks` and `cancel` mean on Claude; `/subzero` lists, attaches and
   cancels and discards. The `worktree` field chooses a worktree workspace; `isolation` and fork requests are refused with a clear error. `priority` orders a waiting task and `meta` carries the caller's own bookkeeping, which the extension echoes in a structured event on pi's event bus for each ended turn (see the configuration reference). Several `subagent` calls in one message
   start together, up to each endpoint's parallel limit.

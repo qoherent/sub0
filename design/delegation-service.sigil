@@ -354,6 +354,28 @@ component DelegationService {
     also waits for each turn that the held follow-up messages of the awaited
     turn open, and returns each result in order, which ends that flow.
 
+    A wait for any of several tasks, which a front end asks for when it must
+    return at the first result, drops each repeated task id and reads each task
+    without marking, so that a task with a result that was not collected before
+    counts as having one and a task in the live task registry that has not
+    settled counts as live. It returns at once, and does not wait, when no task
+    has a result and none is live, because each was collected, belongs to
+    another process, was abandoned or is not in the task record, and says so
+    through an idle flag. Otherwise, when no task has a result, it waits until
+    one live task settles or the until signal fires, with no bound. It then
+    collects each task again, which marks exactly the turns that it returns, so
+    that a task that settled in the same moment is returned too and a task that
+    did not settle loses no result. A completion notice builds text and does not
+    mark a turn as collected, so a collect after the notice returns the result
+    once.
+
+    The wording of the error for a malformed task id and for a task id that no
+    task has is owned by the status text, and it never repeats the value that
+    was sent, names the argument and its position, and lists the task ids of the
+    parent session id, newest first, at most 20 and then a count of the rest. A
+    check of task ids reads the task record for the ids that it does not find,
+    marks no turn, and counts an id of another parent session id as found.
+
     Before a collect, a cancel or a listing, run the start-up sweep again, so
     that a task whose owner process died after start-up is not shown as
     running, and drop from the live task registry each task whose
@@ -681,6 +703,13 @@ component DelegationService {
     A, reports their three task ids, and leaves the task of B running. A
     session cancel with no parent session id cancels nothing and says that the
     session is unknown.
+
+    With three live tasks, a wait for any of them returns the result of the first
+    to settle and the other two as running, and a later collect of each of the
+    other two still finds it uncollected. A wait for any of three tasks that
+    were all collected returns at once, with the idle flag, and marks nothing. A
+    task id that no task has is reported missing, and a task id of another parent
+    session id is not.
 
     With three tasks of one parent session id that the caller did not wait for,
     the first to settle gives a completion notice that names it and its status,

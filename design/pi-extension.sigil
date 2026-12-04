@@ -60,6 +60,23 @@ component PiExtension {
     or an abort,
     and answers a task that has not settled, because a mid-turn user message
     ended the wait or because another process owns it, with its status line.
+    It takes an optional wait_for of all or any, and any other value is an
+    error. The value all, which an omitted wait_for also means, is the wait
+    just described. The value any returns as soon as at least one named task
+    has a result that no call collected before, with every such result that
+    exists at that moment, and with the status line of each other named task,
+    and its reply starts with one line that says how many of the named tasks
+    have a result and that the others report by completion notice. A named
+    task whose result was collected before never ends an any wait. When no
+    named task can produce a new result, because each was collected, belongs to
+    another process or was abandoned, an any call returns their status lines
+    at once with a note and does not wait. An any wait ends on the same signals
+    as an all wait, a mid-turn user message or an abort, and has no timeout.
+    The tools subzero_await, subzero_tasks, subzero_continue and subzero_discard
+    check each task id they are given before they wait, send or change
+    anything, and fail with a tool error
+    for a malformed id or for an id that no task in the store has, and the
+    subzero_cancel tool reports a malformed id in the same words.
     The tool
     subzero_tasks lists the tasks of the session core, and the tool
     subzero_cancel
@@ -202,7 +219,11 @@ component PiExtension {
     that the user sent a message, and the subzero_await call returns the
     status line of each task it waited for that has not settled, which ends
     that flow. A task whose waited call ended this way is then a
-    background task.
+    background task. A subzero_await call with wait_for any ends the same way.
+    After a subzero_await call with wait_for any returns, each named task that
+    has not settled is a task that the call did not wait for, so it sends its
+    completion notice when it settles, and a later subzero_await of it returns
+    its result once.
 
     When a task that the call did not wait for settles, send its
     completion notice
@@ -374,6 +395,14 @@ component PiExtension {
   }
 
   cases {
+    A subzero_await call with wait_for any over three running tasks, one of which
+    settles, returns that result, the status line of the other two and a first
+    line that says one of three named tasks has a result, while the other two
+    keep running and each sends its completion notice when it settles. A
+    subzero_await call with a task id of the wrong shape, or with a task id that
+    no task has, returns a tool error that names tasks[0] and not the value,
+    lists the task ids of the session and waits for nothing.
+
     With the model tier small configured on a local model, a subagent tool call
     whose
     model is cheapest capable starts a child on that local model and returns

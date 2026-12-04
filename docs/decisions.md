@@ -665,3 +665,35 @@ These were decided one at a time with the user while planning area C of the `pi-
       separately; `force` is unchanged. Chosen over treating the base's commits as owned by the base: that could delete
       work nobody else holds once the base branch is discarded.
     Plan: [plans/2026-12-04-1728-feat-branch-based-fresh-context-worktrees-plan.md](plans/2026-12-04-1728-feat-branch-based-fresh-context-worktrees-plan.md).
+
+70. **pi's `subzero_await` can return at the first result, and every tool that takes a task id checks it first.**
+    This extends decision 68 (pi's await waits with no cap and no timeout parameter) and does not reverse it; decision 38
+    (a typed message ends a wait, Escape stops the session) stands.
+    - **Where.** An optional `wait_for` of `all` or `any` on pi's `subzero_await` only. `all`, also the default, is the
+      wait of decision 68. `any` returns when at least one named task has a result that was not collected before. Claude
+      Code's `await` gets no `wait_for`: the 37-minute block in the `q-fleet-egg` swarm was a pi symptom, and Claude
+      Code's await is bounded by its 600-second cap and its hook. Chosen over both parents.
+    - **A dedicated wait, not a race.** `DelegationService.waitAny` peeks at every task without marking, waits for the
+      first live task to settle, and then collects again, which marks exactly the turns it returns. Chosen over a
+      `Promise.race` over `waitFor`: the single-task wait marks its task collected, so every losing task would be marked
+      collected without its result being read.
+    - **Settled and uncollected results end it at once, and all are returned.** Chosen over returning only the first: a
+      result that is already there should not cost another call. A collected result never ends an `any` wait. When no
+      named task can ever produce a result (all collected, in another process or abandoned) the call returns their status
+      lines at once with a note and never waits.
+    - **The reply starts with one line.** It says how many named tasks have a result and that the rest report by
+      completion notice, so a weak model does not await them again. Chosen over bare per-task blocks.
+    - **A completion notice does not mark a turn collected.** `notice()` only builds text; the result stays uncollected
+      until an await or collect returns it, once. So an await after a notice returns the result, and a loser of an `any`
+      wait gets its notice and loses no result.
+    - **A bad id rejects the whole call before any waiting.** Malformed ids and well-formed ids that no task in the store
+      has fail with `isError: true` on pi's `subzero_await`, `subzero_tasks`, `subzero_continue` and `subzero_discard`, and
+      on Claude Code's `await` and `continue`. The error names the argument and position (`tasks[0]`), never the value,
+      and lists this session's task ids, newest first, at most 20 and then a count. Chosen over rejecting only the bad id,
+      and over echoing a prefix: a long result hides a partial error from a weak model, and echoed hallucinated text kept
+      the loop going (a garbled 260-character string came back as a normal result and was answered with 269 calls).
+    - **Unknown means not in the store at all.** An id of another session's task still works, so a restarted session reads
+      its predecessor's tasks. Who may read what is a separate decision. Chosen over "not this session's task".
+    - **The other id tools change wording only.** pi's `subzero_cancel` and Claude Code's `tasks` and `cancel` use the same
+      shape wording, without the value; they get no list and no existence check. The slash commands keep their messages.
+    Plan: [plans/2026-12-04-1729-feat-pi-await-any-and-task-id-hardening-plan.md](plans/2026-12-04-1729-feat-pi-await-any-and-task-id-hardening-plan.md).

@@ -359,6 +359,15 @@ component ClaudeMcpServer {
     tool, continue tool and discard tool must reject malformed supplied values
     rather than silently treating them as omitted.
 
+    The await tool and the continue tool must also reject, before they wait,
+    send or mark anything, a task id of the wrong shape and a well-formed task
+    id that no task in the task record has, with a tool error that names the
+    argument and its position, such as tasks[0], never repeats the value, and,
+    when the conversation is known, lists the task ids of this session, newest
+    first. Repeated task ids of an await call count once. The tasks tool and the
+    cancel tool report a task id of the wrong shape in the same words and
+    otherwise behave as before.
+
     A session cancel run by the server must reach only the tasks of this
     server,
     and a cancel of a task that another process owns must report that and
@@ -401,6 +410,11 @@ component ClaudeMcpServer {
   cases {
     In every case here the agent file also holds the medium tier and a
     general agent.
+
+    An await call with a task id of the wrong shape among its task ids returns a
+    tool error that names tasks[1] and not the value, and waits for none of the
+    tasks. An await call, and a continue call, with a well-formed task id that
+    no task has returns a tool error and lists the task ids of the session.
 
     A delegate call with wait false returns its task id at once, and await with
     a

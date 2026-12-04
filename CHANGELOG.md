@@ -14,6 +14,12 @@
   session's tasks. A queued task now shows its model and its place and no elapsed time, on pi, Claude Code and the CLI.
   Claude Code's `await` keeps its 30-second default and 600-second cap.
 
+- pi's `subzero_await` takes `wait_for: "any"` to return at the first result instead of waiting for the slowest task;
+  the others are listed by status line and report by completion notice, and a result already collected never ends the
+  wait. A malformed task id, or one no task has, now fails the call with an error that names the position
+  (`tasks[0]`), never the value, and lists the session's task ids; this holds for pi's `subzero_await`, `subzero_tasks`,
+  `subzero_continue` and `subzero_discard` and for Claude Code's `await` and `continue`.
+
 - Start a child on top of earlier work with a fresh context. `subagent` (pi) and `delegate` (Claude Code) take an
   optional `base`: a task id (the branch `subzero/<id>` of any task) or any git ref or commit. The worktree is cut from
   that commit instead of the project root's `HEAD`, resolved once when you make the call, and the brief says where it
