@@ -38,7 +38,7 @@ limits before you use it:
   is on, but the hook denies nothing and every subagent runs on Claude.
 - Worktree-isolated and fork Agent spawns always stay on Claude. A subzero child
   works in the shared checkout unless you ask for a worktree with the `workspace`
-  option of `delegate` (see [Worktrees](docs/configuration.md#worktrees-a-child-in-a-git-worktree-of-its-own)).
+  option of `delegate`, and `base` starts that worktree from an earlier task or a git ref (see [Worktrees](docs/configuration.md#worktrees-a-child-in-a-git-worktree-of-its-own)).
 
 The plugin's hooks run in every project where it is installed: one when a session
 starts, one on every Agent call, and a background completion hook at Stop. In a project

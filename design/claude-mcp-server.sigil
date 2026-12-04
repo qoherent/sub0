@@ -524,7 +524,11 @@ component ClaudeMcpServer {
 
   interface {
     Let the delegate tool accept an optional workspace, shared or worktree,
-    which it passes to the delegation. Let the delegate tool and the continue
+    which it passes to the delegation, and an optional base, a task id, git ref
+    or commit that the worktree of the task starts from, which it passes too.
+    Refuse a base that is not text, and a base with the shared workspace,
+    before any task starts. Return a refusal of a base by the service as an
+    error without the advice to pass back. Let the delegate tool and the continue
     tool accept an optional priority, low, normal or high, which orders a
     task that has to wait for a free slot of its model and stops no running
     child. Refuse a priority that is none of the three with an error that

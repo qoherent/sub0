@@ -71,7 +71,8 @@ component TaskCore {
 
     The result of a turn of a worktree task also holds the workspace facts that
     the workspace port reports when the child run ended: the branch, the commit
-    it made, the start commit, the worktree path, whether anything changed, and
+    it made, the start commit, the base ref when the task has a base, the
+    worktree path, whether anything changed, and
     a note when the port could not commit or found the worktree on another
     branch. A failed, timed out or cancelled result holds them too, so that
     partial work is never read as nothing. A turn that a forced cancel ended,
@@ -100,8 +101,11 @@ component TaskCore {
     child in the *working directory* that the *workspace port* prepares for it
     before each child run starts, and the port also hands back the
     *workspace facts* of the task: the path, the branch, the start commit and
-    whether the project root held uncommitted changes. TaskCore reads into none
-    of these.
+    whether the project root held uncommitted changes. A worktree task may also
+    have a *base*, a ref and the commit it resolved to, which its caller gave
+    when it made the task request and which TaskCore keeps in the task record
+    through every write of the workspace, so that every later turn starts from
+    that commit. TaskCore reads into none of these.
 
     A task also has an optional *task meta*, a map of short text values that
     its caller gave when it made the task request. TaskCore keeps it in the
@@ -368,9 +372,10 @@ component TaskCore {
   interface {
     Accept in the task request the task meta of the task. Accept in the task
     request the workspace of the task and the workspace port, which TaskCore
-    holds like the child port and never reads into. Before
+    holds like the child port and never reads into, and the optional base of
+    the task. Before
     it starts each child run of a worktree task, ask the port to prepare the
-    workspace and hand the child port the working directory it returns, with
+    workspace, from the base commit when the task has one, and hand the child port the working directory it returns, with
     the project root unchanged. A cancel while the port prepares stops the
     preparation and ends the turn cancelled with no child started. When a
     non-forced cancel awaits the port, report its cleanup failure in the

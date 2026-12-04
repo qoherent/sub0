@@ -18,8 +18,9 @@ component Workspace {
     A *worktree* is a git worktree of the repository that holds the project
     root, in the directory worktrees/<task id> of the store folder, on a
     *task branch* named subzero/<task id>. It is cut from the head of the
-    project root when it is created, and that commit is its *start commit*,
-    which is recorded once and kept when the worktree is reused. When
+    project root when it is created, or from its *base*, a commit that the
+    caller named, and that commit is its *start commit*, which is recorded
+    once and kept when the worktree is reused. When
     the project root is a folder inside the repository, the working directory
     of the child is the same folder inside the worktree. A worktree is locked
     while a child run uses it.
@@ -34,10 +35,12 @@ component Workspace {
 
   logic {
     Prepare a worktree workspace for a task: read the head and uncommitted state of
-    the project root, create the worktree and its branch or reuse the one that
-    exists, and return the working directory and the facts. A worktree whose
+    the project root, create the worktree and its branch, from the base when
+    the task has one, or reuse the one that exists, and return the working
+    directory and the facts. A worktree whose
     directory is gone is created again on its branch, or on a new branch from
-    the head when the branch is gone too, and one that is still locked after a
+    its base, else from the head, when the branch is gone too, and one that is
+    still locked after a
     crash keeps its lock. If preparation fails or is cancelled, remove what
     the attempt created and report the reason and any cleanup failure.
 
@@ -50,7 +53,10 @@ component Workspace {
 
     Discard a worktree: check the task branch, the worktree HEAD and its
     uncommitted changes. Refuse unmerged commits, unreadable safety state or
-    uncommitted changes unless forced. Report each completed removal step and
+    uncommitted changes unless forced. When the start commit of the task came
+    from a base that the head cannot reach, the refusal gives the commits new
+    since the start and the commits inherited from the base separately.
+    Report each completed removal step and
     any failure or possible loss, including when removal may be partial. Keep
     the task branch if removal or pruning fails.
 
@@ -87,7 +93,12 @@ component Workspace {
     committed and whose second turn changed nothing keeps both. A project root
     that holds an uncommitted edit starts the child from the head without it
     and reports that. A worktree whose directory a person deleted is created
-    again on continue, and a discard of it still finishes.
+    again on continue, and a discard of it still finishes. A task cut from a
+    base starts from that commit and not from the head, also when it changed
+    nothing and is continued after its worktree was removed. A task whose
+    branch adds nothing to its base is removed at settle, and the branch of its
+    base is left alone. A discard of a branch with 2 new and 3 inherited
+    commits is refused with both counts, and force still discards it.
 
   }
 

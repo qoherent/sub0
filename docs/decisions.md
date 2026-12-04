@@ -628,3 +628,40 @@ These were decided one at a time with the user while planning area C of the `pi-
       refreshed only when the place changes: a growing number reads as a stall while the task only waits for a slot.
       A running task keeps its elapsed time from launch, and the Claude Code progress line keeps its own.
     Plan: [plans/2026-12-04-1256-feat-pi-await-wait-and-queued-status-plan.md](plans/2026-12-04-1256-feat-pi-await-wait-and-queued-status-plan.md).
+
+69. **A worktree task can start from a base, an earlier task branch or any ref, instead of the project root's HEAD.**
+    This amends decision 64's "cut from the project root's HEAD" and "a fresh one from HEAD when the branch is gone".
+    Capture, removal, discard and the settle event (decisions 64 and 66) otherwise stand.
+    - **Where.** An optional `base` on pi's `subagent` and Claude Code's `delegate`; there is no new tool and no `fresh`
+      option on `subzero_continue`. A coordinator whose builder overflowed its context starts a new child with a fresh
+      context on top of the unverified branch, without merging it into `main` and without writing git steps into the
+      brief. Chosen over a `fresh` flag on `subzero_continue`: a second way to do one thing, and a rule would be needed
+      for what "the same agent" means once the agent file has changed. The command line takes no `base`.
+    - **What it names.** A well-formed task id means the branch `subzero/<id>` of any task in the store, also one of
+      another session; any other value is a git ref or commit in the project root. Chosen over task ids only and over refs
+      only: a swarm stacks tasks in one session, and a restarted session or a feature branch needs the ref form.
+    - **Resolved once.** The base is resolved to a commit when the call is made and stored in the task record, so a task
+      that waits in the queue, or is continued after its worktree was removed or its branch deleted, still starts from
+      that commit and never from HEAD. The branch is cut by commit, so a base branch that another worktree has checked out
+      is no obstacle. `base` implies a worktree: it is refused with `worktree: false` or `workspace: shared`, and an agent
+      whose default is shared runs in a worktree with a notice that says so.
+    - **Refused before any task is made.** A base naming a task that is queued or running, because a running task's branch
+      holds only its last commit and the base would be quietly stale; a base whose work was not fully recorded (a capture
+      note, no worktree facts after a forced cancel, or an abandoned task), because a child on a base with missing work is
+      hard for the coordinator to notice, with the advice to continue or discard that task; and each of an unknown task, a
+      shared task, a discarded task, a task that made no changes, a gone branch and a value that names no commit, with a
+      plain message that never repeats a value that is not a well-formed task id. Chosen over allowing a running or
+      incomplete base with a notice, and over ignoring it.
+    - **The running check is by branch name only.** `base: "subzero/<id>"` and the task id are checked; a raw commit id is
+      not. Chosen over comparing commits: a builder that just started has its start commit as its tip, often the same
+      commit as `main`, so a commit check would refuse `base: "main"`. The commit-id backdoor is accepted and documented.
+      A stacked task also needs its base commit to exist: if its only branch is discarded and git collects the commit, a
+      later worktree creation fails with the usual error.
+    - **Told to the child and the parent.** The stored brief ends with `Workspace starts from <ref> at commit <sha>`, the
+      reply notice names the ref and commit instead of "the HEAD of the project root", and the worktree facts, status text
+      and listing name the base ref next to the start commit.
+    - **Discard keeps its rule and adds counts.** When the start commit of a task with a base is not reachable from the
+      project root's HEAD, the refusal reports the commits new since the start and those inherited from the base
+      separately; `force` is unchanged. Chosen over treating the base's commits as owned by the base: that could delete
+      work nobody else holds once the base branch is discarded.
+    Plan: [plans/2026-12-04-1728-feat-branch-based-fresh-context-worktrees-plan.md](plans/2026-12-04-1728-feat-branch-based-fresh-context-worktrees-plan.md).

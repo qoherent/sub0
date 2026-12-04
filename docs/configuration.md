@@ -239,7 +239,7 @@ requests are still refused.
 
 **What happens.**
 - When the child starts, subzero cuts a worktree from the project root's `HEAD`
-  on a branch `subzero/<task id>`, in `.agents/subzero/worktrees/<task id>/` (the
+  (or from a `base`, below) on a branch `subzero/<task id>`, in `.agents/subzero/worktrees/<task id>/` (the
   store folder ignores itself, so the root's `git status` stays clean). The child's
   working directory is that worktree, or the same folder inside it when the
   project root is a folder inside the repository. The worktree is locked while a
@@ -258,8 +258,9 @@ requests are still refused.
   result's status and says what was left where.
 - A task that changed nothing (its branch is still at its start commit and its tree
   is clean) has its worktree and branch removed at once, and the result says so. A
-  later `continue` cuts a fresh worktree from the then-current `HEAD`. Every other
-  worktree stays until you discard it.
+  later `continue` cuts a fresh worktree from the then-current `HEAD`, or from the
+  base commit when the task has a base. Every other worktree stays until you
+  discard it.
 - `continue` and steering reuse the worktree and its branch. If the directory was
   lost, `continue` adds it again on the task branch. `subzero attach` opens the
   session in the worktree and refuses, naming the path, when the directory is
@@ -267,6 +268,27 @@ requests are still refused.
 - A crash, an abandoned task or a forced shutdown commits nothing and leaves the
   worktree where it is. `subzero tasks` and `/subzero` show its path and branch, and
   say when it was removed, discarded, or its directory is missing.
+
+**Starting from a base.** Pass `base` to `subagent` (pi) or `delegate` (Claude Code)
+to cut the worktree from an earlier task or any ref instead of the project root's
+`HEAD`, so a new child with a fresh context sees that work and nothing else of its
+context, with no merge into `main`. A well-formed task id (`sz-7jdvdw`) names the
+branch `subzero/<id>` of any task in the store, also one of an earlier session;
+any other value is a git ref or commit in the project root. `base` implies a
+worktree: it is refused with `worktree: false` or `workspace: "shared"`, and an
+agent whose default is shared runs in a worktree and the reply says so. The base is
+resolved to a commit when you make the call and recorded, so a task that waits in
+the queue, or is continued after its worktree was removed, still starts from that
+commit. The brief ends with a line `Workspace starts from <ref> at commit <sha>`, and
+the result, status text and listing name the base ref. A call is refused, and no
+task is made, when the base names a task that is queued or running, or whose work
+was not fully recorded (a capture note, a forced cancel or an abandoned task:
+continue or discard it first), or a task that does not exist, has no worktree, was
+discarded or made no changes, or a value that names no commit. The running check
+is by branch name only, so a raw commit id of a running task is not checked and
+lacks that task's uncommitted work. A stacked task needs its base commit to exist:
+if the base branch is discarded and git later collects the commit, creating the
+worktree fails. Subzero still never merges, rebases or pushes.
 
 **If a worktree cannot be made** (the project root is not inside a git repository,
 a bare repository, a repository with no commits, git missing) the task fails with
@@ -284,7 +306,9 @@ worktree's current HEAD: a detached or switched HEAD that the project root does
 not reach needs force. Force can make commits unreachable and lose uncommitted
 changes; the reply reports the loss or says when it could not assess it. A
 failed removal can be partial, and the reply reports what happened. A squash or
-rebase merge is not seen as merged, so the merged branch needs force. A parent's tools reach only
+rebase merge is not seen as merged, so the merged branch needs force. For a task
+with a base whose start commit the root's `HEAD` does not reach, the refusal counts
+the commits new since the start and those inherited from the base separately. A parent's tools reach only
 the tasks of their own conversation; the command line reaches any task. Discard
 also deletes ignored files in the worktree, and running it twice is harmless.
 If another checkout or directory has replaced the task worktree, Subzero keeps
@@ -811,7 +835,7 @@ object:
 | `failureKind`, `message` | Only when the turn failed: `timeout`, `crashed`, `error` or `skill_mismatch`, and the reason |
 | `durationMs` | How long the child ran, when it ran |
 | `usage` | Tokens, cost and context use, as in the result. A measure subzero could not get is `{ unavailable: "<why>" }`, never zero and never absent. A turn cancelled before its child started has every measure unavailable |
-| `workspace` | For a worktree task: the branch, the commit, the start commit and whether anything changed |
+| `workspace` | For a worktree task: the branch, the commit, the start commit, the base ref when the task has a base, and whether anything changed |
 | `meta` | The caller's metadata, or an empty object |
 
 The event holds none of the child's own text.

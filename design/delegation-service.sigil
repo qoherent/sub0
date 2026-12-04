@@ -49,7 +49,10 @@ component DelegationService {
     A delegation also holds an optional *workspace*, shared or worktree, which
     overrides the workspace of its agent definition in either direction. The
     workspace of a task is the delegation, else the agent definition, else
-    shared, decided once when the task is made. A *discard* is the request of a
+    shared, decided once when the task is made. A delegation also holds an
+    optional *base*, the id of an earlier task or any git ref or commit, which
+    starts the worktree of the task from that commit, and implies a worktree.
+    A *discard* is the request of a
     front end to remove the worktree and the task branch of a task, with a task
     id, an optional *force* and the optional parent session id of its caller.
 
@@ -450,7 +453,8 @@ component DelegationService {
     process, and a task with no worktree, with the reason. It must refuse a
     task whose branch holds commits that the head of the project root cannot
     reach, and a worktree with uncommitted changes, unless the discard carries
-    force, and in both cases it must name what would be lost. A discard with a
+    force, and in both cases it must name what would be lost, and for a task
+    with a base the new and the inherited commits separately. A discard with a
     parent session id must reach only a task of that parent session, and one
     without reaches any task. A discard must run on the same queue as the
     continuations of its task, so that a discard and a continuation of one task
@@ -736,7 +740,23 @@ component DelegationService {
     the path and branch of the worktree of a task in its status and listing
     while it exists, and say when it was removed or its directory is missing. A
     delegate reply for a worktree task says that the child starts from the head
-    of the project root without its uncommitted changes.
+    of the project root without its uncommitted changes, and for a task with a
+    base says which ref and commit it starts from instead.
+
+    Resolve a base once, when the delegation is made, and before any task
+    exists: a task id names the branch subzero/<task id> of any task in the
+    store, and any other value is a git ref or commit in the project root. A
+    delegation with a base and an explicit shared workspace is refused, and an
+    agent whose own workspace is shared runs in a worktree with a notice that
+    says so. Refuse, with a reason of its own, a base that names a task that
+    does not exist, has no worktree, was discarded, is queued or running, made
+    no changes or never made a worktree, or whose work was not fully recorded
+    (its last result carries a note or no workspace facts, or it was
+    abandoned), a branch that is gone, and a value that names no commit. A
+    refusal repeats no value that is not a well-formed task id. The running
+    check is by task branch name only, so a raw commit id is not checked. The
+    brief of a task with a base ends with one line that names the ref and the
+    short commit that the workspace starts from.
 
     Accept a delegation with an optional requested agent name, an optional
     model tier and

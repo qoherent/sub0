@@ -161,8 +161,8 @@ component PiExtension {
     the agent file does not load, the description has neither the tiers nor
     the agents. The flow ends there.
 
-    The subagent tool describes its brief text, workspace override and async
-    default, including the forced wait in print and JSON modes. Its agent list
+    The subagent tool describes its brief text, workspace override, base and
+    async default, including the forced wait in print and JSON modes. Its agent list
     text names worktree as the field that overrides the marked workspace.
 
     The subzero tools reject an invalid supplied task id for subzero_cancel
@@ -472,7 +472,10 @@ component PiExtension {
   interface {
     Map the worktree field of the subagent tool to the workspace of the
     delegation: true is worktree, false is shared and none leaves it to the
-    agent. Let the subagent tool accept an optional priority, low, normal or
+    agent. Let the subagent tool accept an optional base, a task id, git ref or
+    commit that the worktree of the task starts from, which it passes to the
+    delegation, and refuse a base that is not text, and a base with the worktree
+    field false, before any task starts. Let the subagent tool accept an optional priority, low, normal or
     high, and an optional meta, which it passes to the delegation as the task
     meta, and let the subzero_continue tool accept an optional priority. Refuse
     a priority that is none of the three, and a meta that is over the bounds
@@ -483,7 +486,8 @@ component PiExtension {
     subzero:turn-settled as one event with version 1, the session id, the
     task id, the turn number, the agent name, the status, the failure kind and
     the message when there are any, the duration when there is one, the usage,
-    the workspace facts when there are any, and the task meta. A turn with no
+    the workspace facts when there are any, with the base ref when the task has
+    one, and the task meta. A turn with no
     usage in its result gets a usage whose every measure is unavailable. The
     event holds no result text. Publish no event for a settle report of
     another parent session id, none after the end of the pi session, and none

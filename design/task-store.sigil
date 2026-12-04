@@ -33,7 +33,8 @@ component TaskStore {
 
     task.json also holds the workspace of the task and, once its workspace port
     has prepared a worktree, the *workspace facts* of that worktree: the path,
-    the branch and the start commit. A later process loads them to continue,
+    the branch and the start commit, and its base, a ref and a commit, when it
+    has one. A later process loads them to continue,
     attach to or discard the task, and a record written before they existed
     reads as a shared task. task.json also holds the task meta of the task,
     when it has one, and a record written before it existed reads as a task
