@@ -12,7 +12,7 @@ import type { ChildRunState } from '../core/types.js';
 import { UnsupportedHostError } from '../kernel/kernel.js';
 import { BaseRefusedError, EmptyBriefError, type DelegationService } from '../service/delegation-service.js';
 import { PRIORITIES, parsePriority } from '../service/priority.js';
-import { cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, pendingOf } from '../service/status-text.js';
+import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, invalidTaskIdText, pendingOf, uniqueIds, unknownTaskIdText } from '../service/status-text.js';
 import { deliveredTurns, describeReply, formatAwaitWithShown, formatListing, MCP_TOOL_NAMES, REPLY_BUDGET_CHARS } from './format.js';
 import { readCallMarker, readPromptMarker } from './parent-session.js';
 import { ProgressReporter, type ProgressOptions } from './progress.js';
@@ -164,7 +164,7 @@ function argumentError(name: string, args: Record<string, unknown>): string | un
     const unknown = Object.keys(args).find((key) => key !== 'task');
     if (unknown !== undefined) return `unknown cancel argument "${unknown}"; use task for one task, or omit it to cancel the session`;
     if (Object.hasOwn(args, 'task') && (typeof args.task !== 'string' || !isTaskId(args.task))) {
-      return 'task must be a valid task id; omit task to cancel the session';
+      return `${invalidTaskIdText('task')}; omit task to cancel the session`;
     }
   }
   const fields: Record<string, Record<string, 'string' | 'boolean' | 'strings' | 'seconds'>> = {
@@ -282,6 +282,15 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
     return { tools: TOOLS.map((tool) => (tool.name === 'delegate' ? { ...tool, description } : tool)) };
   });
 
+  /** The task ids of the conversation for an id error, or none when the conversation is not known. */
+  const sessionIds = (session: string | undefined) => (session === undefined ? Promise.resolve(undefined) : service.sessionTaskIds(session));
+  /** The error for a malformed id, or for one that no task has, before a call waits or changes anything. */
+  const taskIdError = async (name: string, ids: readonly string[], session: string | undefined): Promise<string | undefined> => {
+    const bad = badTaskIdAt(name, ids);
+    if (bad !== undefined) return invalidTaskIdText(bad, await sessionIds(session));
+    const first = (await service.missing(uniqueIds(ids)))[0];
+    return first === undefined ? undefined : unknownTaskIdText(`${name}[${ids.indexOf(first)}]`, await sessionIds(session));
+  };
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
     const toolUseId = request.params._meta?.['claudecode/toolUseId'];
@@ -386,7 +395,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
         case 'tasks': {
           const task = stringArg(args, 'task');
           if (task !== undefined) {
-            if (!isTaskId(task)) return text(`"${task}" is not a task id`, true);
+            if (!isTaskId(task)) return text(invalidTaskIdText('task'), true);
             const views = await service.list();
             const view = views.find((v) => v.taskId === task);
             if (view === undefined) return text(`task: ${task} · no such task`);
@@ -404,8 +413,11 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
         }
 
         case 'await': {
-          const ids = Array.isArray(args.tasks) ? args.tasks.filter((t): t is string => typeof t === 'string') : [];
-          if (ids.length === 0) return text('await needs at least one task id', true);
+          const listed = Array.isArray(args.tasks) ? args.tasks.filter((t): t is string => typeof t === 'string') : [];
+          if (listed.length === 0) return text('await needs at least one task id', true);
+          const idError = await taskIdError('tasks', listed, currentSession);
+          if (idError !== undefined) return text(idError, true);
+          const ids = uniqueIds(listed);
           const seconds = typeof args.timeout_s === 'number' && args.timeout_s >= 0 ? Math.min(args.timeout_s, MAX_AWAIT_SECONDS) : 30;
           const onAbort = () => {
             if (Date.now() - startedAt < 120_000) void service.cancelSession(currentSession);
@@ -445,11 +457,12 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
         case 'continue': {
           const task = stringArg(args, 'task');
           const message = stringArg(args, 'message');
-          if (task === undefined || !isTaskId(task)) return text(`"${task ?? ''}" is not a task id`, true);
+          if (task === undefined || !isTaskId(task)) return text(invalidTaskIdText('task', await sessionIds(currentSession)), true);
           if (message === undefined || message.trim() === '') return text('continue needs a message', true);
           const priority = parsePriority(args.priority);
           if ('error' in priority) return text(priority.error, true);
           await service.start();
+          if ((await service.missing([task])).length > 0) return text(unknownTaskIdText('task', await sessionIds(currentSession)), true);
           // A new turn waits only when asked to; a steered or queued message always replies at once.
           // Forced to true where the wait of a delegate call is: a non-interactive or unknown mode, or
           // no known parent session id while wake markers are in use.

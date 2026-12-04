@@ -10,6 +10,7 @@ import { formatListing } from '../../src/mcp/format.js';
 import { writeCallMarker, writePromptMarker } from '../../src/mcp/parent-session.js';
 import { createSubzeroServer } from '../../src/mcp/server.js';
 import { DelegationService } from '../../src/service/delegation-service.js';
+import { invalidTaskIdText } from '../../src/service/status-text.js';
 import { commitAll, git } from '../workspace/helpers.js';
 import type { TaskView } from '../../src/store/task-store.js';
 import { FAKE_PI, FAKE_PI_COMMAND, TIERED_YAML, fakePiEnv, isAlive, kernelWithPort, GLOBAL_MEDIUM_YAML, makeProject, manualPort, piKernel, tempDir, until, useGlobalConfig } from '../helpers.js';
@@ -103,6 +104,75 @@ describe('MCP argument errors', () => {
     session = 'A';
     h.started[0]!.settle();
     await h.service.waitFor(id, 5000);
+    await h.client.close();
+  });
+
+  it('covers AE9: await rejects a malformed or unknown id before it waits, names the position, repeats nothing and lists the session', async () => {
+    const h = await connectManual(TIERED_YAML, 'A');
+    const id = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'keep running' })));
+    await until(() => h.started.length === 1);
+    const garbage = 'Status: timeout while waiting. '.repeat(8);
+    const bad = await h.call('await', { tasks: [id, garbage], timeout_s: 5 });
+    expect(bad.isError).toBe(true);
+    expect(h.textOf(bad)).toContain('invalid task id at tasks[1]');
+    expect(h.textOf(bad)).not.toContain('Status');
+    expect(h.textOf(bad)).toContain(id);
+    const unknown = await h.call('await', { tasks: ['sz-aaaaaa'], timeout_s: 5 });
+    expect(unknown.isError).toBe(true);
+    expect(h.textOf(unknown)).toContain('unknown task id at tasks[0]; no task has that id');
+    expect(h.textOf(unknown)).toContain(id);
+    // Nothing was waited on or collected.
+    expect(h.service.store.isCollected(id, 1)).toBe(false);
+    expect((await h.service.collect(id)).kind).toBe('running');
+    h.started[0]!.settle();
+    await h.service.waitFor(id, 5000);
+    await h.client.close();
+  });
+
+  it('covers AE9: continue rejects a malformed or unknown id and sends no message', async () => {
+    const h = await connectManual(TIERED_YAML, 'A', { steers: true, resume: true });
+    const id = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'keep running' })));
+    await until(() => h.started.length === 1);
+    for (const [task, expected] of [['not-an-id', /invalid task id at task;/], ['sz-aaaaaa', /unknown task id at task;/]] as const) {
+      const reply = await h.call('continue', { task, message: 'more' });
+      expect(reply.isError).toBe(true);
+      expect(h.textOf(reply)).toMatch(expected);
+      expect(h.textOf(reply)).not.toContain(task);
+      expect(h.textOf(reply)).toContain(id);
+    }
+    expect(h.started).toHaveLength(1);
+    expect(h.started[0]!.steers).toEqual([]);
+    h.started[0]!.settle();
+    await h.service.waitFor(id, 5000);
+    await h.client.close();
+  });
+
+  it('gives an id error no session list when the conversation is not known, and counts a repeated await id once', async () => {
+    const h = await connectManual(TIERED_YAML, undefined);
+    const bad = await h.call('await', { tasks: ['nope'] });
+    expect(bad.isError).toBe(true);
+    expect(h.textOf(bad)).not.toContain('\n');
+    const id = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'work' })));
+    await until(() => h.started.length === 1);
+    h.started[0]!.emit({ kind: 'prompt_sent' });
+    h.started[0]!.settle({ lastAssistantText: 'only once' });
+    const reply = await h.call('await', { tasks: [id, id], timeout_s: 5 });
+    expect(reply.isError).not.toBe(true);
+    expect(h.textOf(reply).match(/only once/g)).toHaveLength(1);
+    await h.client.close();
+  });
+
+  it('tasks and cancel report a malformed id in the shared words without the value; tasks keeps its reply for an unknown id', async () => {
+    const h = await connectManual(TIERED_YAML, 'A');
+    const tasks = await h.call('tasks', { task: 'not-an-id' });
+    expect(tasks.isError).toBe(true);
+    expect(h.textOf(tasks)).toBe(invalidTaskIdText('task'));
+    const cancel = await h.call('cancel', { task: 'not-an-id' });
+    expect(cancel.isError).toBe(true);
+    expect(h.textOf(cancel)).toBe(`${invalidTaskIdText('task')}; omit task to cancel the session`);
+    const unknown = await h.call('tasks', { task: 'sz-aaaaaa' });
+    expect(unknown.isError).not.toBe(true);
+    expect(h.textOf(unknown)).toContain('no such task');
     await h.client.close();
   });
 
