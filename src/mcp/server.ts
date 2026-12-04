@@ -270,10 +270,9 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
       if (root === undefined) return DELEGATE_DESCRIPTION;
       const tiers = routableTiers(root, service.supportedHosts());
       const agentBlock = agentListText(describedAgents(root));
-      const parts = requiresAgent(root) ? [DELEGATE_HEAD, DELEGATE_TAIL].join(' ') : DELEGATE_DESCRIPTION;
-      const pieces = [parts];
-      if (tiers.length > 0) pieces.push(`Tiers you can pass as tier: ${tiers.map((t) => `${t.tier} → ${t.model} (host ${t.host})`).join('; ')}.`);
-      const head = pieces.join(' ');
+      const parts = [requiresAgent(root) ? `${DELEGATE_HEAD} ${DELEGATE_TAIL}` : DELEGATE_DESCRIPTION];
+      if (tiers.length > 0) parts.push(`Tiers you can pass as tier: ${tiers.map((t) => `${t.tier} → ${t.model} (host ${t.host})`).join('; ')}.`);
+      const head = parts.join(' ');
       return agentBlock === '' ? head : `${head}\n${agentBlock}`;
     } catch {
       return DELEGATE_DESCRIPTION;

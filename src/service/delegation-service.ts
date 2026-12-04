@@ -375,7 +375,7 @@ export class DelegationService {
   private readonly sessions = new Map<string, Set<string>>();
   /** What each task this process started was matched on, in start order; it leaves with the task. */
   private readonly matchData = new WeakMap<Task, { key?: string; identity: string; order: number }>();
-  private started = 0;
+  private startedCount = 0;
   private readonly opening = new Map<string, Set<Opening>>();
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly sinks = new Set<NoticeSink>();
@@ -563,7 +563,7 @@ export class DelegationService {
     });
     const turn = task.latest;
     this.attachTurn(task, turn, options, agent.parallel, delegation.parentSessionId, delegation.priority ?? DEFAULT_PRIORITY);
-    this.matchData.set(task, { ...(delegation.key !== undefined ? { key: delegation.key } : {}), identity, order: this.started++ });
+    this.matchData.set(task, { ...(delegation.key !== undefined ? { key: delegation.key } : {}), identity, order: this.startedCount++ });
 
     let workspaceNotice: string | undefined;
     if (base !== undefined) workspaceNotice = `workspace: worktree; the child starts from ${startsFrom(base)}, not from the HEAD of the project root`;
