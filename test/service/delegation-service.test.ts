@@ -57,7 +57,7 @@ describe('DelegationService', () => {
     const svc = service(makeProject(), port);
     const first = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
     await new Promise((resolve) => setTimeout(resolve, 15));
-    const second = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    const second = await svc.delegate({ agent: 'helper', briefText: 'more work', parentSessionId: 'A' }, { wait: false });
     const other = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'B' }, { wait: false });
     if (first.kind === 'result' || second.kind === 'result' || other.kind === 'result') throw new Error('expected live tasks');
     expect(await svc.sessionTaskIds('A')).toEqual([second.taskId, first.taskId]);
@@ -616,6 +616,159 @@ describe('DelegationService require_agent', () => {
     expect(err.message).toContain(`agent "bad name ${'y'.repeat(30)}…"`);
     expect(err.message).toContain(`${'x'.repeat(39)}…`);
     expect(err.message).toMatch(/and 6 more$/);
+  });
+});
+
+describe('DelegationService duplicate suppression', () => {
+  const S = 'session-A';
+  const call = (svc: DelegationService, extra: Partial<Parameters<DelegationService['delegate']>[0]> = {}, wait = false) =>
+    svc.delegate({ agent: 'free', briefText: 'build a4', parentSessionId: S, ...extra }, { wait });
+  const idOf = (reply: DelegateReply) => (reply as { taskId: string }).taskId;
+  const noticeOf = (reply: DelegateReply) => (reply as { notice?: string }).notice;
+  const storedIds = (svc: DelegationService) => svc.store.list().map((t) => t.taskId);
+
+  it('covers AE8: a second call with the same key and another brief returns the first task with the notice and starts nothing', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = await call(svc, { key: 'a4' });
+    const second = await call(svc, { key: 'a4', briefText: 'build a4 final', files: ['x'], priority: 'high', meta: { goal: 'g' } });
+    expect(idOf(second)).toBe(idOf(first));
+    expect(second.kind).toBe('started');
+    expect(noticeOf(second)).toBe(`no new task started: ${idOf(first)} is already running (matched on key "a4"); this call's brief, files, priority and meta were not used; cancel ${idOf(first)} first to replace it`);
+    expect(started).toHaveLength(1);
+    expect(storedIds(svc)).toEqual([idOf(first)]);
+    expect(noticeOf(first)).toBeUndefined();
+  });
+
+  it('covers AE9: the same agent, model, workspace, base and brief returns the first task; another model, files or workspace starts a second', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = await call(svc);
+    const same = await call(svc);
+    expect(idOf(same)).toBe(idOf(first));
+    expect(noticeOf(same)).toContain('matched as an identical call');
+    const second = await call(svc, { tier: 'small' });
+    const third = await call(svc, { files: ['a.txt'] });
+    const fourth = await call(svc, { workspace: 'worktree' }).catch((e) => e);
+    expect(new Set([idOf(first), idOf(second), idOf(third)]).size).toBe(3);
+    expect(started.length).toBeGreaterThanOrEqual(3);
+    expect(fourth).not.toMatchObject({ taskId: idOf(first) });
+  });
+
+  it('covers AE10: the same brief with different keys starts two tasks; a keyed call does not match an unkeyed task; an unkeyed call matches the earliest keyed one', async () => {
+    const { port } = manualPort();
+    const svc = service(makeProject(), port);
+    const a = await call(svc, { key: 'one' });
+    const b = await call(svc, { key: 'two' });
+    expect(idOf(a)).not.toBe(idOf(b));
+    const svc2 = service(makeProject(), manualPort().port);
+    const unkeyed = await call(svc2);
+    const keyed = await call(svc2, { key: 'k' });
+    expect(idOf(keyed)).not.toBe(idOf(unkeyed));
+    const svc3 = service(makeProject(), manualPort().port);
+    const k1 = await call(svc3, { key: 'k1' });
+    await call(svc3, { key: 'k2' });
+    expect(idOf(await call(svc3))).toBe(idOf(k1));
+  });
+
+  it('covers AE11: a settled task never suppresses, failed, uncollected or cancelled', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = await call(svc, { key: 'a4' });
+    started[0]!.settle({ status: 'failed', message: 'boom', lastAssistantText: null });
+    await until(() => svc.store.readTurns(idOf(first)).some((t) => t.result !== undefined));
+    const again = await call(svc, { key: 'a4' });
+    expect(idOf(again)).not.toBe(idOf(first));
+    expect(noticeOf(again)).toBeUndefined();
+    await svc.cancel(idOf(again));
+    const third = await call(svc, { key: 'a4' });
+    expect(idOf(third)).not.toBe(idOf(again));
+    const identical = await call(svc);
+    await svc.cancel(idOf(identical));
+    expect(idOf(await call(svc))).not.toBe(idOf(identical));
+  });
+
+  it('a settled task that a continuation reopened suppresses while its new turn runs', async () => {
+    const { port, started } = manualPort({ steers: true, resume: true });
+    const svc = service(makeProject(), port);
+    const first = await call(svc, { key: 'a4' });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => svc.store.readTask(idOf(first))?.status === 'completed');
+    expect(await svc.continue({ taskId: idOf(first), message: 'go on', parentSessionId: S }, { wait: false })).toMatchObject({ kind: 'new_turn' });
+    expect(idOf(await call(svc, { key: 'a4' }))).toBe(idOf(first));
+    started[1]!.emit({ kind: 'prompt_sent' });
+    started[1]!.settle();
+    await until(() => svc.runningTurn(idOf(first)) === undefined);
+    expect(idOf(await call(svc, { key: 'a4' }))).not.toBe(idOf(first));
+  });
+
+  it('a queued task suppresses a matching call, and the reply is queued with its place', async () => {
+    const { port } = manualPort();
+    const svc = service(makeProject(), port);
+    await svc.delegate({ agent: 'helper', briefText: 'one', parentSessionId: S }, { wait: false });
+    const queued = await svc.delegate({ agent: 'helper', briefText: 'two', parentSessionId: S }, { wait: false });
+    const dup = await svc.delegate({ agent: 'helper', briefText: 'two', parentSessionId: S }, { wait: false });
+    expect(queued.kind).toBe('queued');
+    expect(dup).toMatchObject({ kind: 'queued', taskId: idOf(queued), place: 1 });
+    expect(noticeOf(dup)).toContain('is already queued');
+  });
+
+  it('covers AE12: aborting a suppressed waited call leaves the existing task running, reports no task, and a waited duplicate returns the existing result and marks it collected', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = await call(svc, { key: 'a4' });
+    const controller = new AbortController();
+    const seen: string[] = [];
+    const waited = svc.delegate({ agent: 'free', briefText: 'other', key: 'a4', parentSessionId: S }, { wait: true, signal: controller.signal, onTask: (id) => seen.push(id), onEvent: () => seen.push('event') });
+    controller.abort();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(started[0]!.cancelled).toBe(false);
+    expect(seen).toEqual([]);
+    started[0]!.settle({ lastAssistantText: 'the result' });
+    const reply = await waited;
+    expect(reply).toMatchObject({ kind: 'result', result: { taskId: idOf(first), status: 'completed' } });
+    expect(noticeOf(reply)).toContain('matched on key "a4"');
+    expect(svc.store.isCollected(idOf(first), 1)).toBe(true);
+  });
+
+  it('covers AE14: a call with no session or an empty session id is never suppressed, and another session starts its own task', async () => {
+    const { port } = manualPort();
+    const svc = service(makeProject(), port);
+    const none = [await call(svc, { parentSessionId: undefined }), await call(svc, { parentSessionId: undefined })];
+    expect(idOf(none[0]!)).not.toBe(idOf(none[1]!));
+    const empty = [await call(svc, { parentSessionId: '' }), await call(svc, { parentSessionId: '' })];
+    expect(idOf(empty[0]!)).not.toBe(idOf(empty[1]!));
+    const mine = await call(svc, { key: 'k' });
+    const other = await call(svc, { key: 'k', parentSessionId: 'session-B' });
+    expect(idOf(other)).not.toBe(idOf(mine));
+  });
+
+  it('covers AE15: two identical calls issued together start one task and both replies name it', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const [a, b] = await Promise.all([call(svc), call(svc)]);
+    expect(idOf(a)).toBe(idOf(b));
+    expect(started).toHaveLength(1);
+    expect([noticeOf(a), noticeOf(b)].filter((n) => n !== undefined)).toHaveLength(1);
+    const [k1, k2] = await Promise.all([call(svc, { key: 'z', briefText: 'x' }), call(svc, { key: 'z', briefText: 'y' })]);
+    expect(idOf(k1)).toBe(idOf(k2));
+    expect(storedIds(svc)).toHaveLength(2);
+  });
+
+  it('a suppressed reply has no worktree or agent notice and writes nothing to the store', async () => {
+    const { port } = manualPort();
+    const root = makeProject();
+    const svc = service(root, port);
+    const first = await call(svc, { agent: 'reviewr', key: 'k9x' });
+    const before = readFileSync(path.join(root, '.agents', 'subzero', 'tasks', idOf(first), 'task.json'), 'utf8');
+    const lines = indexLines(root);
+    const second = await call(svc, { agent: 'reviewr', key: 'k9x' });
+    expect(noticeOf(first)).toMatch(/not configured/);
+    expect(noticeOf(second)).not.toMatch(/not configured|worktree/);
+    expect(readFileSync(path.join(root, '.agents', 'subzero', 'tasks', idOf(first), 'task.json'), 'utf8')).toBe(before);
+    expect(indexLines(root)).toEqual(lines);
+    expect(readFileSync(path.join(root, '.agents', 'subzero', 'tasks', idOf(first), 'task.json'), 'utf8')).not.toContain('k9x');
   });
 });
 

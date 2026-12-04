@@ -51,6 +51,11 @@ export interface Delegation {
   priority?: Priority;
   /** Caller metadata, already checked by the front end; echoed in every settle report of the task, never given to the child. */
   meta?: TaskMeta;
+  /**
+   * Names the task for duplicate suppression, already checked by the front end: while a task of the same session started
+   * with this key is queued or running, a call with it starts nothing and returns that task. Kept in memory only.
+   */
+  key?: string;
   parentSessionId?: string;
 }
 
@@ -243,6 +248,13 @@ export function renderBrief(delegation: Pick<Delegation, 'briefText' | 'files' |
   return brief;
 }
 
+/** What a call that matched an active task is told: nothing started, which task answers, and how to replace it. */
+function duplicateNotice(task: Task, key: string | undefined): string {
+  const state = task.startedAt === null ? 'queued' : 'running';
+  const how = key !== undefined ? `matched on key "${key}"` : 'matched as an identical call';
+  return `no new task started: ${task.taskId} is already ${state} (${how}); this call's brief, files, priority and meta were not used; cancel ${task.taskId} first to replace it`;
+}
+
 /**
  * Keeps a child run Pending while its model has reached its parallel limit, and releases the waiting runs
  * of a model highest priority first, and in the order they queued among equal priorities. The unit is a
@@ -361,6 +373,9 @@ export class DelegationService {
   private readonly registry = new Map<string, Task>();
   private readonly taskSessions = new Map<string, string>();
   private readonly sessions = new Map<string, Set<string>>();
+  /** What each task this process started was matched on, in start order; it leaves with the task. */
+  private readonly matchData = new WeakMap<Task, { key?: string; identity: string; order: number }>();
+  private started = 0;
   private readonly opening = new Map<string, Set<Opening>>();
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly sinks = new Set<NoticeSink>();
@@ -526,19 +541,29 @@ export class DelegationService {
     const base = delegation.base !== undefined ? await this.resolveBase(delegation.base) : undefined;
     const ownWorkspace = delegation.workspace ?? agent.workspace ?? 'shared';
     const workspace = base !== undefined ? 'worktree' : ownWorkspace;
+    const brief = renderBrief(delegation, base);
+    // From the lookup to the record below nothing is awaited, so two calls made together cannot both miss.
+    const identity = JSON.stringify([agent.name, agent.model, workspace, base?.commit ?? null, brief]);
+    const existing = this.activeMatch(delegation, identity);
+    if (existing !== undefined) {
+      // A suppressed call owns nothing: no abort listener, no event or state hook, no queue admission, no onTask.
+      const reply = options.wait ? await this.waitTurn(existing, existing.latest, options) : this.liveReply(existing);
+      return { ...reply, notice: duplicateNotice(existing, delegation.key) };
+    }
     const task = core.start({
       agent,
       port,
       workspace,
       childHostOptionsSource: this.childHostOptionsSource(agent.host),
       tier,
-      brief: renderBrief(delegation, base),
+      brief,
       ...(base !== undefined ? { base } : {}),
       ...(delegation.parentSessionId !== undefined ? { parentSessionId: delegation.parentSessionId } : {}),
       ...(delegation.meta !== undefined ? { meta: delegation.meta } : {}),
     });
     const turn = task.latest;
     this.attachTurn(task, turn, options, agent.parallel, delegation.parentSessionId, delegation.priority ?? DEFAULT_PRIORITY);
+    this.matchData.set(task, { ...(delegation.key !== undefined ? { key: delegation.key } : {}), identity, order: this.started++ });
 
     let workspaceNotice: string | undefined;
     if (base !== undefined) workspaceNotice = `workspace: worktree; the child starts from ${startsFrom(base)}, not from the HEAD of the project root`;
@@ -720,6 +745,25 @@ export class DelegationService {
       tier: options.tier ?? catalog.entries.get(FALLBACK_AGENT)?.tier ?? DEFAULT_TIER,
       notice: `the agent "${named}" is not configured, so the ${FALLBACK_AGENT} agent ran instead; configured agents: ${[...catalog.entries.keys()].join(', ')}`,
     };
+  }
+
+  /**
+   * The task of the same session that a delegation matches: a task whose latest turn is queued or running, matched on
+   * the key alone when the delegation has one, else on the agent, model, workspace, base commit and brief. The
+   * earliest started wins. A delegation with no session, or an empty one, matches nothing.
+   */
+  private activeMatch(delegation: Delegation, identity: string): Task | undefined {
+    const session = delegation.parentSessionId;
+    if (session === undefined || session === '') return undefined;
+    let best: { task: Task; order: number } | undefined;
+    for (const id of this.sessions.get(session) ?? []) {
+      const task = this.registry.get(id);
+      const data = task === undefined ? undefined : this.matchData.get(task);
+      if (task === undefined || data === undefined || task.settledResult !== undefined) continue;
+      if (delegation.key !== undefined ? data.key !== delegation.key : data.identity !== identity) continue;
+      if (best === undefined || data.order < best.order) best = { task, order: data.order };
+    }
+    return best?.task;
   }
 
   /** The reply of a live task that has no result: its start time, or its place in line while Pending. */
