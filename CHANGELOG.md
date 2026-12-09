@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (v0.2)
+## 0.2.0-preview.1
 
 - Safer task controls and worktree cleanup: malformed cancellation arguments
   return errors, discard checks a worktree's current HEAD, and cleanup reports
