@@ -2,7 +2,7 @@ import { createRequire as __subzeroCreateRequire } from 'node:module';
 const require = __subzeroCreateRequire(import.meta.url);
 
 // src/mcp/wake-hook.ts
-import { realpathSync } from "node:fs";
+import { closeSync, openSync, realpathSync } from "node:fs";
 
 // src/mcp/parent-session.ts
 import { homedir } from "node:os";
@@ -15,6 +15,7 @@ function dataDir(env) {
   return setting(env.SUBZERO_DATA) ?? setting(env.CLAUDE_PLUGIN_DATA) ?? path.join(homedir(), ".subzero");
 }
 var SESSION_TTL_MS = 7 * 24 * 3600 * 1e3;
+var CALL_TTL_MS = 3600 * 1e3;
 
 // src/mcp/wake-markers.ts
 import { createHash, randomUUID } from "node:crypto";
@@ -131,6 +132,16 @@ async function waitForWake(markers, session, renewalMs = 55 * 6e4, pollMs = 250)
 }
 
 // src/mcp/wake-hook.ts
+function parseNotice(raw) {
+  try {
+    const value = JSON.parse(raw);
+    if (value !== null && typeof value === "object" && typeof value.collectedMarker === "string" && value.collectedMarker !== "") {
+      return { text: typeof value.notice === "string" ? value.notice : raw, collectedMarker: value.collectedMarker };
+    }
+  } catch {
+  }
+  return { text: raw };
+}
 try {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
@@ -139,8 +150,19 @@ try {
   if (typeof input.session_id === "string" && input.session_id && project) {
     const markers = new WakeMarkers(dataDir(process.env), realpathSync(project));
     const notice = await waitForWake(markers, input.session_id);
-    if (notice !== void 0) process.stderr.write(`${notice}
-`, () => process.exit(2));
+    if (notice !== void 0) {
+      const { text, collectedMarker } = parseNotice(notice);
+      process.stderr.write(`${text}
+`, () => {
+        if (collectedMarker !== void 0) {
+          try {
+            closeSync(openSync(collectedMarker, "wx", 384));
+          } catch {
+          }
+        }
+        process.exit(2);
+      });
+    }
   }
 } catch {
 }

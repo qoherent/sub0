@@ -117,17 +117,17 @@ var require_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    function visit_(key2, node2, visitor, path8) {
-      const ctrl = callVisitor(key2, node2, visitor, path8);
+    function visit_(key2, node2, visitor, path9) {
+      const ctrl = callVisitor(key2, node2, visitor, path9);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key2, path8, ctrl);
-        return visit_(key2, ctrl, visitor, path8);
+        replaceNode(key2, path9, ctrl);
+        return visit_(key2, ctrl, visitor, path9);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node2)) {
-          path8 = Object.freeze(path8.concat(node2));
+          path9 = Object.freeze(path9.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = visit_(i, node2.items[i], visitor, path8);
+            const ci = visit_(i, node2.items[i], visitor, path9);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -138,13 +138,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node2)) {
-          path8 = Object.freeze(path8.concat(node2));
-          const ck = visit_("key", node2.key, visitor, path8);
+          path9 = Object.freeze(path9.concat(node2));
+          const ck = visit_("key", node2.key, visitor, path9);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = visit_("value", node2.value, visitor, path8);
+          const cv = visit_("value", node2.value, visitor, path9);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -165,17 +165,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key2, node2, visitor, path8) {
-      const ctrl = await callVisitor(key2, node2, visitor, path8);
+    async function visitAsync_(key2, node2, visitor, path9) {
+      const ctrl = await callVisitor(key2, node2, visitor, path9);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key2, path8, ctrl);
-        return visitAsync_(key2, ctrl, visitor, path8);
+        replaceNode(key2, path9, ctrl);
+        return visitAsync_(key2, ctrl, visitor, path9);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node2)) {
-          path8 = Object.freeze(path8.concat(node2));
+          path9 = Object.freeze(path9.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = await visitAsync_(i, node2.items[i], visitor, path8);
+            const ci = await visitAsync_(i, node2.items[i], visitor, path9);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -186,13 +186,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node2)) {
-          path8 = Object.freeze(path8.concat(node2));
-          const ck = await visitAsync_("key", node2.key, visitor, path8);
+          path9 = Object.freeze(path9.concat(node2));
+          const ck = await visitAsync_("key", node2.key, visitor, path9);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = await visitAsync_("value", node2.value, visitor, path8);
+          const cv = await visitAsync_("value", node2.value, visitor, path9);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -219,23 +219,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key2, node2, visitor, path8) {
+    function callVisitor(key2, node2, visitor, path9) {
       if (typeof visitor === "function")
-        return visitor(key2, node2, path8);
+        return visitor(key2, node2, path9);
       if (identity.isMap(node2))
-        return visitor.Map?.(key2, node2, path8);
+        return visitor.Map?.(key2, node2, path9);
       if (identity.isSeq(node2))
-        return visitor.Seq?.(key2, node2, path8);
+        return visitor.Seq?.(key2, node2, path9);
       if (identity.isPair(node2))
-        return visitor.Pair?.(key2, node2, path8);
+        return visitor.Pair?.(key2, node2, path9);
       if (identity.isScalar(node2))
-        return visitor.Scalar?.(key2, node2, path8);
+        return visitor.Scalar?.(key2, node2, path9);
       if (identity.isAlias(node2))
-        return visitor.Alias?.(key2, node2, path8);
+        return visitor.Alias?.(key2, node2, path9);
       return void 0;
     }
-    function replaceNode(key2, path8, node2) {
-      const parent = path8[path8.length - 1];
+    function replaceNode(key2, path9, node2) {
+      const parent = path9[path9.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key2] = node2;
       } else if (identity.isPair(parent)) {
@@ -847,10 +847,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path8, value) {
+    function collectionFromPath(schema, path9, value) {
       let v = value;
-      for (let i = path8.length - 1; i >= 0; --i) {
-        const k = path8[i];
+      for (let i = path9.length - 1; i >= 0; --i) {
+        const k = path9[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -869,7 +869,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path8) => path8 == null || typeof path8 === "object" && !!path8[Symbol.iterator]().next().done;
+    var isEmptyPath = (path9) => path9 == null || typeof path9 === "object" && !!path9[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -899,11 +899,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path8, value) {
-        if (isEmptyPath(path8))
+      addIn(path9, value) {
+        if (isEmptyPath(path9))
           this.add(value);
         else {
-          const [key2, ...rest] = path8;
+          const [key2, ...rest] = path9;
           const node2 = this.get(key2, true);
           if (identity.isCollection(node2))
             node2.addIn(rest, value);
@@ -917,8 +917,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path8) {
-        const [key2, ...rest] = path8;
+      deleteIn(path9) {
+        const [key2, ...rest] = path9;
         if (rest.length === 0)
           return this.delete(key2);
         const node2 = this.get(key2, true);
@@ -932,8 +932,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path8, keepScalar) {
-        const [key2, ...rest] = path8;
+      getIn(path9, keepScalar) {
+        const [key2, ...rest] = path9;
         const node2 = this.get(key2, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node2) ? node2.value : node2;
@@ -951,8 +951,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path8) {
-        const [key2, ...rest] = path8;
+      hasIn(path9) {
+        const [key2, ...rest] = path9;
         if (rest.length === 0)
           return this.has(key2);
         const node2 = this.get(key2, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path8, value) {
-        const [key2, ...rest] = path8;
+      setIn(path9, value) {
+        const [key2, ...rest] = path9;
         if (rest.length === 0) {
           this.set(key2, value);
         } else {
@@ -3478,9 +3478,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path8, value) {
+      addIn(path9, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path8, value);
+          this.contents.addIn(path9, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3555,14 +3555,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path8) {
-        if (Collection.isEmptyPath(path8)) {
+      deleteIn(path9) {
+        if (Collection.isEmptyPath(path9)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path8) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path9) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3577,10 +3577,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path8, keepScalar) {
-        if (Collection.isEmptyPath(path8))
+      getIn(path9, keepScalar) {
+        if (Collection.isEmptyPath(path9))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path8, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path9, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3591,10 +3591,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path8) {
-        if (Collection.isEmptyPath(path8))
+      hasIn(path9) {
+        if (Collection.isEmptyPath(path9))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path8) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path9) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3611,13 +3611,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path8, value) {
-        if (Collection.isEmptyPath(path8)) {
+      setIn(path9, value) {
+        if (Collection.isEmptyPath(path9)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path8), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path9), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path8, value);
+          this.contents.setIn(path9, value);
         }
       }
       /**
@@ -5578,9 +5578,9 @@ var require_cst_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    visit2.itemAtPath = (cst, path8) => {
+    visit2.itemAtPath = (cst, path9) => {
       let item = cst;
-      for (const [field, index] of path8) {
+      for (const [field, index] of path9) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5589,23 +5589,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit2.parentCollection = (cst, path8) => {
-      const parent = visit2.itemAtPath(cst, path8.slice(0, -1));
-      const field = path8[path8.length - 1][0];
+    visit2.parentCollection = (cst, path9) => {
+      const parent = visit2.itemAtPath(cst, path9.slice(0, -1));
+      const field = path9[path9.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path8, item, visitor) {
-      let ctrl = visitor(item, path8);
+    function _visit(path9, item, visitor) {
+      let ctrl = visitor(item, path9);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path8.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path9.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5616,10 +5616,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path8);
+            ctrl = ctrl(item, path9);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path8) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path9) : ctrl;
     }
     exports.visit = visit2;
   }
@@ -9572,8 +9572,8 @@ var require_resolve = __commonJS({
       }
       return count;
     }
-    function getFullPath(resolver, id = "", normalize) {
-      if (normalize !== false)
+    function getFullPath(resolver, id = "", normalize2) {
+      if (normalize2 !== false)
         id = normalizeId(id);
       const p = resolver.parse(id);
       return _getFullPath(resolver, p);
@@ -10599,8 +10599,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path8) {
-      let input2 = path8;
+    function removeDotSegments(path9) {
+      let input2 = path9;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -10674,11 +10674,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path8) {
-      if (path8 === "" || path8[0] === "/") {
-        return removeDotSegments(path8);
+    function removeDotSegmentsRelative(path9) {
+      if (path9 === "" || path9[0] === "/") {
+        return removeDotSegments(path9);
       }
-      const segments = path8.split("/");
+      const segments = path9.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -11041,8 +11041,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path8 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path8 && path8 !== "/" ? path8 : void 0;
+        const path9 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path9 && path9 !== "/" ? path9 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -11202,7 +11202,7 @@ var require_fast_uri = __commonJS({
       }
       return stringScheme;
     }
-    function normalize(uri, options) {
+    function normalize2(uri, options) {
       if (typeof uri === "string") {
         uri = /** @type {T} */
         normalizeString(uri, options);
@@ -11602,7 +11602,7 @@ var require_fast_uri = __commonJS({
     }
     var fastUri = {
       SCHEMES,
-      normalize,
+      normalize: normalize2,
       resolve,
       resolveComponent,
       equal,
@@ -15412,10 +15412,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path8) {
-  if (!path8)
+function getElementAtPath(obj, path9) {
+  if (!path9)
     return obj;
-  return path8.reduce((acc, key2) => acc?.[key2], obj);
+  return path9.reduce((acc, key2) => acc?.[key2], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -15755,11 +15755,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path8, issues) {
+function prefixIssues(path9, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path8);
+    iss.path.unshift(path9);
     return iss;
   });
 }
@@ -16221,16 +16221,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path8 = []) => {
+  const processError = (error63, path9 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path8, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path9, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
       } else {
-        const fullpath = [...path8, ...issue2.path];
+        const fullpath = [...path9, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -16269,17 +16269,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path8 = []) => {
+  const processError = (error63, path9 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path8, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path9, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
       } else {
-        const fullpath = [...path8, ...issue2.path];
+        const fullpath = [...path9, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -16318,8 +16318,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path8 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path8) {
+  const path9 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path9) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -33457,13 +33457,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path8 = ref.slice(1).split("/").filter(Boolean);
-  if (path8.length === 0) {
+  const path9 = ref.slice(1).split("/").filter(Boolean);
+  if (path9.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path8[0] === defsKey) {
-    const key2 = path8[1] === void 0 ? void 0 : decodeJSONPointerSegment(path8[1]);
+  if (path9[0] === defsKey) {
+    const key2 = path9[1] === void 0 ? void 0 : decodeJSONPointerSegment(path9[1]);
     if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -35972,6 +35972,14 @@ var Kernel = class {
   childPort(host) {
     return this.driver(host).port;
   }
+  /** Whether the driver of the host offers turn steering; false when it offers none. */
+  turnSteering(host) {
+    return this.driver(host).port.steers === true;
+  }
+  /** Undefined when the driver of the host cannot resume a child session; the caller refuses naming the host. */
+  sessionResume(host) {
+    return this.driver(host).port.resume;
+  }
   /** Undefined when the driver of the host offers none; the caller refuses naming the host. */
   attachCommand(host) {
     return this.driver(host).attachCommand;
@@ -36004,7 +36012,7 @@ var Kernel = class {
 // src/pi/driver.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync as existsSync3, readFileSync as readFileSync2 } from "node:fs";
+import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
 import path4 from "node:path";
 
@@ -36014,11 +36022,54 @@ import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+// src/config/agent-list.ts
+var MAX_LISTED_AGENTS = 10;
+var MAX_DESCRIPTION = 100;
+var MAX_NAME = 40;
+var AGENT_PARAM_DESCRIPTION = "Name of an agent in .agents/subzero.yaml, listed in the description of this tool";
+var DEFAULT_AGENT_SENTENCE = "With no agent it runs the general agent.";
+var HEADER = "Agents you can pass as agent:";
+function flatten(text2) {
+  return text2.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
+}
+function listName(name) {
+  return cut(flatten(name), MAX_NAME);
+}
+function cut(text2, max) {
+  const chars = Array.from(text2);
+  return chars.length <= max ? text2 : `${chars.slice(0, max - 1).join("")}\u2026`;
+}
+function agentListText(agents, overrideParameter = "workspace") {
+  if (agents.length === 0) return "";
+  const shown = agents.slice(0, MAX_LISTED_AGENTS);
+  const lines = shown.map((agent) => {
+    const name = listName(agent.name);
+    const description = cut(flatten(agent.description), MAX_DESCRIPTION);
+    const marker = agent.workspace === "worktree" ? " (worktree)" : "";
+    return description === "" ? `- ${name}${marker}` : `- ${name}${marker}: ${description}`;
+  });
+  const out = [HEADER, ...lines];
+  if (shown.some((agent) => agent.workspace === "worktree")) {
+    out.push(`(worktree) means the agent runs in its own git worktree unless the call sets ${overrideParameter}.`);
+  }
+  const hidden = agents.length - shown.length;
+  if (hidden > 0) {
+    out.push(`${hidden} more ${hidden === 1 ? "agent is" : "agents are"} defined and not shown; any defined agent can still be passed by name.`);
+  }
+  return out.join("\n");
+}
+
+// src/config/agent-config.ts
 var AGENT_FILE = path.join(".agents", "subzero.yaml");
 var THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 var DEFAULT_TIER = "medium";
 var GENERAL_AGENT = "general";
 var FALLBACK_AGENT = "fallback";
+var WORKSPACES = ["shared", "worktree"];
+function isWorkspace(value) {
+  return typeof value === "string" && WORKSPACES.includes(value);
+}
 var RUN_INIT = "; run /subzero:init in Claude Code or /subzero init in pi";
 var LoadError = class extends Error {
   code = "load_error";
@@ -36041,10 +36092,25 @@ var ProjectDisabledError = class extends MissingAgentFileError {
   }
 };
 var MissingDefaultTierError = class extends LoadError {
-  constructor() {
-    super(`the medium tier is required in models.tiers${RUN_INIT}`);
+  constructor(agentFile) {
+    super(`the medium tier is required in models.tiers${RUN_INIT}${agentFile !== void 0 ? ` (agent file ${agentFile})` : ""}`);
     this.name = "MissingDefaultTierError";
   }
+};
+var AgentRequiredError = class extends Error {
+  constructor(agent, named) {
+    const shown = named.slice(0, MAX_LISTED_AGENTS).map(listName);
+    const list = shown.length > 0 ? `${shown.join(", ")}${named.length > shown.length ? ` and ${named.length - shown.length} more` : ""}` : "(none)";
+    super(
+      agent === void 0 ? `this project requires a named agent; pass agent as one of: ${list}` : `agent "${listName(agent)}" is not an agent this project defines; this project requires a named agent: ${list}`
+    );
+    this.agent = agent;
+    this.named = named;
+    this.name = "AgentRequiredError";
+  }
+  agent;
+  named;
+  code = "agent_required";
 };
 var UnknownAgentError = class extends Error {
   constructor(agent, configured) {
@@ -36092,13 +36158,13 @@ function modelEndpoint(model) {
   return slash === -1 ? model : model.slice(0, slash);
 }
 var TIER_KEYS = ["host", "model", "thinking"];
-var AGENT_KEYS = ["description", "skills", "tools", "timeout", "tier", "tiers"];
+var AGENT_KEYS = ["description", "skills", "tools", "extensions", "workspace", "timeout", "tier", "tiers"];
 var ROUTING_KEYS = ["hook", "generic_agents"];
 var agentSchema = external_exports.object({
   description: external_exports.string().min(1, "needs a description").optional(),
   skills: external_exports.array(external_exports.string().min(1)).default([]),
   tools: external_exports.array(external_exports.string().min(1)).min(1, "needs at least one tool"),
-  timeout: external_exports.number().positive(),
+  timeout: external_exports.number().positive().optional(),
   tier: external_exports.string().min(1).optional()
 });
 var tierFieldSchemas = {
@@ -36124,12 +36190,16 @@ function isSameFile(a, b) {
   }
 }
 var PLACEHOLDER_STARTER_AGENTS = () => ({ general: ["read"], fallback: ["read"] });
-var BUILT_IN_TIMEOUT = 1200;
 function loadCatalog(projectRoot, options = {}) {
   const agentFile = path.join(projectRoot, AGENT_FILE);
   const global = globalFile();
   const projectText = isSameFile(agentFile, global) ? null : readTextOrNull(agentFile);
   return build(() => readGlobalText(global), projectText, { ...options, agentFile, globalFile: global });
+}
+var LENIENT = { allowMissingStarter: true, allowUnusedLimits: true, allowLegacyEndpoints: true };
+function loadGlobalChildHostOptions(host, env2 = process.env) {
+  const global = globalFile(env2);
+  return buildCatalog(readGlobalText(global), null, { agentFile: global, globalFile: global, ...LENIENT }).childHostOptions[host] ?? {};
 }
 function loadAgentFile(projectRoot, options = {}) {
   return loadCatalog(projectRoot, options);
@@ -36160,8 +36230,11 @@ function readGlobalText(file2) {
     throw new LoadError(`global file is unreadable: ${file2} (${code ?? String(err)})`);
   }
 }
+function buildCatalog(globalText, projectText, options) {
+  return build(() => globalText, projectText, options);
+}
 var GLOBAL_LAYER_KEYS = ["models", "endpoints", "routing", "hosts"];
-var GLOBAL_KEYS_TEXT = "models.tiers, endpoints, routing and hosts";
+var GLOBAL_KEYS_TEXT = "models.tiers, models.parallel, routing and hosts";
 function inFile(file2, step) {
   try {
     return step();
@@ -36186,11 +36259,11 @@ function build(readGlobal, projectText, options) {
       if (tier === null) tiers.delete(name);
       else tiers.set(name, tier);
     }
-    for (const [endpoint, parallel] of layer.limits) {
-      if (parallel === null) limits.delete(endpoint);
-      else limits.set(endpoint, parallel);
-      if (layer === global) inherited.add(endpoint);
-      else inherited.delete(endpoint);
+    for (const [model, parallel] of layer.limits) {
+      if (parallel === null) limits.delete(model);
+      else limits.set(model, parallel);
+      if (layer === global) inherited.add(model);
+      else inherited.delete(model);
     }
   }
   const routing = { ...global?.routing, ...project?.routing };
@@ -36200,37 +36273,77 @@ function build(readGlobal, projectText, options) {
       entries.set(name, validateAgent(name, raw, project.skillFolders, tiers));
     }
   });
+  if (project?.requireAgent === true && options.allowMissingStarter !== true && !Object.keys(project.agents).some((name) => name !== GENERAL_AGENT && name !== FALLBACK_AGENT)) {
+    throw new LoadError(`require_agent is true, but this project defines no named agent beyond ${GENERAL_AGENT} and ${FALLBACK_AGENT}; add a named agent or remove require_agent in ${agentFile}`);
+  }
+  const legacyEndpoints = legacyLimits(global, globalPath, project, agentFile, tiers, entries);
+  if (legacyEndpoints.length > 0 && options.allowLegacyEndpoints !== true) throw legacyEndpointsError(legacyEndpoints, globalPath);
   const used = /* @__PURE__ */ new Set();
-  for (const tier of tiers.values()) used.add(modelEndpoint(tier.model));
+  for (const tier of tiers.values()) used.add(tier.model);
   for (const entry of entries.values()) {
     for (const override of entry.overrides.values()) {
-      if (override.model !== void 0) used.add(modelEndpoint(override.model));
+      if (override.model !== void 0) used.add(override.model);
     }
   }
-  for (const endpoint of [...limits.keys()]) {
-    if (used.has(endpoint)) continue;
-    if (inherited.has(endpoint)) limits.delete(endpoint);
+  for (const model of [...limits.keys()]) {
+    if (used.has(model)) continue;
+    if (inherited.has(model)) limits.delete(model);
     else if (options.allowUnusedLimits !== true) {
-      throw new LoadError(`endpoint "${endpoint}": no model of a tier or of a tier override belongs to it in ${agentFile}`);
+      throw new LoadError(`model "${model}": no tier or tier override uses it, so it cannot have a parallel limit in ${agentFile}`);
     }
   }
   const medium = tiers.get(DEFAULT_TIER);
   if (options.allowMissingStarter !== true && medium === void 0) {
-    throw project === null ? new MissingAgentFileError(agentFile) : new MissingDefaultTierError();
+    throw project === null ? new MissingAgentFileError(agentFile) : new MissingDefaultTierError(agentFile);
   }
   if (medium !== void 0 && options.starterAgents !== void 0) fillBuiltInAgents(entries, medium.host, options.starterAgents);
   if (options.allowMissingStarter !== true) {
-    if (!entries.has(GENERAL_AGENT)) throw new LoadError(`the general agent is required${RUN_INIT}`);
-    if (!entries.has(FALLBACK_AGENT)) throw new LoadError(`the fallback agent is required${RUN_INIT}`);
+    if (!entries.has(GENERAL_AGENT)) throw new LoadError(`the general agent is required${RUN_INIT} (agent file ${agentFile})`);
+    if (!entries.has(FALLBACK_AGENT)) throw new LoadError(`the fallback agent is required${RUN_INIT} (agent file ${agentFile})`);
   }
   return {
     agentFile,
     entries,
     tiers,
     routing: { hook: routing.hook ?? true, ...routing.genericAgents !== void 0 ? { genericAgents: routing.genericAgents } : {} },
+    requireAgent: project?.requireAgent === true,
     limits,
+    legacyEndpoints,
     childHostOptions: global?.childHostOptions ?? {}
   };
+}
+function legacyLimits(global, globalPath, project, agentFile, tiers, entries) {
+  const out = [];
+  if (global !== null) {
+    const own2 = [...global.tiers.values()].filter((t) => t !== null).map((t) => t.model);
+    for (const [endpoint, parallel] of global.legacyEndpoints) out.push({ file: globalPath, endpoint, parallel, models: coveredBy(endpoint, own2) });
+    if (global.emptyEndpoints) out.push({ file: globalPath, endpoint: "", parallel: null, models: [], empty: true });
+  }
+  if (project !== null) {
+    const merged = new Set([...tiers.values()].map((t) => t.model));
+    for (const entry of entries.values()) for (const override of entry.overrides.values()) if (override.model !== void 0) merged.add(override.model);
+    for (const [endpoint, parallel] of project.legacyEndpoints) out.push({ file: agentFile, endpoint, parallel, models: coveredBy(endpoint, [...merged]) });
+    if (project.emptyEndpoints) out.push({ file: agentFile, endpoint: "", parallel: null, models: [], empty: true });
+  }
+  return out;
+}
+function coveredBy(endpoint, models) {
+  return [...new Set(models.filter((m) => modelEndpoint(m) === endpoint))];
+}
+function legacyEndpointsError(limits, globalPath) {
+  const file2 = limits[0].file;
+  const kind = file2 === globalPath ? "global file" : "agent file";
+  const own2 = limits.filter((l) => l.file === file2);
+  const lines = own2.map((l) => {
+    if (l.empty === true) return "  the map is empty, so there is no limit to keep: remove the key";
+    const was = l.parallel === null ? "no limit" : `limit ${l.parallel}`;
+    return l.models.length === 0 ? `  endpoint ${l.endpoint} (${was}): no model of this configuration uses it, so drop it` : `  endpoint ${l.endpoint} (${was}) covered ${l.models.join(", ")}: give each model its own limit under models.parallel`;
+  });
+  return new LoadError(
+    // The first sentence carries the file, the replacement and the repair command: a warning that cuts the message short still names the fix.
+    `the ${kind} holds "endpoints:", which "models.parallel" replaced, in ${file2}${RUN_INIT}, which repairs it and pre-fills the old values. A limit now belongs to one whole model, shared by every tier that names it:
+${lines.join("\n")}`
+  );
 }
 function fillBuiltInAgents(entries, host, starterAgents) {
   const missing = [GENERAL_AGENT, FALLBACK_AGENT].filter((name) => !entries.has(name));
@@ -36240,7 +36353,7 @@ function fillBuiltInAgents(entries, host, starterAgents) {
     throw new LoadError(`the child driver of the host "${host}" offers no starter tools, so the built-in ${missing.join(" and ")} agent cannot be filled`);
   }
   for (const name of missing) {
-    entries.set(name, { name, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, timeout: BUILT_IN_TIMEOUT, overrides: /* @__PURE__ */ new Map() });
+    entries.set(name, { name, starter: true, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, extensions: [], overrides: /* @__PURE__ */ new Map() });
   }
 }
 function parseLayer(text2, file2, kind, options) {
@@ -36266,6 +36379,7 @@ function parseLayer(text2, file2, kind, options) {
     throw new LoadError(`the project file holds a "hosts" key, but child host options are allowed in the global file only (a repo must not load code into your children): ${file2}`);
   }
   if (doc.enabled !== void 0 && typeof doc.enabled !== "boolean") throw new LoadError("enabled must be true or false");
+  if ("require_agent" in doc && typeof doc.require_agent !== "boolean") throw new LoadError("require_agent must be true or false");
   const agentsMap = doc.agents ?? {};
   if (!isRecord(agentsMap)) throw malformed('expected an "agents" map');
   const skillsMap = doc.skills ?? {};
@@ -36276,10 +36390,11 @@ function parseLayer(text2, file2, kind, options) {
   const modelsMap = doc.models ?? {};
   if (global) {
     for (const key2 of Object.keys(modelsMap)) {
-      if (key2 !== "tiers") throw new LoadError(`the global file holds only ${GLOBAL_KEYS_TEXT}, not "models.${key2}": ${file2}`);
+      if (key2 !== "tiers" && key2 !== "parallel") throw new LoadError(`the global file holds only ${GLOBAL_KEYS_TEXT}, not "models.${key2}": ${file2}`);
     }
   }
   if (modelsMap.tiers !== void 0 && !(allowMissingStarter && modelsMap.tiers === null) && !isRecord(modelsMap.tiers)) throw malformed('"models.tiers" must be a map');
+  if (modelsMap.parallel !== void 0 && !isRecord(modelsMap.parallel)) throw malformed('"models.parallel" must be a map');
   const baseDir = path.dirname(file2);
   const skillFolders = /* @__PURE__ */ new Map();
   for (const [name, value] of Object.entries(skillsMap)) {
@@ -36290,23 +36405,23 @@ function parseLayer(text2, file2, kind, options) {
   }
   const removal = (what) => new LoadError(`${what}: a removal entry is only accepted in the agent file`);
   const limits = /* @__PURE__ */ new Map();
-  for (const [endpoint, entry] of Object.entries(endpointsMap)) {
+  for (const [model, entry] of Object.entries(modelsMap.parallel ?? {})) {
     if (entry === null) {
-      if (global) throw removal(`endpoint "${endpoint}"`);
-      limits.set(endpoint, null);
+      if (global) throw removal(`model "${model}"`);
+      limits.set(model, null);
       continue;
     }
-    if (global && isRecord(entry)) {
-      for (const key2 of Object.keys(entry)) {
-        if (key2 !== "parallel") throw new LoadError(`the global file holds only ${GLOBAL_KEYS_TEXT}, not "endpoints.${endpoint}.${key2}": ${file2}`);
-      }
+    if (typeof entry !== "number" || !Number.isInteger(entry) || entry < 1) {
+      throw new LoadError(`model "${model}": parallel must be a positive whole number`);
     }
-    const parallel = isRecord(entry) ? entry.parallel : void 0;
-    if (typeof parallel !== "number" || !Number.isInteger(parallel) || parallel < 1) {
-      throw new LoadError(`endpoint "${endpoint}": parallel must be a positive whole number`);
-    }
-    limits.set(endpoint, parallel);
+    limits.set(model, entry);
   }
+  const legacyEndpoints = /* @__PURE__ */ new Map();
+  for (const [endpoint, entry] of Object.entries(endpointsMap)) {
+    const parallel = isRecord(entry) ? entry.parallel : void 0;
+    legacyEndpoints.set(endpoint, typeof parallel === "number" ? parallel : null);
+  }
+  const emptyEndpoints = "endpoints" in doc && legacyEndpoints.size === 0;
   const tiers = /* @__PURE__ */ new Map();
   for (const [name, raw] of Object.entries(modelsMap.tiers ?? {})) {
     if (raw === null) {
@@ -36318,8 +36433,11 @@ function parseLayer(text2, file2, kind, options) {
   }
   return {
     enabled: doc.enabled !== false,
+    requireAgent: doc.require_agent === true,
     tiers,
     limits,
+    legacyEndpoints,
+    emptyEndpoints,
     routing: validateRouting(doc.routing),
     skillFolders,
     agents: agentsMap,
@@ -36350,6 +36468,22 @@ function checkField(label, key2, value) {
 function agentLabel(name) {
   return name === GENERAL_AGENT || name === FALLBACK_AGENT ? name : `agent "${name}"`;
 }
+function validateExtensionNames(label, raw) {
+  if (raw === void 0) return [];
+  if (!Array.isArray(raw)) throw new LoadError(`${label}: extensions must be a list of extension names`);
+  const names = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || item === "") throw new LoadError(`${label}: extensions must hold only non-empty extension names`);
+    if (names.includes(item)) throw new LoadError(`${label}: extensions names "${item}" twice`);
+    names.push(item);
+  }
+  return names;
+}
+function validateWorkspace(label, raw) {
+  if (raw === void 0) return void 0;
+  if (!isWorkspace(raw)) throw new LoadError(`${label}: workspace must be shared or worktree`);
+  return raw;
+}
 function validateAgent(name, raw, skillFolders, tiers) {
   const label = agentLabel(name);
   const reserved = name === GENERAL_AGENT || name === FALLBACK_AGENT;
@@ -36368,12 +36502,11 @@ function validateAgent(name, raw, skillFolders, tiers) {
   if (!reserved && (raw.description === void 0 || raw.description === null || raw.description === "")) {
     throw new LoadError(`${label}: description is required`);
   }
-  if (raw.timeout === void 0 || raw.timeout === null) {
-    throw new LoadError(`${label}: timeout is required (seconds)`);
-  }
-  if (typeof raw.timeout !== "number" || !(raw.timeout > 0)) {
+  if (raw.timeout !== void 0 && (typeof raw.timeout !== "number" || !(raw.timeout > 0))) {
     throw new LoadError(`${label}: timeout must be a positive number of seconds`);
   }
+  const extensions = validateExtensionNames(label, raw.extensions);
+  const workspace = validateWorkspace(label, raw.workspace);
   const parsed = agentSchema.safeParse(raw);
   if (!parsed.success) {
     const issue2 = parsed.error.issues[0];
@@ -36413,7 +36546,9 @@ function validateAgent(name, raw, skillFolders, tiers) {
     ...def.description !== void 0 ? { description: def.description } : {},
     skills,
     tools: def.tools,
-    timeout: def.timeout,
+    extensions,
+    ...workspace !== void 0 ? { workspace } : {},
+    ...def.timeout !== void 0 ? { timeout: def.timeout } : {},
     ...def.tier !== void 0 ? { tier: def.tier } : {},
     overrides
   };
@@ -36442,6 +36577,9 @@ function validateRouting(raw) {
   }
   return { ...raw.hook !== void 0 ? { hook: raw.hook } : {}, ...list !== void 0 ? { genericAgents: list } : {} };
 }
+function entryNameOf(agent) {
+  return agent.entryName ?? agent.name;
+}
 function resolveAgent(catalog, name, options = {}) {
   const entryName = name ?? GENERAL_AGENT;
   const entry = catalog.entries.get(entryName);
@@ -36455,21 +36593,34 @@ function resolveAgent(catalog, name, options = {}) {
   if (supported !== void 0 && !supported.includes(resolved.host)) {
     throw new TierError(tierName, configured, resolved.host, supported);
   }
-  const endpoint = modelEndpoint(resolved.model);
   return {
     name: options.tier !== void 0 ? `${entryName}:${options.tier}` : entryName,
+    entryName,
     ...entry.description !== void 0 ? { description: entry.description } : {},
     host: resolved.host,
     model: resolved.model,
     thinking: resolved.thinking,
     skills: entry.skills,
     tools: entry.tools,
-    timeout: entry.timeout,
-    endpoint,
-    parallel: catalog.limits.get(endpoint) ?? null
+    extensions: entry.extensions,
+    ...entry.workspace !== void 0 ? { workspace: entry.workspace } : {},
+    ...entry.timeout !== void 0 ? { timeout: entry.timeout } : {},
+    parallel: catalog.limits.get(resolved.model) ?? null
   };
 }
 var lookup = (projectRoot) => loadCatalog(projectRoot, { starterAgents: PLACEHOLDER_STARTER_AGENTS });
+function describedAgents(projectRoot) {
+  const out = [];
+  for (const entry of lookup(projectRoot).entries.values()) {
+    if (entry.name === GENERAL_AGENT || entry.name === FALLBACK_AGENT) continue;
+    out.push({
+      name: entry.name,
+      description: entry.description ?? "",
+      ...entry.workspace !== void 0 ? { workspace: entry.workspace } : {}
+    });
+  }
+  return out;
+}
 function configuredTierNames(projectRoot) {
   return [...lookup(projectRoot).tiers.keys()];
 }
@@ -36483,6 +36634,9 @@ function routableTiers(projectRoot, supportedHosts) {
     if (supportedHosts === void 0 || supportedHosts.includes(resolved.host)) out.push({ tier, ...resolved });
   }
   return out;
+}
+function requiresAgent(projectRoot) {
+  return lookup(projectRoot).requireAgent;
 }
 async function resolveProjectRoot(sources) {
   const fromEnv = sources.env?.SUBZERO_PROJECT_DIR;
@@ -36535,37 +36689,109 @@ function unavailableUsage(reason) {
     contextPercent: u
   };
 }
+var SessionMissingError = class extends Error {
+  code = "session_missing";
+  constructor(taskId) {
+    super(`the child session of ${taskId} is gone`);
+    this.name = "SessionMissingError";
+  }
+};
 
 // src/pi/launch.ts
-import { existsSync, statSync as statSync2 } from "node:fs";
+import { realpathSync as realpathSync2, statSync as statSync2 } from "node:fs";
 import os2 from "node:os";
 import path2 from "node:path";
 var CHILD_ENV = { PI_OFFLINE: "1", PI_TELEMETRY: "0" };
+var IDENTITY_ENV = ["SUBZERO_AGENT_NAME", "SUBZERO_TASK_ID", "SUBZERO_PROJECT_ROOT"];
+function identityVariables(identity) {
+  return { SUBZERO_AGENT_NAME: identity.agentName, SUBZERO_TASK_ID: identity.taskId, SUBZERO_PROJECT_ROOT: identity.projectRoot };
+}
+function identityOf(agent, taskId, projectRoot) {
+  return { agentName: entryNameOf(agent), taskId, projectRoot };
+}
+function piEnvironment(inherited, options = {}) {
+  const env2 = { ...inherited };
+  for (const name of IDENTITY_ENV) delete env2[name];
+  if (options.childEnv !== false) Object.assign(env2, CHILD_ENV);
+  if (options.identity !== void 0) Object.assign(env2, identityVariables(options.identity));
+  return env2;
+}
+function attachAssignments(identity) {
+  return { ...CHILD_ENV, ...identityVariables(identity) };
+}
+function childEnvNames() {
+  return [...Object.keys(CHILD_ENV), ...IDENTITY_ENV];
+}
 var WHERE = "hosts.pi.extensions in the global file";
-function piExtensionsOf(options) {
-  if (options === void 0) return { files: [] };
-  for (const key2 of Object.keys(options)) {
-    if (key2 !== "extensions") return { files: [], problem: `hosts.pi in the global file holds "${key2}", but only extensions is known` };
+var NAMED_WHERE = "hosts.pi.named_extensions in the global file";
+var NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+function isFile(file2) {
+  try {
+    return statSync2(file2).isFile();
+  } catch {
+    return false;
   }
-  if (options.extensions === void 0 || options.extensions === null) return { files: [] };
-  const list = options.extensions;
-  if (!Array.isArray(list)) return { files: [], problem: `${WHERE} must be a list of paths` };
+}
+function realPathOf(file2) {
+  try {
+    return realpathSync2(file2);
+  } catch {
+    return file2;
+  }
+}
+function absolutePathOf(entry) {
+  const resolved = entry === "~" ? "" : entry.startsWith("~/") ? path2.join(os2.homedir(), entry.slice(2)) : entry;
+  return resolved === "" || !path2.isAbsolute(resolved) ? void 0 : path2.normalize(resolved);
+}
+function piExtensionsOf(options, names = [], globalFilePath) {
+  const whereIn = (where) => globalFilePath === void 0 ? where : `${where} (${globalFilePath})`;
+  const fail = (problem) => ({ files: [], problem });
+  if (options !== void 0) {
+    for (const key2 of Object.keys(options)) {
+      if (key2 !== "extensions" && key2 !== "named_extensions") {
+        return fail(`hosts.pi in the global file holds "${key2}", but only extensions and named_extensions are known`);
+      }
+    }
+  }
   const files = [];
-  for (const [i, entry] of list.entries()) {
-    if (typeof entry !== "string" || entry.trim() === "") return { files: [], problem: `${WHERE}: item ${i + 1} must be a non-empty path` };
-    const resolved = entry === "~" ? "" : entry.startsWith("~/") ? path2.join(os2.homedir(), entry.slice(2)) : entry;
-    if (resolved === "" || !path2.isAbsolute(resolved)) {
-      return { files: [], problem: `${WHERE}: "${entry}" must be an absolute path or start with ~/` };
+  const seen = /* @__PURE__ */ new Set();
+  const add = (file2) => {
+    const real = realPathOf(file2);
+    if (seen.has(real)) return;
+    seen.add(real);
+    files.push(file2);
+  };
+  const always = options?.extensions;
+  if (always !== void 0 && always !== null) {
+    if (!Array.isArray(always)) return fail(`${WHERE} must be a list of paths`);
+    for (const [i, entry] of always.entries()) {
+      if (typeof entry !== "string" || entry.trim() === "") return fail(`${WHERE}: item ${i + 1} must be a non-empty path`);
+      const file2 = absolutePathOf(entry);
+      if (file2 === void 0) return fail(`${WHERE}: "${entry}" must be an absolute path or start with ~/`);
+      if (!isFile(file2)) return fail(`pi extension not found: ${file2} (named under ${WHERE})`);
+      add(file2);
     }
-    const file2 = path2.normalize(resolved);
-    let isFile = false;
-    try {
-      isFile = existsSync(file2) && statSync2(file2).isFile();
-    } catch {
-      isFile = false;
+  }
+  const map2 = options?.named_extensions;
+  const namedFiles = /* @__PURE__ */ new Map();
+  if (map2 !== void 0 && map2 !== null) {
+    if (typeof map2 !== "object" || Array.isArray(map2)) return fail(`${NAMED_WHERE} must be a map from a name to a path`);
+    for (const [name, entry] of Object.entries(map2)) {
+      if (!NAME_PATTERN.test(name)) return fail(`${NAMED_WHERE}: "${name}" is not a valid name (lowercase letters, digits, dots, dashes and underscores)`);
+      if (typeof entry !== "string" || entry.trim() === "") return fail(`${NAMED_WHERE}: "${name}" must be a non-empty path`);
+      const file2 = absolutePathOf(entry);
+      if (file2 === void 0) return fail(`${NAMED_WHERE}: "${name}": "${entry}" must be an absolute path or start with ~/`);
+      namedFiles.set(name, file2);
     }
-    if (!isFile) return { files: [], problem: `pi extension not found: ${file2} (named under ${WHERE})` };
-    if (!files.includes(file2)) files.push(file2);
+  }
+  for (const name of names) {
+    const file2 = namedFiles.get(name);
+    if (file2 === void 0) {
+      const looksLikePath = name.includes("/") || name.startsWith(".") || name.startsWith("~");
+      return fail(`pi extension "${name}" is not defined in ${whereIn(NAMED_WHERE)}${looksLikePath ? "; extensions are named, not given as paths" : ""}`);
+    }
+    if (!isFile(file2)) return fail(`pi extension "${name}" names no file: ${file2} (${whereIn(NAMED_WHERE)})`);
+    add(file2);
   }
   return { files };
 }
@@ -36622,7 +36848,7 @@ function attachCommand(spec) {
 }
 
 // src/pi/overlay.ts
-import { cpSync, existsSync as existsSync2, statSync as statSync3 } from "node:fs";
+import { cpSync, existsSync, statSync as statSync3 } from "node:fs";
 import path3 from "node:path";
 function overlayFolder(driverFilesFolder) {
   return path3.join(driverFilesFolder, "skills");
@@ -36640,7 +36866,7 @@ function prepareOverlay(driverFilesFolder, skills) {
   const root = overlayFolder(driverFilesFolder);
   return skills.map((skill) => {
     const target = path3.join(root, skill.name);
-    if (!existsSync2(target)) cpSync(skill.folder, target, { recursive: true, dereference: true });
+    if (!existsSync(target)) cpSync(skill.folder, target, { recursive: true, dereference: true });
     return target;
   });
 }
@@ -36717,16 +36943,21 @@ var PiRpcClient = class {
     if (message?.type === "response" && typeof message.id === "string" && this.waiting.has(message.id)) {
       const entry = this.waiting.get(message.id);
       this.waiting.delete(message.id);
+      entry.onResponse?.(message);
       entry.resolve(message);
       return;
     }
     this.options.onEvent(message);
   }
-  send(command) {
+  /**
+   * `onResponse`, when given, is called synchronously as the response is dispatched, so it sees
+   * the state of the stream exactly at the response (pi's responses and events share one stdout).
+   */
+  send(command, onResponse) {
     if (this.closed) return Promise.reject(new RpcClosedError());
     const id = `sz-${this.nextId++}`;
     return new Promise((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject });
+      this.waiting.set(id, { resolve, reject, ...onResponse ? { onResponse } : {} });
       try {
         this.stdin.write(JSON.stringify({ ...command, id }) + "\n");
       } catch {
@@ -36755,18 +36986,18 @@ var PiRpcClient = class {
 var PI_HOST = "pi";
 var MESSAGE_LIMIT = 300;
 var STDERR_TAIL_LIMIT = 4e3;
+var MAX_TIMER_MS = 2147483647;
 var LIST_TIMEOUT_MS = 3e4;
 var CHECK_TIMEOUT_MS = 12e4;
 var CHECK_PROMPT = "Reply with the single word: ok";
 var UNKNOWN_MODEL = /model\b.*\bnot found/i;
-var NO_MODELS = "pi offers no models that subzero children can use. Set up a pi provider (log in, set its API key, or add it to pi's models.json; a provider that only a pi extension adds does not reach children), then try again.";
+var NO_MODELS = "pi offers no models that subzero children can use. Set up a pi provider (log in, set its API key, or add it to pi's models.json). If a pi extension provides the model, add its path to hosts.pi.extensions in the global subzero config, then try again.";
 var QUIET_EVENTS = /* @__PURE__ */ new Set([
   "agent_start",
   "agent_end",
   "turn_start",
   "message_start",
   "tool_execution_update",
-  "queue_update",
   "compaction_start",
   "compaction_end",
   "auto_retry_end",
@@ -36774,7 +37005,7 @@ var QUIET_EVENTS = /* @__PURE__ */ new Set([
   "summarization_retry_attempt_start",
   "summarization_retry_finished",
   "bash_execution_update",
-  // Emitted by pi 0.87 for each session entry, though rpc.md does not list it.
+  // Emitted by pi for each session entry, though rpc.md does not list it.
   "entry_appended"
 ]);
 var DIALOG_METHODS = /* @__PURE__ */ new Set(["select", "confirm", "input", "editor"]);
@@ -36787,16 +37018,23 @@ var PiDriver = class {
   live = /* @__PURE__ */ new Set();
   probes = /* @__PURE__ */ new Set();
   /** The child port of this driver, which Kernel hands to a caller. */
-  port = { start: (request, onEvent) => this.start(request, onEvent) };
+  port = {
+    start: (request, onEvent) => this.start(request, onEvent),
+    resume: (request, message, onEvent) => this.resume(request, message, onEvent),
+    steers: true
+  };
   /** Reopens the child session in the pi terminal interface. */
-  attachCommand = (spec) => attachCommand(spec);
+  attachCommand = (spec, task) => ({
+    command: attachCommand(spec),
+    env: attachAssignments(identityOf(task.agent, task.taskId, task.projectRoot))
+  });
   /** The child session as HTML, written by pi --export. Rejects with the reason. */
   sessionExport = (sessionFile, outputFile) => {
     const [program, ...lead] = this.piCommand;
     return new Promise((resolve, reject) => {
       const child = spawn(program, [...lead, "--export", sessionFile, outputFile], {
         stdio: ["ignore", "inherit", "inherit"],
-        env: this.options.env ?? process.env
+        env: piEnvironment(this.options.env ?? process.env, { childEnv: false })
       });
       child.once("error", (err) => reject(new Error(`could not start ${program}: ${err.message}`)));
       child.once(
@@ -36818,7 +37056,7 @@ var PiDriver = class {
     const [program, ...rest] = this.piCommand;
     const result = spawnSync(program, [...rest, "--version"], {
       timeout: 1e4,
-      env: { ...this.options.env ?? process.env, ...CHILD_ENV },
+      env: piEnvironment(this.options.env ?? process.env),
       stdio: "ignore"
     });
     const next = "To continue, install pi and run `subzero init` again.";
@@ -36838,7 +37076,7 @@ var PiDriver = class {
    * models is an error that points to pi provider setup.
    */
   listModels = async (options = {}) => {
-    const { files: piExtensions, problem } = piExtensionsOf(options.childHostOptions);
+    const { files: piExtensions, problem } = this.piExtensionsFor(options.childHostOptions);
     if (problem !== void 0) throw new Error(problem);
     const timeoutMs = this.options.listTimeoutMs ?? LIST_TIMEOUT_MS;
     const probe = this.probe([...childRpcArgs(piExtensions), "--no-session"], options.projectRoot, { strict: true });
@@ -36871,7 +37109,7 @@ var PiDriver = class {
    */
   checkModel = async (request) => {
     const { model, thinking, projectRoot, signal } = request;
-    const { files: piExtensions, problem } = piExtensionsOf(request.childHostOptions);
+    const { files: piExtensions, problem } = this.piExtensionsFor(request.childHostOptions);
     if (signal?.aborted) return checkFailed("cancelled", "the check was cancelled");
     if (problem !== void 0) return checkFailed("failed", problem);
     const timeoutMs = this.options.checkTimeoutMs ?? CHECK_TIMEOUT_MS;
@@ -36938,6 +37176,10 @@ var PiDriver = class {
       this.probes.delete(probe);
     }
   }
+  /** The extension files for a pi run: the always-on list, and the named ones the agent lists when a child run gives them. */
+  piExtensionsFor(options, names = []) {
+    return piExtensionsOf(options, names, globalFile(this.options.env ?? process.env));
+  }
   get piCommand() {
     return this.options.piCommand ?? ["pi"];
   }
@@ -36948,7 +37190,7 @@ var PiDriver = class {
         this.version = execFileSync(program, [...rest, "--version"], {
           encoding: "utf8",
           timeout: 1e4,
-          env: { ...this.options.env ?? process.env, ...CHILD_ENV },
+          env: piEnvironment(this.options.env ?? process.env),
           stdio: ["ignore", "pipe", "ignore"]
         }).trim();
       } catch (err) {
@@ -36958,10 +37200,26 @@ var PiDriver = class {
     return this.version;
   }
   start(request, onEvent) {
-    const run = new PiChildRun(this, this.options, request, onEvent);
+    return this.begin(new PiChildRun(this, this.options, request, onEvent));
+  }
+  /**
+   * Starts pi on the existing session of the task, with the same flags as start: pi 1.5.2 reopens
+   * the session from --session-id and --session-dir, so --session is never added. The follow-up
+   * message is the prompt. Throws SessionMissingError, before anything starts, when the session
+   * file is gone.
+   */
+  resume(request, message, onEvent) {
+    if (!sessionFileExists(request.sessionsFolder, request.taskId)) throw new SessionMissingError(request.taskId);
+    return this.begin(new PiChildRun(this, this.options, request, onEvent, message));
+  }
+  begin(run) {
     this.live.add(run);
     const outcome = run.execute().finally(() => this.live.delete(run));
-    return { outcome, cancel: () => run.requestStop({ status: "cancelled" }) };
+    return {
+      outcome,
+      cancel: () => run.requestStop({ status: "cancelled" }),
+      steer: (message) => run.steer(message)
+    };
   }
   /** Last resort when this process must exit now: SIGKILL every live child run. */
   killAll() {
@@ -36975,7 +37233,7 @@ var PiProbe = class {
     const [program, ...args] = command;
     const child = spawn(program, args, {
       ...cwd !== void 0 ? { cwd } : {},
-      env: { ...env2, ...CHILD_ENV },
+      env: piEnvironment(env2),
       stdio: ["pipe", "pipe", "pipe"],
       detached: true
     });
@@ -37092,6 +37350,19 @@ function supportedThinkingLevels(reasoning, thinkingLevelMap) {
     return true;
   });
 }
+function sessionFileExists(sessionsFolder, taskId) {
+  try {
+    return readdirSync(sessionsFolder).some((f) => f.endsWith(`_${taskId}.jsonl`) || f === `${taskId}.jsonl`);
+  } catch {
+    return false;
+  }
+}
+function queuedText(entry) {
+  if (typeof entry === "string") return entry;
+  const o = entry;
+  for (const value of [o?.text, o?.message, o?.content]) if (typeof value === "string") return value;
+  return "";
+}
 function seconds(ms) {
   return `${ms / 1e3}s`;
 }
@@ -37101,11 +37372,13 @@ function deadline(ms) {
   return { promise: promise2, clear: () => clearTimeout(timer) };
 }
 var PiChildRun = class {
-  constructor(driver, options, request, emit) {
+  /** `resumeMessage` is the follow-up message of a resumed session; a fresh run sends the brief. */
+  constructor(driver, options, request, emit, resumeMessage) {
     this.driver = driver;
     this.options = options;
     this.request = request;
     this.emit = emit;
+    this.resumeMessage = resumeMessage;
     this.log = options.log ?? ((m) => process.stderr.write(`subzero: ${m}
 `));
   }
@@ -37113,6 +37386,7 @@ var PiChildRun = class {
   options;
   request;
   emit;
+  resumeMessage;
   stop = null;
   settledSeen = false;
   finished = false;
@@ -37136,17 +37410,83 @@ var PiChildRun = class {
   sessionFile;
   timer = null;
   log;
+  /** The usage baseline of a resumed run: pi's session stats before the prompt. Null when pi gave none. */
+  baseline;
+  promptSent = false;
+  triggerPromptSent;
+  promptReturned = new Promise((resolve) => this.triggerPromptSent = resolve);
+  triggerEnded;
+  ended = new Promise((resolve) => this.triggerEnded = resolve);
+  /** Steering messages that pi accepted before agent_settled, with the steering queue pi last reported. */
+  deliveredSteers = [];
+  steeringQueue = [];
+  unreadSteers = [];
   /** The first termination wins; a stop after agent_settled changes nothing. */
   requestStop(stop) {
     if (this.stop !== null || this.settledSeen || this.finished) return;
     this.stop = stop;
     this.triggerStop();
   }
+  /**
+   * Steering: send a steer to pi. Delivered when pi accepts it (queued or handled) before
+   * agent_settled with no stop pending; settled once agent_settled was seen, sending nothing;
+   * stopping while a cancel or timeout is in progress, or when the run has ended. Each delivered
+   * steer restarts the timeout.
+   */
+  async steer(message) {
+    const early = this.steerAnswerNow();
+    if (early !== null) return early;
+    if (!this.promptSent) {
+      await Promise.race([this.promptReturned, this.stopped, this.ended]);
+      const next = this.steerAnswerNow();
+      if (next !== null) return next;
+      if (!this.promptSent) return "stopping";
+    }
+    let accepted = false;
+    const answered = await this.race(
+      // The hook runs when the response is dispatched, before any later event of the same chunk.
+      this.client.send({ type: "steer", message }, (response) => {
+        accepted = response.success && !this.settledSeen && this.stop === null && !this.finished;
+        if (accepted) this.deliveredSteers.push(message);
+      })
+    );
+    if (answered.kind !== "value") return "stopping";
+    if (accepted) {
+      this.armTimer();
+      return "delivered";
+    }
+    if (this.settledSeen) return "settled";
+    if (!answered.value.success) this.log(`${this.request.taskId}: pi refused a steer: ${bounded(answered.value.error ?? "no reason given")}`);
+    return "stopping";
+  }
+  steerAnswerNow() {
+    if (this.settledSeen) return "settled";
+    if (this.stop !== null || this.finished) return "stopping";
+    return null;
+  }
+  /** (Re)starts the timeout: the full time, from now, until a stop or the end of the run. */
+  armTimer() {
+    if (this.timer !== null) clearTimeout(this.timer);
+    if (this.stop !== null || this.finished) return;
+    const { agent } = this.request;
+    if (agent.timeout === void 0) return;
+    const deadline2 = performance.now() + agent.timeout * 1e3;
+    const checkDeadline = () => {
+      const remaining = deadline2 - performance.now();
+      if (remaining <= 0) {
+        this.requestStop({ status: "failed", failureKind: "timeout", message: `timed out after ${agent.timeout}s` });
+      } else {
+        this.timer = setTimeout(checkDeadline, Math.min(remaining, MAX_TIMER_MS));
+      }
+    };
+    this.timer = setTimeout(checkDeadline, Math.min(agent.timeout * 1e3, MAX_TIMER_MS));
+  }
   async execute() {
     try {
       return await this.main();
     } finally {
       this.finished = true;
+      this.triggerEnded();
       if (this.timer !== null) clearTimeout(this.timer);
       this.signalGroup("SIGKILL");
     }
@@ -37155,8 +37495,9 @@ var PiChildRun = class {
     this.signalTree("SIGKILL");
   }
   async main() {
-    const { agent, taskId, brief, projectRoot, sessionsFolder, driverFilesFolder } = this.request;
-    const { files: piExtensions, problem } = piExtensionsOf(this.request.childHostOptions);
+    const { agent, taskId, brief, projectRoot, workingDirectory, sessionsFolder, driverFilesFolder } = this.request;
+    const env2 = this.options.env ?? process.env;
+    const { files: piExtensions, problem } = this.driver.piExtensionsFor(this.request.childHostOptions, agent.extensions ?? []);
     const missing = missingSkills(agent.skills);
     if (missing.length > 0) {
       return failed("skill_mismatch", `missing skill folder: ${missing.map((s) => `${s.name} (${s.folder})`).join(", ")}`);
@@ -37164,9 +37505,8 @@ var PiChildRun = class {
     if (problem !== void 0) return failed("error", problem);
     if (this.stop !== null) return this.stoppedBeforeSpawn();
     const overlay = prepareOverlay(driverFilesFolder, agent.skills);
-    const env2 = this.options.env ?? process.env;
     const agentDir = this.options.piAgentDir ?? env2.PI_CODING_AGENT_DIR ?? path4.join(homedir(), ".pi", "agent");
-    if (existsSync3(path4.join(agentDir, "SYSTEM.md"))) {
+    if (existsSync2(path4.join(agentDir, "SYSTEM.md"))) {
       this.emit({
         kind: "warning",
         message: `${path4.join(agentDir, "SYSTEM.md")} exists and reaches the child: -nc does not cover it`
@@ -37178,8 +37518,8 @@ var PiChildRun = class {
     ];
     const launchSpec = {
       command,
-      cwd: projectRoot,
-      envNames: Object.keys(CHILD_ENV),
+      cwd: workingDirectory ?? projectRoot,
+      envNames: childEnvNames(),
       version: this.driver.piVersion(),
       skillFolders: overlay,
       thinkingLevel: agent.thinking
@@ -37187,10 +37527,7 @@ var PiChildRun = class {
     this.emit({ kind: "run_started", launchSpec });
     if (this.stop !== null) return this.stoppedBeforeSpawn();
     this.spawnChild(command);
-    this.timer = setTimeout(
-      () => this.requestStop({ status: "failed", failureKind: "timeout", message: `timed out after ${agent.timeout}s` }),
-      agent.timeout * 1e3
-    );
+    this.armTimer();
     const state = await this.race(this.client.send({ type: "get_state" }));
     if (state.kind !== "value") return this.interrupted(state.kind);
     this.ready = true;
@@ -37204,7 +37541,19 @@ var PiChildRun = class {
       return failed("skill_mismatch", mismatch);
     }
     this.emit({ kind: "skills_verified", skills: agent.skills.map((s) => s.name) });
-    const prompt = await this.race(this.client.send({ type: "prompt", message: brief }));
+    if (this.resumeMessage !== void 0) {
+      const stats2 = await this.race(this.client.send({ type: "get_session_stats" }));
+      if (stats2.kind !== "value") return this.interrupted(stats2.kind);
+      this.baseline = stats2.value.success ? stats2.value.data ?? null : null;
+    }
+    const prompt = await this.race(
+      this.client.send({ type: "prompt", message: this.resumeMessage ?? brief }, (response) => {
+        if (!response.success) return;
+        this.promptSent = true;
+        this.emit({ kind: "prompt_sent" });
+        this.triggerPromptSent();
+      })
+    );
     if (prompt.kind !== "value") return this.interrupted(prompt.kind);
     if (!prompt.value.success) {
       await this.killNow();
@@ -37222,9 +37571,10 @@ var PiChildRun = class {
   }
   spawnChild(command) {
     const [program, ...args] = command;
+    const { agent, taskId, projectRoot, workingDirectory } = this.request;
     const child = spawn(program, args, {
-      cwd: this.request.projectRoot,
-      env: { ...this.options.env ?? process.env, ...CHILD_ENV },
+      cwd: workingDirectory ?? projectRoot,
+      env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot) }),
       stdio: ["pipe", "pipe", "pipe"],
       detached: true
     });
@@ -37318,8 +37668,12 @@ var PiChildRun = class {
       case "agent_settled":
         if (this.stop === null) {
           this.settledSeen = true;
+          this.unreadSteers = this.queuedDeliveries();
           this.triggerSettled();
         }
+        return;
+      case "queue_update":
+        this.steeringQueue = Array.isArray(event.steering) ? event.steering.map(queuedText) : [];
         return;
       case "extension_ui_request":
         if (DIALOG_METHODS.has(event.method) && typeof event.id === "string" && this.child?.stdin?.writable) {
@@ -37338,9 +37692,28 @@ var PiChildRun = class {
     }
   }
   // ---- endings --------------------------------------------------------------
+  /**
+   * The steers this run delivered that pi still holds in its steering queue, in queue order. A steer
+   * pi answered after it settled is not here: its caller was told it settled.
+   */
+  queuedDeliveries() {
+    const pending = [...this.deliveredSteers];
+    const unread = [];
+    for (const queued of this.steeringQueue) {
+      const at = pending.indexOf(queued);
+      if (at === -1) continue;
+      pending.splice(at, 1);
+      unread.push(queued);
+    }
+    return unread;
+  }
   settledOutcome(text2, stats) {
-    const usage = usageFromStats(stats);
-    const base = { usage, ...this.sessionFile !== void 0 ? { sessionFile: this.sessionFile } : {} };
+    const usage = usageFromStats(stats, this.baseline);
+    const base = {
+      usage,
+      ...this.sessionFile !== void 0 ? { sessionFile: this.sessionFile } : {},
+      ...this.unreadSteers.length > 0 ? { unreadSteers: this.unreadSteers } : {}
+    };
     const message = this.lastAssistant;
     if (message === null) {
       return { ...base, lastAssistantText: text2, status: "failed", failureKind: "error", message: "no assistant message" };
@@ -37398,7 +37771,7 @@ var PiChildRun = class {
     await this.emitRunExited();
     return {
       lastAssistantText: text2,
-      usage: stats ? usageFromStats(stats) : unavailableUsage("pi did not report usage before it was stopped"),
+      usage: stats ? usageFromStats(stats, this.baseline) : unavailableUsage("pi did not report usage before it was stopped"),
       ...this.sessionFile !== void 0 ? { sessionFile: this.sessionFile } : {},
       ...stop.status === "failed" ? { status: "failed", failureKind: stop.failureKind, message: stop.message } : { status: "cancelled" }
     };
@@ -37580,7 +37953,22 @@ function assistantText(message) {
 function measure(value, reason) {
   return typeof value === "number" && Number.isFinite(value) ? value : { unavailable: reason };
 }
-function usageFromStats(stats) {
+function usageFromStats(stats, baseline) {
+  const usage = readUsage(stats);
+  if (baseline === void 0 || stats === null || typeof stats !== "object") return usage;
+  const before = baseline === null ? null : readUsage(baseline);
+  const turn = (now, was) => typeof now === "number" && typeof was === "number" ? now - was : { unavailable: "pi did not report the usage before this turn" };
+  return {
+    ...usage,
+    inputTokens: turn(usage.inputTokens, before?.inputTokens),
+    outputTokens: turn(usage.outputTokens, before?.outputTokens),
+    cacheReadTokens: turn(usage.cacheReadTokens, before?.cacheReadTokens),
+    cacheWriteTokens: turn(usage.cacheWriteTokens, before?.cacheWriteTokens),
+    totalTokens: turn(usage.totalTokens, before?.totalTokens),
+    cost: turn(usage.cost, before?.cost)
+  };
+}
+function readUsage(stats) {
   if (stats === null || typeof stats !== "object") return unavailableUsage("pi did not report session stats");
   const tokens = stats.tokens ?? {};
   const context = stats.contextUsage ?? {};
@@ -37608,6 +37996,9 @@ function withTimeout(promise2, ms) {
   ]);
 }
 
+// src/service/delegation-service.ts
+import { existsSync as existsSync5 } from "node:fs";
+
 // src/core/ids.ts
 import { randomBytes } from "node:crypto";
 var BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
@@ -37623,25 +38014,41 @@ function isTaskId(value) {
 }
 
 // src/core/task-core.ts
-var Task = class {
-  constructor(core, taskId, agent, brief, port, createdAt, childHostOptions = {}) {
-    this.core = core;
-    this.brief = brief;
-    this.port = port;
-    this.childHostOptions = childHostOptions;
-    this.taskId = taskId;
-    this.agent = agent;
-    this.createdAt = createdAt;
+var STEER_DRAIN_MS = 1e3;
+function stateOfResult(result) {
+  return result.status === "failed" ? "Failed" : result.status === "cancelled" ? "Cancelled" : "Settled";
+}
+var Turn = class {
+  constructor(task, number4, enqueuedAt, prompt, held = [], loaded, viaHeld = false) {
+    this.task = task;
+    this.number = number4;
+    this.enqueuedAt = enqueuedAt;
+    this.prompt = prompt;
+    this.viaHeld = viaHeld;
+    this.held = [...held];
     this.result = new Promise((resolve) => this.resolveResult = resolve);
+    if (loaded !== void 0) {
+      this.abandoned = loaded.result === void 0;
+      this.startedIso = loaded.startedAt ?? null;
+      if (loaded.result !== void 0) {
+        this.finalResult = loaded.result;
+        this.resolveResult(loaded.result);
+        this.stateValue = stateOfResult(loaded.result);
+      } else {
+        this.stateValue = "Cancelled";
+      }
+    } else {
+      this.abandoned = false;
+    }
   }
-  core;
-  brief;
-  port;
-  childHostOptions;
-  taskId;
-  agent;
-  createdAt;
+  task;
+  number;
+  enqueuedAt;
+  prompt;
+  viaHeld;
   result;
+  /** True for a turn loaded from a record that holds no result: its process died. */
+  abandoned;
   stateValue = "Pending";
   run = null;
   finalResult;
@@ -37650,12 +38057,22 @@ var Task = class {
   stateListeners = /* @__PURE__ */ new Set();
   startedMs = null;
   startedIso = null;
+  /** Messages held for a run that has not sent its prompt, in the order received. */
+  held = [];
+  /** Messages that a steer answered "settled" for, which open the next turn. */
+  leftover = [];
+  /** Messages that no child received and none will. */
+  undelivered = [];
+  /** A cancel was asked for: a run that still settles cleanly opens no next turn. */
+  cancelRequested = false;
+  /** Held messages handed to turn steering whose answer has not come back yet. */
+  unanswered = /* @__PURE__ */ new Set();
+  /** Steering messages are sent one at a time, so a late message never overtakes a held one. */
+  chain = Promise.resolve();
+  /** What the workspace port made ready for this turn's child run, once it has. */
+  prepared;
   get state() {
     return this.stateValue;
-  }
-  /** The enqueue time: when the task was created, before any release. */
-  get enqueuedAt() {
-    return this.createdAt;
   }
   /** When the caller released the child run, or null while it is Pending. Never read from the launch spec. */
   get startedAt() {
@@ -37664,6 +38081,10 @@ var Task = class {
   /** The result once the child run has ended, or undefined while it runs. */
   get settledResult() {
     return this.finalResult;
+  }
+  /** How many state listeners are attached; a settled turn the limiter watched holds none of its own. */
+  get stateListenerCount() {
+    return this.stateListeners.size;
   }
   onEvent(listener) {
     this.eventListeners.add(listener);
@@ -37678,46 +38099,135 @@ var Task = class {
     this.stateValue = state;
     for (const listener of this.stateListeners) listener(state);
   }
-  /** Release a Pending child run: the brief goes to the child port and the run starts. */
+  /** Hold a message for this turn until its child run sends its prompt. */
+  hold(message) {
+    this.held.push(message);
+  }
+  /** Release a Pending child run: the prompt goes to the child port and the run starts. */
   release() {
     if (this.stateValue !== "Pending") return;
     this.startedMs = Date.now();
     this.startedIso = new Date(this.startedMs).toISOString();
     try {
-      this.core.store.writeStartTime(this.taskId, this.startedIso);
+      this.task.core.store.writeStartTime(this.task.taskId, this.startedIso, this.number);
     } catch (err) {
-      this.core.warn(`could not record the start time of ${this.taskId}: ${err.message}`);
+      this.task.core.warn(`could not record the start time of ${this.task.taskId}: ${err.message}`);
     }
     this.setState("Starting");
     try {
-      this.run = this.port.start(
-        {
-          taskId: this.taskId,
-          agent: this.agent,
-          brief: this.brief,
-          projectRoot: this.core.projectRoot,
-          sessionsFolder: this.core.store.sessionsFolder,
-          driverFilesFolder: this.core.store.driverFilesFolder(this.taskId),
-          ...Object.keys(this.childHostOptions).length > 0 ? { childHostOptions: this.childHostOptions } : {}
-        },
-        (event) => this.handleEvent(event)
-      );
+      this.run = this.task.workspaceRecord.kind === "worktree" ? this.startInWorkspace() : this.startRun();
     } catch (err) {
       this.finish(this.failedResult(`could not start the child run: ${err.message}`));
       return;
     }
     this.run.outcome.then(
-      (outcome) => this.finish(this.buildResult(outcome), outcome.sessionFile),
-      (err) => this.finish(this.failedResult(`child driver failed: ${String(err)}`))
+      (outcome) => void this.settle(outcome),
+      (err) => void this.settle(null, this.failedResult(`child driver failed: ${String(err)}`))
     );
   }
   /**
-   * Cancel the task. A Pending run never starts a child and ends with no summary
-   * and no session usage; a live run is cancelled through the child port.
+   * Start the child run of a worktree task: ask the workspace port to prepare the worktree, then start the child
+   * port in its working directory. A cancel that arrives while the port prepares aborts the preparation, and the
+   * continuation never starts a child for a turn that already has a result.
    */
-  cancel() {
+  startInWorkspace() {
+    const controller = new AbortController();
+    let inner = null;
+    const cancelled = (message) => ({ lastAssistantText: null, status: "cancelled", usage: unavailableUsage("the run was cancelled before it started"), ...message !== void 0 ? { message } : {} });
+    const failure2 = (message) => ({
+      lastAssistantText: null,
+      status: "failed",
+      failureKind: "error",
+      message,
+      usage: unavailableUsage("no child run started")
+    });
+    const outcome = (async () => {
+      const port = this.task.core.workspace;
+      if (port === void 0) return failure2("this process has no workspace support");
+      const record2 = this.task.workspaceRecord;
+      const startCommit = record2.removed === true || record2.discarded === true ? void 0 : record2.startCommit;
+      let prepared;
+      try {
+        prepared = await port.prepare(this.task.taskId, {
+          ...startCommit !== void 0 ? { startCommit } : {},
+          ...record2.base !== void 0 ? { base: record2.base.commit } : {},
+          signal: controller.signal
+        });
+      } catch (err) {
+        if (controller.signal.aborted) {
+          const cleanupFailure = err instanceof Error && "cleanupFailure" in err && typeof err.cleanupFailure === "string";
+          return cancelled(cleanupFailure ? err.message : void 0);
+        }
+        return failure2(err.message);
+      }
+      this.prepared = prepared;
+      const kept = this.task.workspaceRecord;
+      if (kept.path !== prepared.path || kept.branch !== prepared.branch || kept.startCommit !== prepared.startCommit || kept.removed === true || kept.discarded === true) {
+        this.task.recordWorkspace({
+          kind: "worktree",
+          path: prepared.path,
+          branch: prepared.branch,
+          startCommit: prepared.startCommit,
+          ...kept.base !== void 0 ? { base: kept.base } : {}
+        });
+      }
+      if (this.finalResult !== void 0 || controller.signal.aborted) return cancelled();
+      try {
+        inner = this.startRun(prepared.workingDirectory);
+      } catch (err) {
+        return { ...failure2(`could not start the child run: ${err.message}`), failureKind: "crashed" };
+      }
+      return inner.outcome;
+    })();
+    const steers = this.task.port.steers === true;
+    return {
+      outcome,
+      cancel: () => {
+        controller.abort();
+        inner?.cancel();
+      },
+      ...steers ? { steer: async (message) => inner?.steer !== void 0 ? inner.steer(message) : "stopping" } : {}
+    };
+  }
+  startRun(workingDirectory) {
+    const request = this.task.requestFor(workingDirectory);
+    const onEvent = (event) => this.handleEvent(event);
+    const { port } = this.task;
+    if (this.prompt.kind === "resume" && port.resume !== void 0) {
+      try {
+        return port.resume(request, this.prompt.message, onEvent);
+      } catch (err) {
+        if (!(err instanceof SessionMissingError)) throw err;
+        this.held.unshift(this.prompt.message);
+        this.prompt = { kind: "brief" };
+        this.markBriefPrompt();
+      }
+    }
+    return port.start(request, onEvent);
+  }
+  /** The turn file of a turn released with the brief as its prompt says so. */
+  markBriefPrompt() {
+    try {
+      this.task.core.store.writeBriefPrompt(this.task.taskId, this.number);
+    } catch (err) {
+      this.task.core.warn(`could not record the prompt of ${this.task.taskId}: ${err.message}`);
+    }
+  }
+  /**
+   * Cancel the turn. A Pending run never starts a child and ends with no summary and no session
+   * usage; a live run is cancelled through the child port. A reason is kept in the turn file.
+   */
+  cancel(reason) {
+    if (this.finalResult === void 0) this.cancelRequested = true;
+    if (reason !== void 0 && this.finalResult === void 0) {
+      try {
+        this.task.core.store.writeStopReason(this.task.taskId, this.number, reason);
+      } catch (err) {
+        this.task.core.warn(`could not record why ${this.task.taskId} stopped: ${err.message}`);
+      }
+    }
     if (this.stateValue === "Pending") {
-      this.finish({ taskId: this.taskId, agent: this.agent.name, status: "cancelled" });
+      this.finish(this.baseResult("cancelled"));
     } else if (!ENDED_STATES.has(this.stateValue)) {
       this.run?.cancel();
     }
@@ -37725,69 +38235,353 @@ var Task = class {
   }
   /** Record cancellation when a child did not stop before shutdown's deadline. */
   forceCancel() {
-    if (this.finalResult === void 0) this.finish({ taskId: this.taskId, agent: this.agent.name, status: "cancelled" });
+    if (this.finalResult === void 0) this.finish(this.baseResult("cancelled"));
+  }
+  /** Give the live run a steering message, behind any message already on its way. */
+  steer(message) {
+    const sent = this.chain.then(() => this.sendSteer(message));
+    this.chain = sent.catch(() => void 0);
+    return sent;
+  }
+  async sendSteer(message) {
+    if (this.run?.steer === void 0) return "unsupported";
+    if (this.finalResult !== void 0) return "settled";
+    try {
+      return await this.run.steer(message);
+    } catch (err) {
+      this.task.core.warn(`could not steer ${this.task.taskId}: ${err.message}`);
+      return "stopping";
+    }
   }
   handleEvent(event) {
     if (this.finalResult !== void 0) return;
     try {
-      this.core.store.appendEvent(this.taskId, event);
-      if (event.kind === "run_started") this.core.store.writeLaunchSpec(this.taskId, event.launchSpec);
+      this.task.core.store.appendEvent(this.task.taskId, event, this.number);
+      if (event.kind === "run_started") this.task.core.store.writeLaunchSpec(this.task.taskId, event.launchSpec);
     } catch (err) {
-      this.core.warn(`could not record an event of ${this.taskId}: ${err.message}`);
+      this.task.core.warn(`could not record an event of ${this.task.taskId}: ${err.message}`);
     }
-    if (event.kind === "skills_verified") this.setState("Live");
+    if (event.kind === "prompt_sent") {
+      this.task.promptEver = true;
+      this.setState("Live");
+      this.flushHeld();
+    }
     for (const listener of this.eventListeners) listener(event);
+  }
+  /** Hand each held message to turn steering, in the order received. */
+  flushHeld() {
+    const batch = this.held.splice(0);
+    for (const message of batch) {
+      const entry = { message };
+      this.unanswered.add(entry);
+      void this.steer(message).then((answer) => {
+        if (!this.unanswered.delete(entry)) return;
+        if (answer === "settled") this.leftover.push(message);
+        else if (answer !== "delivered") this.undelivered.push(message);
+        else this.recordHandled(message, "delivered");
+      });
+    }
+  }
+  /** Record in the event log that a held message of this turn reached a child or the next turn. */
+  recordHandled(text2, answer) {
+    try {
+      this.task.core.store.appendEvent(this.task.taskId, { kind: "held_message_handled", text: text2, answer }, this.number);
+    } catch (err) {
+      this.task.core.warn(`could not record that a message reached ${this.task.taskId}: ${err.message}`);
+    }
+  }
+  /** The run ended: let steering messages in flight answer, then build the result. */
+  async settle(outcome, failed2) {
+    let drain;
+    try {
+      await Promise.race([this.chain, new Promise((r) => drain = setTimeout(r, STEER_DRAIN_MS))]);
+    } finally {
+      clearTimeout(drain);
+    }
+    const workspace = await this.captureWorkspace();
+    if (failed2 !== void 0) this.finish(failed2, void 0, [], workspace);
+    else this.finish(this.buildResult(outcome), outcome.sessionFile, outcome.unreadSteers, workspace);
+  }
+  /**
+   * Ask the workspace port to record what the ended child run left, and turn its answer into the facts of the
+   * result. Nothing is asked for a turn that never prepared a worktree or that a forced cancel already ended.
+   */
+  async captureWorkspace() {
+    const { prepared } = this;
+    const port = this.task.core.workspace;
+    if (prepared === void 0 || port === void 0 || this.finalResult !== void 0) return void 0;
+    let captured;
+    try {
+      captured = await port.capture(this.task.taskId, prepared.startCommit);
+    } catch (err) {
+      captured = { changed: true, removed: false, note: `could not capture the worktree: ${err.message}` };
+    }
+    const { base } = this.task.workspaceRecord;
+    if (captured.removed) this.task.recordWorkspace({ kind: "worktree", removed: true, ...base !== void 0 ? { base } : {} });
+    return {
+      kind: "worktree",
+      path: prepared.path,
+      branch: prepared.branch,
+      startCommit: prepared.startCommit,
+      ...base !== void 0 ? { base: base.ref } : {},
+      ...captured.commit !== void 0 ? { commit: captured.commit } : {},
+      changed: captured.changed,
+      ...prepared.dirtyRoot ? { dirtyRoot: true } : {},
+      ...captured.removed ? { removed: true } : {},
+      ...captured.note !== void 0 ? { note: captured.note } : {}
+    };
+  }
+  baseResult(status) {
+    return { taskId: this.task.taskId, ...this.number >= 2 ? { turn: this.number } : {}, agent: this.task.agent.name, status };
   }
   buildResult(outcome) {
     const result = {
-      taskId: this.taskId,
-      agent: this.agent.name,
-      status: outcome.status,
+      ...this.baseResult(outcome.status),
       // The summary is the child's whole last assistant message, never cut.
       summary: outcome.lastAssistantText ?? "",
       usage: outcome.usage
     };
     if (outcome.status === "failed") {
       result.failureKind = outcome.failureKind ?? "error";
-      if (outcome.message !== void 0) result.message = outcome.message;
     }
+    if ((outcome.status === "failed" || outcome.status === "cancelled") && outcome.message !== void 0) result.message = outcome.message;
     if (this.startedMs !== null) result.durationMs = Date.now() - this.startedMs;
     return result;
   }
   failedResult(message) {
     return {
-      taskId: this.taskId,
-      agent: this.agent.name,
-      status: "failed",
+      ...this.baseResult("failed"),
       summary: "",
       usage: unavailableUsage("the child driver reported no usage"),
       failureKind: "crashed",
       message
     };
   }
-  /** The final step: exactly one result per task, written to the task record. */
-  finish(result, sessionFile) {
+  /**
+   * The final step: exactly one result per turn, written to the task record. Messages that a run
+   * left unread or held open the next turn only after the result is written, so the earlier turn
+   * comes first in the record and no two runs of a task are live at once.
+   */
+  finish(base, sessionFile, unreadSteers = [], workspace) {
     if (this.finalResult !== void 0) return;
-    this.finalResult = result;
+    const result = workspace !== void 0 ? { ...base, workspace } : base;
+    const waiting = [...unreadSteers, ...this.leftover, ...this.held];
+    const opens = (result.status === "completed" || result.status === "truncated") && !this.cancelRequested;
+    const lost = (opens ? this.undelivered.length : waiting.length + this.undelivered.length) + this.unanswered.size;
+    this.unanswered.clear();
+    const final = lost > 0 ? { ...result, heldNotDelivered: lost } : result;
+    this.finalResult = final;
+    this.held = [];
     try {
-      this.core.store.writeResult(this.taskId, result, sessionFile !== void 0 ? { sessionFile } : {});
+      this.task.core.store.writeResult(this.task.taskId, final, { ...sessionFile !== void 0 ? { sessionFile } : {}, turn: this.number });
     } catch (err) {
-      this.core.warn(`could not write the result of ${this.taskId}: ${err.message}`);
+      this.task.core.warn(`could not write the result of ${this.task.taskId}: ${err.message}`);
     }
-    const state = result.status === "failed" ? "Failed" : result.status === "cancelled" ? "Cancelled" : "Settled";
-    this.setState(state);
-    this.resolveResult(result);
+    if (opens && waiting.length > 0 && this.task.openFollowOn(waiting)) {
+      for (const message of this.leftover) this.recordHandled(message, "settled");
+    }
+    this.setState(stateOfResult(final));
+    this.eventListeners.clear();
+    this.stateListeners.clear();
+    this.resolveResult(final);
+  }
+};
+var Task = class {
+  constructor(core, taskId, agent, brief, port, createdAt, childHostOptionsSource, workspaceRecord = { kind: "shared" }, meta3) {
+    this.core = core;
+    this.brief = brief;
+    this.port = port;
+    this.childHostOptionsSource = childHostOptionsSource;
+    this.workspaceRecord = workspaceRecord;
+    this.meta = meta3;
+    this.taskId = taskId;
+    this.agent = agent;
+    this.createdAt = createdAt;
+  }
+  core;
+  brief;
+  port;
+  childHostOptionsSource;
+  workspaceRecord;
+  meta;
+  taskId;
+  agent;
+  createdAt;
+  /** The turns this process knows of, oldest first; a loaded task holds only its latest. */
+  turns = [];
+  /** True once any child of the task was sent its prompt, which means the task has a child session. */
+  promptEver = false;
+  /** Keep the workspace of the task in memory and in its task record. */
+  recordWorkspace(update) {
+    this.workspaceRecord = update;
+    try {
+      this.core.store.writeWorkspace(this.taskId, update);
+    } catch (err) {
+      this.core.warn(`could not record the workspace of ${this.taskId}: ${err.message}`);
+    }
+  }
+  /** The latest turn. */
+  get latest() {
+    return this.turns[this.turns.length - 1];
+  }
+  get state() {
+    return this.latest.state;
+  }
+  /** The enqueue time of the latest turn: when it opened, before any release. */
+  get enqueuedAt() {
+    return this.latest.enqueuedAt;
+  }
+  get startedAt() {
+    return this.latest.startedAt;
+  }
+  /** The result of the latest turn once its child run has ended, or undefined while it runs. */
+  get settledResult() {
+    return this.latest.settledResult;
+  }
+  /** The result of the latest turn. */
+  get result() {
+    return this.latest.result;
+  }
+  /** Listeners attach to the latest turn only; a later turn has its own. */
+  onEvent(listener) {
+    return this.latest.onEvent(listener);
+  }
+  onStateChange(listener) {
+    return this.latest.onStateChange(listener);
+  }
+  release() {
+    this.latest.release();
+  }
+  cancel(reason) {
+    return this.latest.cancel(reason);
+  }
+  forceCancel() {
+    this.latest.forceCancel();
+  }
+  /** What each start hands the port. The brief is part of it, but a resume prompts with its message. */
+  requestFor(workingDirectory) {
+    const childHostOptions = this.childHostOptionsSource?.() ?? {};
+    return {
+      taskId: this.taskId,
+      agent: this.agent,
+      brief: this.brief,
+      projectRoot: this.core.projectRoot,
+      ...workingDirectory !== void 0 ? { workingDirectory } : {},
+      sessionsFolder: this.core.store.sessionsFolder,
+      driverFilesFolder: this.core.store.driverFilesFolder(this.taskId),
+      ...Object.keys(childHostOptions).length > 0 ? { childHostOptions } : {}
+    };
+  }
+  /**
+   * Route a follow-up message by the state of the latest turn: hold it for a run that has not sent
+   * its prompt, steer it into a live run, or open a new turn for a turn that ended. `beforeNewTurn`
+   * runs each time a new turn is about to be claimed, also for a run that settled while the message
+   * was being steered; a reason it returns refuses the turn.
+   */
+  async followUp(message, beforeNewTurn) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const turn = this.latest;
+      switch (turn.state) {
+        case "Pending":
+        case "Starting":
+          if (this.port.steers !== true) return this.answer(message, "not_delivered", turn.number);
+          turn.hold(message);
+          return this.answer(message, "queued", turn.number);
+        case "Live": {
+          const answer = await turn.steer(message);
+          if (answer === "delivered") return this.answer(message, "steered", turn.number);
+          if (answer !== "settled") return this.answer(message, "not_delivered", turn.number);
+          await turn.result;
+          continue;
+        }
+        default: {
+          const refused = beforeNewTurn?.();
+          if (refused !== void 0) return { ...this.answer(message, "not_delivered", turn.number), refused };
+          return this.openAfter(turn, message);
+        }
+      }
+    }
+    return this.answer(message, "not_delivered", this.latest.number);
+  }
+  /** Log a follow-up message whole with what became of it. */
+  answer(message, outcome, turn, extra = {}) {
+    try {
+      this.core.store.appendEvent(this.taskId, { kind: "follow_up_message", text: message, outcome, turn });
+    } catch (err) {
+      this.core.warn(`could not record a message for ${this.taskId}: ${err.message}`);
+    }
+    return { outcome, ...extra };
+  }
+  /** The messages that an abandoned turn never delivered, in order, when its child never got its prompt. */
+  replayFor(ended) {
+    if (!ended.abandoned) return [];
+    const events = this.core.store.readEvents(this.taskId);
+    const file2 = this.core.store.readTurn(this.taskId, ended.number) ?? { turn: ended.number, owner: null, enqueuedAt: ended.enqueuedAt };
+    return this.core.store.undeliveredMessages(file2, events);
+  }
+  /** Open the next turn for a message, after a turn that ended. */
+  openAfter(ended, message) {
+    const replayed = this.replayFor(ended);
+    const messages = [...replayed, message];
+    const resumable = this.promptEver && this.port.resume !== void 0;
+    if (this.promptEver ? !resumable : this.port.steers !== true) return this.answer(message, "not_delivered", ended.number);
+    if (messages.length > 1 && this.port.steers !== true) return this.answer(message, "not_delivered", ended.number);
+    const number4 = ended.number + 1;
+    const enqueuedAt = (/* @__PURE__ */ new Date()).toISOString();
+    let claimed;
+    try {
+      claimed = this.core.store.claimTurn(this.taskId, number4, { message, replayed, enqueuedAt, ...this.promptEver ? {} : { briefPrompt: true } });
+    } catch (err) {
+      this.core.warn(`could not open turn ${number4} of ${this.taskId}: ${err.message}`);
+      return this.answer(message, "not_delivered", ended.number);
+    }
+    if (!claimed) return this.answer(message, "not_delivered", ended.number, { taken: true });
+    const turn = this.promptEver ? new Turn(this, number4, enqueuedAt, { kind: "resume", message: messages[0] }, messages.slice(1)) : new Turn(this, number4, enqueuedAt, { kind: "brief" }, messages);
+    this.turns.push(turn);
+    return this.answer(message, "new_turn", number4, { turn, ...replayed.length > 0 ? { replayed: replayed.length } : {} });
+  }
+  /** Open the turn for messages a settled run left unread or held; its first message is its prompt. False when no turn opened. */
+  openFollowOn(messages) {
+    if (!this.promptEver || this.port.resume === void 0) {
+      this.core.warn(`${messages.length} message(s) for ${this.taskId} did not reach the child and cannot be resumed`);
+      return false;
+    }
+    const number4 = this.latest.number + 1;
+    const enqueuedAt = (/* @__PURE__ */ new Date()).toISOString();
+    let claimed = false;
+    try {
+      claimed = this.core.store.claimTurn(this.taskId, number4, { viaHeld: true, message: messages[0], heldMessages: messages.slice(1), enqueuedAt });
+    } catch (err) {
+      this.core.warn(`could not open turn ${number4} of ${this.taskId}: ${err.message}`);
+    }
+    if (!claimed) {
+      this.core.warn(`another process opened turn ${number4} of ${this.taskId} first, so ${messages.length} message(s) were not delivered`);
+      return false;
+    }
+    const turn = new Turn(this, number4, enqueuedAt, { kind: "resume", message: messages[0] }, messages.slice(1), void 0, true);
+    this.turns.push(turn);
+    if (this.core.onTurnOpened !== void 0) this.core.onTurnOpened(this, turn);
+    else turn.release();
+    return true;
   }
 };
 var TaskCore = class {
   projectRoot;
   store;
+  workspace;
   warn;
+  onTurnOpened;
   constructor(options) {
     this.projectRoot = options.projectRoot;
     this.store = options.store;
+    this.workspace = options.workspace;
     this.warn = options.warn ?? ((m) => process.stderr.write(`subzero: ${m}
 `));
+    this.onTurnOpened = options.onTurnOpened;
+  }
+  /** Record that the stop of a turn was reported to the parent model, so that no front end reports it twice. */
+  recordStopReported(taskId, turn) {
+    this.store.markReported(taskId, turn);
   }
   /**
    * Create a task and write its task record as running. The child run stays Pending
@@ -37801,17 +38595,531 @@ var TaskCore = class {
     while (this.store.exists(taskId)) taskId = newTaskId();
     const agent = structuredClone(request.agent);
     const createdAt = (/* @__PURE__ */ new Date()).toISOString();
+    const workspaceRecord = { kind: "worktree", ...request.base !== void 0 ? { base: { ...request.base } } : {} };
     this.store.createTaskRecord({
       taskId,
       agent,
       brief: request.brief,
       ...request.parentSessionId !== void 0 ? { parentSessionId: request.parentSessionId } : {},
-      endpoint: agent.endpoint,
+      model: agent.model,
+      ...request.tier !== void 0 ? { tier: request.tier } : {},
+      ...request.workspace === "worktree" ? { workspace: workspaceRecord } : {},
+      ...request.meta !== void 0 ? { meta: request.meta } : {},
       createdAt
     });
-    return new Task(this, taskId, agent, request.brief, request.port, createdAt, request.childHostOptions);
+    try {
+      this.store.appendEvent(taskId, { kind: "brief", text: request.brief }, 1);
+    } catch (err) {
+      this.warn(`could not record the brief of ${taskId}: ${err.message}`);
+    }
+    const task = new Task(
+      this,
+      taskId,
+      agent,
+      request.brief,
+      request.port,
+      createdAt,
+      request.childHostOptionsSource,
+      request.workspace === "worktree" ? workspaceRecord : { kind: "shared" },
+      request.meta
+    );
+    task.turns.push(new Turn(task, 1, createdAt, { kind: "brief" }));
+    return task;
+  }
+  /**
+   * Load a task that is not live in this process from its task record, with its frozen agent
+   * definition and its latest turn. A latest turn with no result counts as ended, because the
+   * process that ran it is gone. Null when the record is missing or has no task file.
+   */
+  load(taskId, port, childHostOptionsSource) {
+    const record2 = this.store.readTask(taskId);
+    if (record2 === null || record2.task === null) return null;
+    const task = new Task(this, taskId, record2.task.agent, record2.task.brief, port, record2.createdAt, childHostOptionsSource, record2.task.workspace ?? { kind: "shared" }, record2.task.meta);
+    task.promptEver = this.store.promptWasSent(taskId);
+    const latest = record2.turns.at(-1);
+    task.turns.push(
+      new Turn(
+        task,
+        latest?.turn ?? 1,
+        latest?.enqueuedAt ?? record2.createdAt,
+        { kind: "brief" },
+        [],
+        { ...latest?.startedAt !== void 0 ? { startedAt: latest.startedAt } : {}, ...latest?.result !== void 0 ? { result: latest.result } : {} }
+      )
+    );
+    return task;
   }
 };
+
+// src/workspace/worktree.ts
+import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync3, realpathSync as realpathSync3 } from "node:fs";
+import path5 from "node:path";
+
+// src/workspace/git.ts
+import { execFile } from "node:child_process";
+import { devNull } from "node:os";
+var REPOINTING = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_NAMESPACE",
+  "GIT_PREFIX",
+  "GIT_CEILING_DIRECTORIES"
+];
+var GitMissingError = class extends Error {
+  constructor() {
+    super("git is not installed or is not on the PATH");
+    this.name = "GitMissingError";
+  }
+};
+function gitEnvironment(extra = {}) {
+  const env2 = { ...process.env };
+  for (const name of REPOINTING) delete env2[name];
+  return { ...env2, GIT_TERMINAL_PROMPT: "0", ...extra };
+}
+function isLockError(stderr) {
+  return /Unable to create '[^']*\.lock': File exists|another git process seems to be running/.test(stderr);
+}
+function once(cwd, args, env2) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      ["-c", `core.hooksPath=${devNull}`, ...args],
+      { cwd, env: gitEnvironment(env2), maxBuffer: 64 * 1024 * 1024, encoding: "utf8" },
+      (error62, stdout, stderr) => {
+        if (error62 === null) return resolve({ code: 0, stdout, stderr });
+        const code = error62.code;
+        if (code === "ENOENT") return reject(new GitMissingError());
+        resolve({ code: typeof code === "number" ? code : 2, stdout, stderr });
+      }
+    );
+  });
+}
+var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function runGit(cwd, args, options = {}) {
+  const retries = options.retries ?? 3;
+  const delay = options.retryDelayMs ?? 200;
+  let result = await once(cwd, args, options.env ?? {});
+  for (let attempt = 0; attempt < retries && result.code !== 0 && isLockError(result.stderr); attempt++) {
+    await sleep(delay);
+    result = await once(cwd, args, options.env ?? {});
+  }
+  return result;
+}
+function firstLine(text2) {
+  return text2.trim().split("\n")[0] ?? "";
+}
+
+// src/workspace/worktree.ts
+var WorkspaceError = class extends Error {
+  constructor(message, retryable = false, cleanupFailure) {
+    super(message);
+    this.retryable = retryable;
+    this.cleanupFailure = cleanupFailure;
+    this.name = "WorkspaceError";
+  }
+  retryable;
+  cleanupFailure;
+};
+var AUTHOR = { name: "subzero", email: "subzero@localhost" };
+var Worktrees = class {
+  constructor(options) {
+    this.options = options;
+    this.retryDelayMs = options.retryDelayMs ?? 200;
+  }
+  options;
+  retryDelayMs;
+  /** Where the worktree of a task is: worktrees/<task id> of the store folder. */
+  pathOf(taskId) {
+    mkdirSync2(this.options.storeFolder, { recursive: true });
+    return path5.join(realpathSync3(this.options.storeFolder), "worktrees", taskId);
+  }
+  branchOf(taskId) {
+    return `subzero/${taskId}`;
+  }
+  /** Whether the directory of the worktree of a task exists and whether its branch does. */
+  async state(taskId) {
+    return { directory: existsSync3(this.pathOf(taskId)), branch: await this.hasBranch(this.branchOf(taskId)) };
+  }
+  /**
+   * Make the worktree of a task ready: create it on the task branch cut from the base commit, else the head of the
+   * project root, or reuse the one that exists, or add it again after its directory was lost. Anything the attempt created
+   * is removed when it fails or is aborted, and the error says why.
+   */
+  async prepare(taskId, options = {}) {
+    const { signal } = options;
+    const aborted2 = () => new WorkspaceError("the preparation of the worktree was cancelled");
+    if (signal?.aborted) throw aborted2();
+    const root = await this.locate();
+    const wt = this.pathOf(taskId);
+    const branch = this.branchOf(taskId);
+    const registered = await this.listed(wt);
+    const cutFrom = options.base ?? root.head;
+    let startCommit = options.startCommit ?? cutFrom;
+    let createdWorktree = false;
+    let createdBranch = false;
+    try {
+      if (registered !== void 0 && existsSync3(wt)) {
+        if (!await this.matchesRepository(root.top, wt)) throw new WorkspaceError(unrecognizedWorktree(wt));
+        if (!registered.locked) await this.lock(taskId, wt);
+        return this.prepared(root, wt, branch, startCommit);
+      }
+      if (registered !== void 0) {
+        if (registered.locked) await this.git(root.top, ["worktree", "unlock", wt]);
+        await this.git(root.top, ["worktree", "prune"]);
+      }
+      mkdirSync2(path5.dirname(wt), { recursive: true });
+      const hadBranch = await this.hasBranch(branch);
+      const existedBefore = existsSync3(wt);
+      createdWorktree = !existedBefore;
+      createdBranch = !hadBranch;
+      const added = hadBranch ? await this.git(root.top, ["worktree", "add", wt, branch]) : await this.git(root.top, ["worktree", "add", "-b", branch, wt, cutFrom]);
+      if (added.code !== 0) throw this.creationFailure(added);
+      createdWorktree = true;
+      if (!hadBranch) startCommit = cutFrom;
+      if (signal?.aborted) throw aborted2();
+      await this.lock(taskId, wt);
+      if (signal?.aborted) throw aborted2();
+      return this.prepared(root, wt, branch, startCommit);
+    } catch (err) {
+      let cleanupProblem;
+      try {
+        if (createdWorktree) cleanupProblem = await this.removeWithBranch(root.top, wt, createdBranch ? branch : void 0);
+        else if (createdBranch) {
+          const deleted = await this.git(root.top, ["branch", "-D", branch]);
+          if (deleted.code !== 0 && await this.hasBranch(branch)) cleanupProblem = `could not delete the branch ${branch}: ${firstLine(deleted.stderr)}`;
+        }
+      } catch (cleanupError) {
+        cleanupProblem = cleanupError.message;
+      }
+      if (cleanupProblem !== void 0) {
+        throw new WorkspaceError(`${err.message}; cleanup failed: ${cleanupProblem}`, err instanceof WorkspaceError && err.retryable, cleanupProblem);
+      }
+      throw err;
+    }
+  }
+  /**
+   * Resolve the base value a caller gave to a commit, or undefined when it names none. A value that is empty, over
+   * 256 characters, starts with a dash or holds a control character is refused before git sees it, so it can never
+   * be read as an option.
+   */
+  async resolveBase(value) {
+    if (value === "" || value.length > 256 || value.startsWith("-") || /[\u0000-\u001f\u007f]/.test(value)) return void 0;
+    const root = await this.locate(false);
+    const commit = await this.tip(root.top, `${value}^{commit}`);
+    if (commit === void 0 || commit === "") return void 0;
+    const named = await this.git(root.top, ["rev-parse", "--symbolic-full-name", value]);
+    const full = named.code === 0 ? named.stdout.trim().split("\n")[0] ?? "" : "";
+    const short = /^refs\/(?:heads|tags|remotes)\/(.+)$/.exec(full);
+    const ref = short !== null ? short[1] : full.startsWith("refs/") ? full : commit.slice(0, 7);
+    const own2 = /^refs\/heads\/subzero\/(.+)$/.exec(full);
+    const taskId = own2 !== null && isTaskId(own2[1]) ? own2[1] : void 0;
+    return { commit, ref, ...taskId !== void 0 ? { taskId } : {} };
+  }
+  /**
+   * Record what the child left when its run ended: commit it onto the task branch as subzero while the
+   * worktree is still on that branch, and remove the worktree and branch when nothing changed.
+   */
+  async capture(taskId, startCommit) {
+    const root = await this.locate(false);
+    const wt = this.pathOf(taskId);
+    const branch = this.branchOf(taskId);
+    if (!existsSync3(wt)) {
+      const tip2 = await this.tip(root.top, branch);
+      return {
+        changed: tip2 !== void 0 && tip2 !== startCommit,
+        removed: false,
+        note: `the worktree directory is missing (${wt}), so nothing was committed`
+      };
+    }
+    if (!await this.matchesRepository(root.top, wt)) {
+      return { changed: true, removed: false, note: unrecognizedWorktree(wt) };
+    }
+    const head = await this.git(wt, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    const onBranch = head.code === 0 ? head.stdout.trim() : void 0;
+    if (onBranch !== branch) {
+      await this.unlock(wt);
+      return {
+        changed: true,
+        removed: false,
+        note: `the worktree is on ${onBranch ?? "a detached HEAD"}, not ${branch}, so nothing was committed`
+      };
+    }
+    const status = await this.git(wt, ["status", "--porcelain", "--untracked-files=normal"]);
+    if (status.code !== 0) {
+      await this.unlock(wt);
+      return {
+        changed: true,
+        removed: false,
+        note: `could not read the status of the worktree (${firstLine(status.stderr)}), so nothing was committed`
+      };
+    }
+    const dirty = status.stdout.trim() !== "";
+    let note;
+    if (dirty) {
+      const message = `subzero: task ${taskId}`;
+      const added = await this.git(wt, ["add", "-A"]);
+      const committed = added.code === 0 ? await this.git(wt, ["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message], {
+        GIT_AUTHOR_NAME: AUTHOR.name,
+        GIT_AUTHOR_EMAIL: AUTHOR.email,
+        GIT_COMMITTER_NAME: AUTHOR.name,
+        GIT_COMMITTER_EMAIL: AUTHOR.email
+      }) : added;
+      if (committed.code !== 0) note = `could not commit the changes of the worktree: ${firstLine(committed.stderr)}`;
+    }
+    const tip = await this.tip(wt, "HEAD");
+    if (tip === void 0) {
+      await this.unlock(wt);
+      return {
+        changed: true,
+        removed: false,
+        note: note ?? "could not read the tip of the worktree, so nothing was recorded and the worktree was kept"
+      };
+    }
+    const changed = dirty || tip !== startCommit;
+    if (!changed) {
+      const problem = await this.removeWithBranch(root.top, wt, branch);
+      return problem === void 0 ? { changed: false, removed: true } : { changed: false, removed: false, note: problem };
+    }
+    await this.unlock(wt);
+    return { ...note === void 0 ? { commit: tip } : {}, changed: true, removed: false, ...note !== void 0 ? { note } : {} };
+  }
+  /**
+   * Remove the worktree and the task branch of a task. Unmerged commits and uncommitted changes are
+   * refused unless forced, and a branch counts as merged only when the head of the project root reaches it.
+   */
+  async discard(taskId, options = {}) {
+    const root = await this.locate(false);
+    const wt = this.pathOf(taskId);
+    const branch = this.branchOf(taskId);
+    const registered = await this.listed(wt);
+    const directory = existsSync3(wt);
+    const hasBranch = await this.hasBranch(branch);
+    if (directory && (registered === void 0 || !await this.matchesRepository(root.top, wt))) {
+      return { ok: false, refused: unrecognizedWorktree(wt), steps: [] };
+    }
+    if (registered === void 0 && !directory && !hasBranch) {
+      return { ok: true, steps: [`nothing to remove: ${taskId} has no worktree and no branch`] };
+    }
+    const force = options.force === true;
+    const reasons = [];
+    const lostWorktree = [];
+    const lostBranch = [];
+    if (hasBranch) {
+      const merged = await this.git(root.top, ["merge-base", "--is-ancestor", `refs/heads/${branch}`, "HEAD"]);
+      if (merged.code > 1) {
+        reasons.push(`could not determine whether the branch ${branch} is merged`);
+        lostBranch.push(`could not determine whether deleting branch ${branch} may lose commits`);
+      } else if (merged.code === 1) {
+        const count = (await this.git(root.top, ["rev-list", "--count", `HEAD..refs/heads/${branch}`])).stdout.trim() || "some";
+        const plural2 = `commit${count === "1" ? "" : "s"}`;
+        const split = options.startCommit !== void 0 ? await this.commitSplit(root.top, branch, options.startCommit) : void 0;
+        reasons.push(
+          `the branch ${branch} holds ${count} ${plural2} that the project root's HEAD does not reach` + (split !== void 0 ? `: ${split.added} new since its start and ${split.inherited} inherited from its base ` : " ") + `(a squash or rebase merge is not seen as merged)`
+        );
+        const tip = (await this.tip(root.top, `refs/heads/${branch}`))?.slice(0, 7);
+        lostBranch.push(
+          `lost ${count} ${plural2} that the project root's HEAD does not reach` + (tip !== void 0 ? ` (the branch tip was ${tip})` : "")
+        );
+      }
+    }
+    if (directory) {
+      const currentBranch = await this.git(wt, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+      const onBranch = currentBranch.code === 0 ? currentBranch.stdout.trim() : void 0;
+      if (onBranch !== branch) {
+        const head = await this.tip(wt, "HEAD");
+        if (head === void 0) {
+          reasons.push("the worktree HEAD could not be read");
+          lostWorktree.push("the worktree HEAD could not be read; commits may become unreachable");
+        } else {
+          const merged = await this.git(root.top, ["merge-base", "--is-ancestor", head, "HEAD"]);
+          if (merged.code === 1) {
+            const label = onBranch === void 0 ? "a detached HEAD" : `branch ${onBranch}`;
+            reasons.push(`the worktree is on ${label} at ${head.slice(0, 7)}, which the project root's HEAD does not reach`);
+            if (onBranch === void 0) lostWorktree.push(`detached HEAD commit ${head.slice(0, 7)} may become unreachable`);
+          } else if (merged.code !== 0) {
+            reasons.push("could not determine whether the worktree HEAD is merged");
+            lostWorktree.push(`could not determine whether worktree HEAD ${head.slice(0, 7)} is merged; commits may become unreachable`);
+          }
+        }
+      }
+      const status = await this.git(wt, ["status", "--porcelain", "--untracked-files=normal"]);
+      if (status.code !== 0) {
+        reasons.push("the status of the worktree could not be read");
+        lostWorktree.push("the status of the worktree could not be read; uncommitted changes may be lost");
+      } else if (status.stdout.trim() !== "") {
+        reasons.push("the worktree has uncommitted changes");
+        lostWorktree.push("lost the uncommitted changes of the worktree");
+      }
+    }
+    if (!force && reasons.length > 0) {
+      return { ok: false, refused: `${reasons.join("; ")}; pass force to discard it and risk losing work`, steps: [] };
+    }
+    const steps = [];
+    let ok = true;
+    if (registered?.locked === true) {
+      await this.unlock(wt);
+      steps.push("unlocked the worktree");
+    }
+    if (directory) {
+      const problem = await this.forceRemove(root.top, wt);
+      if (problem !== void 0) {
+        const risks = lostWorktree.map((item) => item === "lost the uncommitted changes of the worktree" ? "uncommitted changes may have been lost" : item);
+        return { ok: false, refused: [...steps, problem, ...risks].join("; "), steps };
+      }
+      steps.push("removed the worktree");
+      if (force) steps.push(...lostWorktree);
+    }
+    const pruned = await this.git(root.top, ["worktree", "prune"]);
+    if (pruned.code !== 0) {
+      const problem = `could not prune the worktree record: ${firstLine(pruned.stderr)}`;
+      return { ok: false, refused: [...steps, problem].join("; "), steps };
+    }
+    steps.push("pruned stale worktree records");
+    if (hasBranch) {
+      const deleted = await this.git(root.top, ["branch", "-D", branch]);
+      if (deleted.code === 0) {
+        steps.push(`deleted the branch ${branch}`);
+        if (force) steps.push(...lostBranch);
+      } else {
+        ok = false;
+        steps.push(`could not delete the branch ${branch}: ${firstLine(deleted.stderr)}`);
+      }
+    }
+    return { ok, steps };
+  }
+  async git(cwd, args, env2 = {}) {
+    try {
+      return await runGit(cwd, args, { env: env2, retryDelayMs: this.retryDelayMs });
+    } catch (err) {
+      if (err instanceof GitMissingError) throw new WorkspaceError(err.message);
+      throw err;
+    }
+  }
+  /**
+   * The commits of a task branch that are new since its start commit and the commits that came from its base, when the
+   * start commit is not reachable from the head of the project root. Undefined when it is reachable, or when git cannot say.
+   */
+  async commitSplit(top, branch, startCommit) {
+    const reached = await this.git(top, ["merge-base", "--is-ancestor", startCommit, "HEAD"]);
+    if (reached.code !== 1) return void 0;
+    const added = await this.git(top, ["rev-list", "--count", `${startCommit}..refs/heads/${branch}`]);
+    const inherited = await this.git(top, ["rev-list", "--count", `HEAD..${startCommit}`]);
+    if (added.code !== 0 || inherited.code !== 0 || added.stdout.trim() === "" || inherited.stdout.trim() === "") return void 0;
+    return { added: added.stdout.trim(), inherited: inherited.stdout.trim() };
+  }
+  /** The repository of the project root, its relative folder and head; refuses a folder git cannot make a worktree of. */
+  async locate(needHead = true) {
+    const root = this.options.projectRoot;
+    const bare = await this.git(root, ["rev-parse", "--is-bare-repository"]);
+    if (bare.code !== 0) {
+      throw new WorkspaceError(
+        /not a git repository/.test(bare.stderr) ? "the project root is not inside a git repository" : `git could not read the project root: ${firstLine(bare.stderr)}`
+      );
+    }
+    if (bare.stdout.trim() === "true") throw new WorkspaceError("the project root is in a bare repository, which has no files to give a child");
+    const top = await this.git(root, ["rev-parse", "--show-toplevel"]);
+    if (top.code !== 0) throw new WorkspaceError(`git could not find the top of the repository: ${firstLine(top.stderr)}`);
+    if (!needHead) return { top: top.stdout.trim(), prefix: "", head: "", dirty: false };
+    const prefix = (await this.git(root, ["rev-parse", "--show-prefix"])).stdout.trim();
+    const head = await this.git(root, ["rev-parse", "--verify", "HEAD"]);
+    if (head.code !== 0) throw new WorkspaceError("the repository has no commits yet, so a worktree has nothing to start from");
+    const status = await this.git(root, ["status", "--porcelain", "--untracked-files=normal"]);
+    return { top: top.stdout.trim(), prefix, head: head.stdout.trim(), dirty: status.stdout.trim() !== "" };
+  }
+  prepared(root, wt, branch, startCommit) {
+    return { workingDirectory: path5.resolve(wt, root.prefix), path: wt, branch, startCommit, dirtyRoot: root.dirty };
+  }
+  async lock(taskId, wt) {
+    await this.git(wt, ["worktree", "lock", "--reason", `subzero task ${taskId}`, wt]);
+  }
+  async unlock(wt) {
+    await this.git(this.options.projectRoot, ["worktree", "unlock", wt]);
+  }
+  async hasBranch(branch) {
+    return (await this.git(this.options.projectRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
+  }
+  async tip(cwd, ref) {
+    const result = await this.git(cwd, ["rev-parse", "--verify", "--quiet", ref]);
+    return result.code === 0 ? result.stdout.trim() : void 0;
+  }
+  /** Check both ends of Git's worktree link without following an alias at the task path. */
+  async matchesRepository(top, wt) {
+    const checkout = await this.git(wt, ["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
+    const [checkoutTop, gitDir] = checkout.stdout.trimEnd().split("\n");
+    const intended = path5.join(normalize(path5.dirname(wt)), path5.basename(wt));
+    if (checkout.code !== 0 || !checkoutTop || !gitDir || normalize(checkoutTop) !== intended) return false;
+    const repo = await this.git(top, ["rev-parse", "--git-common-dir"]);
+    if (repo.code !== 0) return false;
+    const worktreeRecords = path5.join(normalize(path5.resolve(top, repo.stdout.trimEnd())), "worktrees");
+    if (normalize(path5.dirname(gitDir)) !== worktreeRecords) return false;
+    try {
+      const backlink = readFileSync3(path5.join(gitDir, "gitdir"), "utf8").trimEnd();
+      return path5.resolve(gitDir, backlink) === path5.join(intended, ".git");
+    } catch {
+      return false;
+    }
+  }
+  /** The worktree of a path as `git worktree list` reports it, or undefined when git does not list it. */
+  async listed(wt) {
+    const result = await this.git(this.options.projectRoot, ["worktree", "list", "--porcelain"]);
+    if (result.code !== 0) return void 0;
+    const wanted = normalize(wt);
+    for (const block of result.stdout.split("\n\n")) {
+      const lines = block.split("\n");
+      const first = lines.find((line) => line.startsWith("worktree "));
+      if (first !== void 0 && normalize(first.slice("worktree ".length)) === wanted) {
+        return { path: wt, locked: lines.some((line) => line === "locked" || line.startsWith("locked ")) };
+      }
+    }
+    return void 0;
+  }
+  creationFailure(result) {
+    if (isLockError(result.stderr)) return new WorkspaceError("git is busy because another git process holds a lock on the repository; try again", true);
+    return new WorkspaceError(`could not create the worktree: ${firstLine(result.stderr)}`);
+  }
+  /** Let Git remove a registered worktree, including a locked or dirty one. */
+  async forceRemove(top, wt) {
+    if (!existsSync3(wt)) return void 0;
+    const removed = await this.git(top, ["worktree", "remove", "--force", "--force", wt]);
+    if (removed.code !== 0) return `could not remove the worktree: ${firstLine(removed.stderr)}; the worktree may be partially removed`;
+    return void 0;
+  }
+  async removeWorktree(top, wt) {
+    await this.git(top, ["worktree", "unlock", wt]);
+    const problem = await this.forceRemove(top, wt);
+    if (problem !== void 0) return problem;
+    const pruned = await this.git(top, ["worktree", "prune"]);
+    return pruned.code === 0 ? void 0 : `could not prune the worktree record: ${firstLine(pruned.stderr)}`;
+  }
+  /** Remove a worktree and its branch: what a failed or aborted preparation made, or a task that changed nothing. */
+  async removeWithBranch(top, wt, branch) {
+    const problem = await this.removeWorktree(top, wt);
+    if (problem !== void 0) return problem;
+    if (branch !== void 0) {
+      const deleted = await this.git(top, ["branch", "-D", branch]);
+      if (deleted.code !== 0 && await this.hasBranch(branch)) return `could not delete the branch ${branch}: ${firstLine(deleted.stderr)}`;
+    }
+    return void 0;
+  }
+};
+function unrecognizedWorktree(wt) {
+  return `${wt} is not the registered task worktree; check what is at that path`;
+}
+function normalize(file2) {
+  try {
+    return realpathSync3.native(file2);
+  } catch {
+    try {
+      return path5.join(realpathSync3.native(path5.dirname(file2)), path5.basename(file2));
+    } catch {
+      return path5.resolve(file2);
+    }
+  }
+}
 
 // src/store/task-store.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
@@ -37820,18 +39128,20 @@ import {
   appendFileSync,
   chmodSync,
   existsSync as existsSync4,
-  mkdirSync as mkdirSync2,
-  readdirSync,
-  readFileSync as readFileSync3,
+  mkdirSync as mkdirSync3,
+  linkSync,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync4,
   renameSync,
+  unlinkSync,
   writeFileSync as writeFileSync2
 } from "node:fs";
-import path5 from "node:path";
+import path6 from "node:path";
 var psProbe = {
   startTime(pid) {
     if (process.platform === "linux" && existsSync4("/proc/self/stat")) {
       try {
-        const stat = readFileSync3(`/proc/${pid}/stat`, "utf8");
+        const stat = readFileSync4(`/proc/${pid}/stat`, "utf8");
         const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
         return fields[19] ?? void 0;
       } catch (err) {
@@ -37859,20 +39169,33 @@ var TaskStore = class {
   ownerProcess;
   /** The project root comes from the caller; TaskStore resolves none of its own. */
   constructor(projectRoot, options = {}) {
-    this.storeFolder = path5.join(projectRoot, ".agents", "subzero");
-    this.sessionsFolder = path5.join(this.storeFolder, "sessions");
-    this.indexPath = path5.join(this.storeFolder, "index.jsonl");
+    this.storeFolder = path6.join(projectRoot, ".agents", "subzero");
+    this.sessionsFolder = path6.join(this.storeFolder, "sessions");
+    this.indexPath = path6.join(this.storeFolder, "index.jsonl");
     this.warn = options.warn ?? ((m) => process.stderr.write(`subzero: ${m}
 `));
     this.probe = options.probe ?? psProbe;
     this.ownerProcess = options.owner;
   }
   taskDir(taskId) {
-    return path5.join(this.storeFolder, "tasks", taskId);
+    return path6.join(this.storeFolder, "tasks", taskId);
   }
   /** The driver files of a task sit in its task folder, beside the task record. */
   driverFilesFolder(taskId) {
     return this.taskDir(taskId);
+  }
+  /**
+   * Whether the process of an owner is alive with the start time it was recorded with: true,
+   * false, or undefined when the probe cannot tell.
+   */
+  ownerAlive(owner) {
+    const startTime = this.probe.startTime(owner.pid);
+    if (startTime === void 0) return void 0;
+    return startTime !== null && (startTime === owner.startTime || owner.startTime === "unknown");
+  }
+  /** True when the owner is this process. */
+  isOwner(owner) {
+    return owner.pid === this.owner.pid && owner.startTime === this.owner.startTime;
   }
   get owner() {
     if (this.ownerProcess === void 0) {
@@ -37884,11 +39207,16 @@ var TaskStore = class {
   /** Create the store folder, owner-only, with a .gitignore that ignores it all. */
   ensureStoreFolder() {
     if (!existsSync4(this.storeFolder)) {
-      mkdirSync2(this.storeFolder, { recursive: true, mode: 448 });
+      mkdirSync3(this.storeFolder, { recursive: true, mode: 448 });
       chmodSync(this.storeFolder, 448);
     }
-    const ignore = path5.join(this.storeFolder, ".gitignore");
-    if (!existsSync4(ignore)) writeFileSync2(ignore, "*\n", { flag: "wx" });
+    const ignore = path6.join(this.storeFolder, ".gitignore");
+    if (existsSync4(ignore)) return;
+    try {
+      writeFileSync2(ignore, "*\n", { flag: "wx" });
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+    }
   }
   exists(taskId) {
     return existsSync4(this.taskDir(taskId));
@@ -37896,8 +39224,9 @@ var TaskStore = class {
   createTaskRecord(task) {
     this.ensureStoreFolder();
     const dir = this.taskDir(task.taskId);
-    mkdirSync2(path5.join(dir, "turns"), { recursive: true, mode: 448 });
-    writeAtomic(path5.join(dir, "task.json"), task);
+    mkdirSync3(path6.join(dir, "turns"), { recursive: true, mode: 448 });
+    writeAtomic(path6.join(dir, "task.json"), task);
+    this.createTurnFile(task.taskId, 1, { enqueuedAt: task.createdAt });
     this.appendIndex({
       taskId: task.taskId,
       agent: task.agent.name,
@@ -37906,30 +39235,198 @@ var TaskStore = class {
       childSession: task.taskId,
       createdAt: task.createdAt,
       updatedAt: task.createdAt,
-      ...task.endpoint !== void 0 ? { endpoint: task.endpoint } : {},
+      ...task.model !== void 0 ? { model: task.model } : {},
+      turn: 1,
+      enqueuedAt: task.createdAt,
       owner: this.owner
     });
   }
-  /** Write the start time into the task record: no index line, so the task status is still running. */
-  writeStartTime(taskId, startedAt) {
-    const file2 = path5.join(this.taskDir(taskId), "task.json");
-    const task = readJson(file2);
-    if (task === null) throw new Error(`no task record for ${taskId}`);
-    writeAtomic(file2, { ...task, startedAt });
+  turnPath(taskId, turn) {
+    return path6.join(this.taskDir(taskId), "turns", `${turn}.json`);
+  }
+  /**
+   * Publish a new turn file whole and only if none exists: a temporary file is linked into
+   * place, and a link fails when its target is there, so a reader never sees part of it and
+   * two claimants never both win. False when the turn is taken.
+   */
+  createTurnFile(taskId, turn, opened) {
+    const file2 = this.turnPath(taskId, turn);
+    mkdirSync3(path6.dirname(file2), { recursive: true, mode: 448 });
+    const body = {
+      turn,
+      owner: this.owner,
+      ...opened.viaHeld === true ? { viaHeld: true } : {},
+      ...opened.briefPrompt === true ? { briefPrompt: true } : {},
+      ...opened.message !== void 0 ? { message: opened.message } : {},
+      ...opened.replayed !== void 0 && opened.replayed.length > 0 ? { replayed: opened.replayed } : {},
+      ...opened.heldMessages !== void 0 && opened.heldMessages.length > 0 ? { heldMessages: opened.heldMessages } : {},
+      enqueuedAt: opened.enqueuedAt
+    };
+    const tmp = `${file2}.${process.pid}.${randomBytes2(4).toString("hex")}.tmp`;
+    writeFileSync2(tmp, JSON.stringify(body, null, 2) + "\n", { mode: 384 });
+    try {
+      linkSync(tmp, file2);
+      return true;
+    } catch (err) {
+      if (err.code === "EEXIST") return false;
+      throw err;
+    } finally {
+      unlinkSync(tmp);
+    }
+  }
+  claimTurn(taskId, turn, opened) {
+    if (!this.createTurnFile(taskId, turn, opened)) return false;
+    const first = this.readLatest().get(taskId);
+    this.appendIndex({
+      taskId,
+      agent: first?.agent ?? this.readTaskJson(taskId)?.agent.name ?? "",
+      status: "running",
+      ...first?.parentSessionId !== void 0 ? { parentSessionId: first.parentSessionId } : {},
+      childSession: taskId,
+      ...sessionField(first?.sessionFile),
+      createdAt: first?.createdAt ?? opened.enqueuedAt,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      turn,
+      enqueuedAt: opened.enqueuedAt,
+      ...first?.owner === void 0 || !this.isOwner(first.owner) ? { owner: this.owner } : {}
+    });
+    return true;
+  }
+  /**
+   * Change one turn file in place, keeping the rest of it. A bare result is read as turn 1 first.
+   * Only a result may create a missing turn file: a file with no result reads as a running turn.
+   */
+  updateTurn(taskId, turn, change, create = false) {
+    const existing = this.readTurn(taskId, turn);
+    if (existing === null && !create) {
+      this.warn(`no turn ${turn} of ${taskId} to update`);
+      return;
+    }
+    const current = existing ?? { turn, owner: this.owner, enqueuedAt: this.readLatest().get(taskId)?.createdAt ?? (/* @__PURE__ */ new Date()).toISOString() };
+    writeAtomic(this.turnPath(taskId, turn), change(current));
+  }
+  /** Write the start time into the turn file: no index line, so the task status is still running. */
+  writeStartTime(taskId, startedAt, turn) {
+    if (!this.exists(taskId)) throw new Error(`no task record for ${taskId}`);
+    this.updateTurn(taskId, turn, (file2) => ({ ...file2, startedAt }));
+  }
+  writeStopReason(taskId, turn, reason) {
+    this.updateTurn(taskId, turn, (file2) => ({ ...file2, stopReason: reason }));
+  }
+  writeBriefPrompt(taskId, turn) {
+    this.updateTurn(taskId, turn, (file2) => ({ ...file2, briefPrompt: true }));
+  }
+  // ---- collected markers ---------------------------------------------------
+  collectedPath(taskId, turn) {
+    return this.markerPath(taskId, turn, "collected");
+  }
+  markerPath(taskId, turn, ext) {
+    return path6.join(this.taskDir(taskId), "turns", `${turn}.${ext}`);
+  }
+  /** Create an empty marker file unless it exists. A marker is never removed or rewritten. */
+  markOnce(taskId, turn, ext) {
+    try {
+      writeFileSync2(this.markerPath(taskId, turn, ext), "", { flag: "wx", mode: 384 });
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+    }
+  }
+  hasMarker(taskId, turn, ext) {
+    return existsSync4(this.markerPath(taskId, turn, ext));
+  }
+  /** Mark that the result of a turn reached the parent. A marker is never removed or rewritten. */
+  markCollected(taskId, turn) {
+    this.markOnce(taskId, turn, "collected");
+  }
+  /** Mark that a stopped turn was named in a reload report. A marker is never removed. */
+  markReported(taskId, turn) {
+    this.markOnce(taskId, turn, "reported");
+  }
+  isReported(taskId, turn) {
+    return this.hasMarker(taskId, turn, "reported");
+  }
+  /** Where the collected marker of a turn lives, so a front end can name it for another process to create. */
+  collectedMarkerPath(taskId, turn) {
+    return this.collectedPath(taskId, turn);
+  }
+  isCollected(taskId, turn) {
+    return this.hasMarker(taskId, turn, "collected");
+  }
+  /** The turns that hold a result no path has delivered to the parent yet, oldest first. */
+  uncollectedTurns(taskId) {
+    return this.readTurns(taskId).filter((t) => t.result !== void 0 && !this.isCollected(taskId, t.turn));
   }
   writeLaunchSpec(taskId, spec) {
-    const file2 = path5.join(this.taskDir(taskId), "task.json");
+    const file2 = path6.join(this.taskDir(taskId), "task.json");
     const task = readJson(file2);
     if (task === null) throw new Error(`no task record for ${taskId}`);
     writeAtomic(file2, { ...task, launchSpec: spec });
   }
-  appendEvent(taskId, event) {
-    const line = JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...event }) + "\n";
-    appendFileSync(path5.join(this.taskDir(taskId), "events.jsonl"), line, { mode: 384 });
+  writeWorkspace(taskId, workspace) {
+    const file2 = path6.join(this.taskDir(taskId), "task.json");
+    const task = readJson(file2);
+    if (task === null) throw new Error(`no task record for ${taskId}`);
+    writeAtomic(file2, { ...task, workspace });
+  }
+  appendEvent(taskId, event, turn) {
+    const line = JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...event, ...turn !== void 0 && !("turn" in event) ? { turn } : {} }) + "\n";
+    appendFileSync(path6.join(this.taskDir(taskId), "events.jsonl"), line, { mode: 384 });
+  }
+  readEvents(taskId, kinds) {
+    let text2;
+    try {
+      text2 = readFileSync4(path6.join(this.taskDir(taskId), "events.jsonl"), "utf8");
+    } catch {
+      return [];
+    }
+    const needles = kinds?.map((kind) => `"kind":"${kind}"`);
+    return text2.split("\n").flatMap((raw) => {
+      if (raw.trim() === "") return [];
+      if (needles !== void 0 && !needles.some((needle) => raw.includes(needle))) return [];
+      try {
+        const event = JSON.parse(raw);
+        return kinds === void 0 || kinds.includes(event.kind) ? [event] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+  /**
+   * A `prompt_sent` event proves a child session. A record that an earlier version wrote has no
+   * such event, so its session file stands in for it; a turn 1 file with an owner process marks a
+   * record of this version, where a session file proves nothing because the driver creates it
+   * before the prompt.
+   */
+  promptWasSent(taskId) {
+    if (this.readEvents(taskId, ["prompt_sent"]).some((e) => e.kind === "prompt_sent")) return true;
+    if (this.readTurn(taskId, 1)?.owner != null) return false;
+    return this.findSessionFile(taskId) !== void 0;
+  }
+  /**
+   * The messages of a turn that no child run received, in the order they were given: those the turn
+   * file records, then the follow-ups the log shows queued for it. None once the turn sent its
+   * prompt; `events` is the log of the task.
+   */
+  undeliveredMessages(turn, events) {
+    const queued = events.flatMap((e) => e.kind === "follow_up_message" && e.turn === turn.turn && e.outcome === "queued" ? [e.text] : []);
+    if (!events.some((e) => e.kind === "prompt_sent" && e.turn === turn.turn)) {
+      return [...turn.replayed ?? [], ...turn.message !== void 0 ? [turn.message] : [], ...turn.heldMessages ?? [], ...queued];
+    }
+    const handled = /* @__PURE__ */ new Map();
+    for (const e of events) {
+      if (e.kind === "held_message_handled" && e.turn === turn.turn) handled.set(e.text, (handled.get(e.text) ?? 0) + 1);
+    }
+    return [...heldAfterPrompt(turn), ...queued].filter((text2) => {
+      const answered = handled.get(text2) ?? 0;
+      if (answered === 0) return true;
+      handled.set(text2, answered - 1);
+      return false;
+    });
   }
   /** Write the result in one step, and only then the index line that gives its status. */
   writeResult(taskId, result, extra = {}) {
-    writeAtomic(path5.join(this.taskDir(taskId), "turns", "1.json"), result);
+    const turn = extra.turn ?? result.turn ?? 1;
+    this.updateTurn(taskId, turn, (file2) => ({ ...file2, result }), true);
     const first = this.readLatest().get(taskId);
     this.appendIndex({
       taskId,
@@ -37953,7 +39450,7 @@ var TaskStore = class {
     const latest = /* @__PURE__ */ new Map();
     let text2;
     try {
-      text2 = readFileSync3(this.indexPath, "utf8");
+      text2 = readFileSync4(this.indexPath, "utf8");
     } catch {
       return latest;
     }
@@ -37971,50 +39468,118 @@ var TaskStore = class {
       const earlier = latest.get(line.taskId);
       latest.set(line.taskId, {
         ...line,
-        owner: earlier?.owner ?? line.owner,
+        // The latest line that records an owner wins, so a takeover shows; the first line gives the creation time.
+        owner: line.owner ?? earlier?.owner,
         createdAt: earlier?.createdAt ?? line.createdAt,
         parentSessionId: line.parentSessionId ?? earlier?.parentSessionId,
         sessionFile: line.sessionFile ?? earlier?.sessionFile,
-        endpoint: line.endpoint ?? earlier?.endpoint
+        model: line.model ?? earlier?.model,
+        turn: line.turn ?? earlier?.turn,
+        enqueuedAt: line.enqueuedAt ?? earlier?.enqueuedAt
       });
     });
     return latest;
   }
+  /** One turn file; a bare result is turn 1 of a v0.1 record. Null when there is none. */
+  readTurn(taskId, turn) {
+    const raw = readJson(this.turnPath(taskId, turn));
+    if (raw === null) return null;
+    if (typeof raw.enqueuedAt === "string" && typeof raw.turn === "number") return raw;
+    if (turn === 1 && typeof raw.status === "string" && typeof raw.taskId === "string") {
+      const task = this.readTaskJson(taskId);
+      return {
+        turn: 1,
+        owner: null,
+        enqueuedAt: task?.createdAt ?? this.readLatest().get(taskId)?.createdAt ?? "",
+        ...task?.startedAt !== void 0 ? { startedAt: task.startedAt } : {},
+        result: raw
+      };
+    }
+    return null;
+  }
+  /** The numbers of the turn files of a task, ascending. */
+  turnNumbers(taskId) {
+    let names;
+    try {
+      names = readdirSync2(path6.join(this.taskDir(taskId), "turns"));
+    } catch {
+      return [];
+    }
+    return names.flatMap((n) => /^\d+\.json$/.test(n) ? [Number(n.slice(0, -5))] : []).sort((a, b) => a - b);
+  }
+  /** Every turn file of a task, oldest first. */
+  readTurns(taskId) {
+    return this.turnNumbers(taskId).flatMap((n) => {
+      const turn = this.readTurn(taskId, n);
+      return turn === null ? [] : [turn];
+    });
+  }
+  /** The latest turn, which is the turn file with the highest turn number. */
+  latestTurn(taskId) {
+    return this.readTurns(taskId).at(-1) ?? null;
+  }
+  /**
+   * The owner recorded in the turn file with the highest number, reading that one file only: undefined
+   * when the task has no turn file, null for a bare result of a v0.1 record.
+   */
+  latestTurnOwner(taskId) {
+    const latest = this.turnNumbers(taskId).at(-1);
+    return latest === void 0 ? void 0 : this.readTurn(taskId, latest)?.owner;
+  }
+  /** The result of the latest turn, or null while it runs. */
   readResult(taskId) {
-    return readJson(path5.join(this.taskDir(taskId), "turns", "1.json"));
+    return this.latestTurn(taskId)?.result ?? null;
   }
   readTaskJson(taskId) {
-    return readJson(path5.join(this.taskDir(taskId), "task.json"));
+    return readJson(path6.join(this.taskDir(taskId), "task.json"));
   }
-  /** A stored result outranks whatever the latest index line says. */
-  view(line, result, task = null) {
+  /**
+   * A stored result of the latest turn outranks whatever the latest index line says, and a latest
+   * turn with no result is running unless the sweep marked it abandoned.
+   */
+  view(line, latest) {
+    const status = latest?.result?.status ?? (latest !== null && line.status !== "abandoned" ? "running" : line.status);
+    const turn = latest?.turn ?? line.turn;
+    const owner = latest !== null && latest.result === void 0 && latest.owner !== null ? latest.owner : line.owner;
     return {
       taskId: line.taskId,
       agent: line.agent,
-      status: result?.status ?? line.status,
+      status,
       ...line.parentSessionId !== void 0 ? { parentSessionId: line.parentSessionId } : {},
       createdAt: line.createdAt,
       updatedAt: line.updatedAt,
-      ...line.endpoint !== void 0 ? { endpoint: line.endpoint } : {},
-      ...task?.startedAt !== void 0 ? { startedAt: task.startedAt } : {},
+      ...line.model !== void 0 ? { model: line.model } : {},
+      ...turn !== void 0 ? { turn } : {},
+      enqueuedAt: latest?.enqueuedAt ?? line.enqueuedAt ?? line.createdAt,
+      ...latest?.startedAt !== void 0 ? { startedAt: latest.startedAt } : {},
       ...line.sessionFile !== void 0 ? { sessionFile: line.sessionFile } : {},
-      ...line.owner !== void 0 ? { owner: line.owner } : {}
+      // The owner of a running turn is the one in its turn file.
+      ...owner !== void 0 ? { owner } : {}
     };
   }
   readTask(taskId) {
     const line = this.readLatest().get(taskId);
     if (line === void 0) return null;
-    const result = this.readResult(taskId);
+    const turns = this.readTurns(taskId);
     const task = this.readTaskJson(taskId);
-    const view = this.view(line, result, task);
+    const latest = turns.at(-1) ?? null;
+    const view = this.view(line, latest);
+    const startedAt = view.startedAt ?? (latest === null ? task?.startedAt : void 0);
     const sessionFile = view.sessionFile ?? this.findSessionFile(taskId);
-    return { ...view, ...sessionFile !== void 0 ? { sessionFile } : {}, task, result };
+    return {
+      ...view,
+      ...startedAt !== void 0 ? { startedAt } : {},
+      ...sessionFile !== void 0 ? { sessionFile } : {},
+      task,
+      result: latest?.result ?? null,
+      turns
+    };
   }
   /** The child session file of a task in the sessions folder; its id is the task id. */
   findSessionFile(taskId) {
     try {
-      const name = readdirSync(this.sessionsFolder).find((f) => f.endsWith(`_${taskId}.jsonl`) || f === `${taskId}.jsonl`);
-      return name === void 0 ? void 0 : path5.join(this.sessionsFolder, name);
+      const name = readdirSync2(this.sessionsFolder).find((f) => f.endsWith(`_${taskId}.jsonl`) || f === `${taskId}.jsonl`);
+      return name === void 0 ? void 0 : path6.join(this.sessionsFolder, name);
     } catch {
       return void 0;
     }
@@ -38025,46 +39590,75 @@ var TaskStore = class {
     for (const line of this.readLatest().values()) {
       if (parentSessionId !== void 0 && line.parentSessionId !== parentSessionId) continue;
       const open2 = line.status === "running" || line.status === "abandoned";
-      views.push(this.view(line, open2 ? this.readResult(line.taskId) : null, line.status === "running" ? this.readTaskJson(line.taskId) : null));
+      const read = open2 || line.turn === void 0 ? this.latestTurn(line.taskId) : null;
+      const latest = open2 || read?.result !== void 0 ? read : null;
+      const view = this.view(line, latest);
+      if (line.status === "running" && latest === null && view.startedAt === void 0) {
+        const taskStartedAt = this.readTaskJson(line.taskId)?.startedAt;
+        views.push({ ...view, ...taskStartedAt !== void 0 ? { startedAt: taskStartedAt } : {} });
+      } else {
+        views.push(view);
+      }
     }
     return views;
   }
   /**
-   * Mark abandoned each task whose latest line says running and whose owner process
-   * is gone or has another start time. Signals no process. Returns the marked ids.
+   * Mark abandoned each task whose latest line says running, or whose latest turn file is newer
+   * than its latest line, and whose owner process is gone or has another start time. Signals no
+   * process. Returns the marked ids.
    */
   sweep() {
     const marked = [];
     if (typeof this.probe.startTime(process.pid) !== "string") return marked;
     for (const line of this.readLatest().values()) {
-      if (line.status !== "running" || line.owner === void 0) continue;
-      const startTime = this.probe.startTime(line.owner.pid);
-      if (startTime === void 0) continue;
-      if (startTime !== null && (startTime === line.owner.startTime || line.owner.startTime === "unknown")) continue;
-      const now = this.readLatest().get(line.taskId);
-      if (now === void 0 || now.status !== "running") continue;
-      if (this.readResult(line.taskId) !== null) continue;
-      this.appendIndex({
-        taskId: line.taskId,
-        agent: line.agent,
-        status: "abandoned",
-        ...now.parentSessionId !== void 0 ? { parentSessionId: now.parentSessionId } : {},
-        childSession: line.taskId,
-        ...sessionField(now.sessionFile ?? this.findSessionFile(line.taskId)),
-        createdAt: now.createdAt,
-        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-      });
-      marked.push(line.taskId);
+      try {
+        if (this.abandonIfGone(line)) marked.push(line.taskId);
+      } catch (err) {
+        this.warn(`the sweep could not check ${line.taskId}: ${err.message}`);
+      }
     }
     return marked;
   }
+  /** Mark one task abandoned when its owner process is gone; true when it was marked. */
+  abandonIfGone(line) {
+    const latest = this.latestTurn(line.taskId);
+    if (latest?.result !== void 0) return false;
+    const unindexed = (indexed) => latest !== null && latest.turn > (indexed.turn ?? 1);
+    if (line.status !== "running" && !unindexed(line)) return false;
+    const owner = latest?.owner ?? line.owner;
+    if (owner === void 0) return false;
+    if (this.ownerAlive(owner) !== false) return false;
+    const now = this.readLatest().get(line.taskId);
+    if (now === void 0 || now.status !== "running" && !unindexed(now)) return false;
+    const fresh = this.latestTurn(line.taskId);
+    if (fresh?.result !== void 0 || fresh?.turn !== latest?.turn) return false;
+    this.appendIndex({
+      taskId: line.taskId,
+      agent: line.agent,
+      status: "abandoned",
+      ...now.parentSessionId !== void 0 ? { parentSessionId: now.parentSessionId } : {},
+      childSession: line.taskId,
+      ...sessionField(now.sessionFile ?? this.findSessionFile(line.taskId)),
+      createdAt: now.createdAt,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      // The turn it abandons, so that a turn file with no running line is marked once.
+      ...latest !== null ? { turn: latest.turn } : {}
+    });
+    return true;
+  }
 };
+function heldAfterPrompt(turn) {
+  const held = turn.heldMessages ?? [];
+  if (turn.viaHeld === true) return held;
+  const all = [...turn.replayed ?? [], ...turn.message !== void 0 ? [turn.message] : []];
+  return [...turn.briefPrompt === true ? all : all.slice(1), ...held];
+}
 function sessionField(sessionFile) {
   return sessionFile !== void 0 ? { sessionFile } : {};
 }
 function readJson(file2) {
   try {
-    return JSON.parse(readFileSync3(file2, "utf8"));
+    return JSON.parse(readFileSync4(file2, "utf8"));
   } catch {
     return null;
   }
@@ -38076,19 +39670,88 @@ function writeAtomic(file2, value) {
 }
 
 // src/service/status-text.ts
+function pendingOf(reply) {
+  const last = reply.kind === "results" ? reply.then : reply;
+  return last !== void 0 && (last.kind === "running" || last.kind === "queued") ? last : void 0;
+}
+function uniqueIds(ids) {
+  return [...new Set(ids)];
+}
+function badTaskIdAt(name, values) {
+  const index = values.findIndex((value) => typeof value !== "string" || !isTaskId(value));
+  return index === -1 ? void 0 : `${name}[${index}]`;
+}
+var SESSION_LIST_LIMIT = 20;
+function sessionTasksText(sessionIds) {
+  if (sessionIds.length === 0) return "this session has no tasks";
+  const shown = sessionIds.slice(0, SESSION_LIST_LIMIT).join(", ");
+  const more = sessionIds.length - SESSION_LIST_LIMIT;
+  return `this session's tasks, newest first: ${shown}${more > 0 ? `, and ${more} more` : ""}`;
+}
+function withSessionTasks(first, sessionIds) {
+  return sessionIds === void 0 ? first : `${first}
+${sessionTasksText(sessionIds)}`;
+}
+function invalidTaskIdText(position, sessionIds) {
+  return withSessionTasks(`invalid task id at ${position}; a task id is "sz-" followed by six letters or digits, such as sz-abc234`, sessionIds);
+}
+function unknownTaskIdText(position, sessionIds) {
+  return withSessionTasks(`unknown task id at ${position}; no task has that id`, sessionIds);
+}
 function formatProgress(agent, latest, elapsedMs) {
   return `${agent} \xB7 ${latest} \xB7 ${formatElapsed(elapsedMs)}`;
 }
+var UNIDENTIFIED_LINE = "note: this conversation could not be identified, so the task cannot be continued";
 function describeTaskReply(reply, view, tools, now = Date.now()) {
-  if (reply.kind === "result") return formatResult(reply.result);
+  const text2 = describeReply(reply, view, tools, now);
+  return "continuable" in reply && reply.continuable === false ? `${text2}
+${UNIDENTIFIED_LINE}` : text2;
+}
+function describeReply(reply, view, tools, now) {
+  if (reply.kind === "result") {
+    const results = "results" in reply && reply.results !== void 0 ? reply.results : [reply.result];
+    const sections = results.map((r, i) => i === results.length - 1 && reply.openedTurn !== void 0 ? `${formatResult(r)}
+${openedLine(reply.openedTurn)}` : formatResult(r));
+    return sections.join("\n\n");
+  }
+  if (reply.kind === "results") {
+    const sections = reply.results.map((r) => r.openedTurn !== void 0 ? `${formatResult(r.result)}
+${openedLine(r.openedTurn)}` : formatResult(r.result));
+    if (reply.then !== void 0) sections.push(describeReply(reply.then, view, tools, now));
+    return sections.join("\n\n");
+  }
+  if (reply.kind === "delivered") return `task: ${reply.taskId} \xB7 turn ${reply.turn} already reached you (${reply.status}); read it again with ${tools.read ?? tools.collect}`;
   const id = `task: ${reply.taskId}`;
   const lead = view !== void 0 ? `${id} \xB7 ${view.agent}` : id;
-  if (reply.kind === "abandoned") return `${lead} \xB7 abandoned: its owner process died, so it has no result`;
+  if (reply.kind === "abandoned") {
+    return `${lead} \xB7 abandoned: its owner process died, so it has no result${reply.workspace !== void 0 ? `; ${reply.workspace}` : ""}`;
+  }
   if (reply.kind === "not_found") return `${id} \xB7 no such task`;
-  const line = reply.kind === "started" || reply.kind === "running" ? formatStatusLine({ state: "running", startedAt: reply.startedAt }, now) : reply.kind === "queued" ? formatStatusLine({ state: "queued", endpoint: reply.endpoint, ...reply.place !== void 0 ? { place: reply.place } : {}, enqueuedAt: reply.enqueuedAt }, now) : formatStatusLine(statusFacts({ ...reply.startedAt !== void 0 ? { startedAt: reply.startedAt } : {}, ...reply.endpoint !== void 0 ? { endpoint: reply.endpoint } : {}, createdAt: reply.enqueuedAt }), now);
+  const line = reply.kind === "started" || reply.kind === "running" ? formatStatusLine({ state: "running", startedAt: reply.startedAt }, now) : reply.kind === "queued" ? formatStatusLine({ state: "queued", model: reply.model, ...reply.place !== void 0 ? { place: reply.place } : {} }, now) : formatStatusLine(statusFacts({ ...reply.startedAt !== void 0 ? { startedAt: reply.startedAt } : {}, ...reply.model !== void 0 ? { model: reply.model } : {} }), now);
   if (reply.kind === "started" || reply.kind === "queued") return `${lead} \xB7 ${line}; collect it with ${tools.collect} or cancel it with ${tools.cancel}`;
   if (reply.kind === "other_process") return `${lead} \xB7 ${line}; it belongs to another process, so it cannot be collected or cancelled here`;
   return `${lead} \xB7 ${line}`;
+}
+function openedLine(turn) {
+  return `note: a message queued for this turn opened turn ${turn}; its result follows when it settles`;
+}
+function describeContinueReply(reply, tools, view, now = Date.now()) {
+  const lead = view !== void 0 ? `task: ${reply.taskId} \xB7 ${view.agent}` : `task: ${reply.taskId}`;
+  switch (reply.kind) {
+    case "not_delivered":
+      return `${lead} \xB7 not delivered: ${reply.reason}${reply.status !== void 0 ? `; ${reply.status}` : ""}`;
+    case "steered":
+      return `${lead} \xB7 steered: your message joined turn ${reply.turn}, which is still running; its single result will include it (collect it with ${tools.collect})`;
+    case "queued":
+      return `${lead} \xB7 queued: the child has not started turn ${reply.turn}, so your message is held and delivered right after its prompt (collect with ${tools.collect})`;
+    case "new_turn": {
+      const replay = reply.replayed !== void 0 ? `, after ${reply.replayed} earlier message${reply.replayed === 1 ? "" : "s"} that never reached the child` : "";
+      const head = `${lead} \xB7 new turn: turn ${reply.turn} started from your message${replay}`;
+      if (reply.status.kind === "result") return `${head}
+${describeTaskReply(reply.status, view, tools, now)}`;
+      return `${head}; ${describeTaskReply(reply.status, void 0, tools, now).replace(/^task: \S+ · /, "")}`;
+    }
+  }
 }
 function formatElapsed(ms) {
   const total = Math.max(0, Math.floor(ms / 1e3));
@@ -38111,11 +39774,39 @@ function formatUsage(usage) {
     `context at settle ${show(usage.contextTokens)}/${show(usage.contextWindow)}`
   ].join(" \xB7 ");
 }
+function describeWorkspace(workspace, directoryExists) {
+  if (workspace === void 0 || workspace.kind !== "worktree") return void 0;
+  if (workspace.discarded === true) return "worktree discarded";
+  if (workspace.removed === true) return "worktree removed (nothing changed)";
+  if (workspace.path === void 0 || workspace.branch === void 0) return void 0;
+  return directoryExists ? `worktree ${workspace.path} (task branch ${workspace.branch}${workspace.base !== void 0 ? `, base ${workspace.base.ref}` : ""})` : `worktree directory is missing (${workspace.path}); check branch ${workspace.branch} for committed work`;
+}
+function describeDiscardReply(reply) {
+  return reply.kind === "discarded" ? `task: ${reply.taskId} \xB7 discarded: ${reply.steps.join("; ")}` : `task: ${reply.taskId} \xB7 not discarded: ${reply.reason}`;
+}
+function workspaceLines(workspace) {
+  if (workspace.removed === true) return ["workspace: nothing changed, so the worktree and its branch were removed"];
+  const parts = [
+    `workspace: worktree ${workspace.path}`,
+    `branch ${workspace.branch}`,
+    ...workspace.commit !== void 0 ? [`commit ${workspace.commit}`] : [],
+    `start ${workspace.startCommit}${workspace.base !== void 0 ? ` (base ${workspace.base})` : ""}`,
+    ...workspace.changed !== void 0 ? [workspace.changed ? "changed" : "unchanged"] : []
+  ];
+  const lines = [parts.join(" \xB7 ")];
+  if (workspace.note !== void 0) lines.push(`note: ${workspace.note}`);
+  if (workspace.dirtyRoot === true) lines.push("note: the project root had uncommitted changes that the child did not see");
+  return lines;
+}
 function formatResult(result) {
-  const head = [`task: ${result.taskId}`, result.agent, `status: ${result.status}`];
+  const head = [`task: ${result.taskId}`, ...result.turn !== void 0 ? [`turn ${result.turn}`] : [], result.agent, `status: ${result.status}`];
   if (result.failureKind !== void 0) head.push(`failure: ${result.failureKind}`);
   const lines = [head.join(" \xB7 ")];
   if (result.message !== void 0) lines.push(`message: ${result.message}`);
+  if (result.workspace !== void 0) lines.push(...workspaceLines(result.workspace));
+  if (result.heldNotDelivered !== void 0) {
+    lines.push(`note: ${result.heldNotDelivered} follow-up message${result.heldNotDelivered === 1 ? "" : "s"} held for this turn did not reach the child`);
+  }
   if (result.summary !== void 0) lines.push("summary:", result.summary === "" ? "(empty)" : result.summary);
   if (result.usage !== void 0) {
     const duration3 = result.durationMs !== void 0 ? ` \xB7 duration ${Math.round(result.durationMs / 1e3)}s` : "";
@@ -38127,19 +39818,17 @@ function statusFacts(task) {
   if (task.startedAt !== void 0) return { state: "running", startedAt: task.startedAt };
   return {
     state: "queued",
-    ...task.endpoint !== void 0 ? { endpoint: task.endpoint } : {},
-    ...task.queuePlace !== void 0 ? { place: task.queuePlace } : {},
-    enqueuedAt: task.createdAt
+    ...task.model !== void 0 ? { model: task.model } : {},
+    ...task.queuePlace !== void 0 ? { place: task.queuePlace } : {}
   };
 }
 function formatStatusLine(facts, now = Date.now()) {
   if (facts.state === "running") {
     return `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
   }
-  const waiting = formatElapsed(now - Date.parse(facts.enqueuedAt));
-  const endpoint = facts.endpoint ?? "unknown";
-  const where = facts.place !== void 0 ? `place ${facts.place} in this session's queue, waiting ${waiting}` : `in another session's queue, waiting ${waiting}`;
-  return `queued, not launched yet: no child is running; it starts when endpoint ${endpoint} has room (${where})`;
+  const model = facts.model ?? "unknown";
+  const where = facts.place !== void 0 ? `place ${facts.place} in this session's queue` : `in another session's queue`;
+  return `queued, not launched yet: no child is running; it starts when model ${model} has room (${where})`;
 }
 function withNotice(text2, notice) {
   if (notice === void 0) return text2;
@@ -38150,10 +39839,17 @@ ${line}` : `${text2.slice(0, newline)}
 ${line}${text2.slice(newline)}`;
 }
 function listingStatus(t, now = Date.now()) {
-  return t.status === "running" ? formatStatusLine(statusFacts(t), now) : t.status;
+  const status = t.status === "running" ? formatStatusLine(statusFacts(t), now) : t.status;
+  return t.workspace !== void 0 ? `${status} \xB7 ${t.workspace}` : status;
 }
-function completionNotice(taskId, status, live, collectTool, now = Date.now()) {
-  const lines = [`task ${taskId} ${status}; collect its result with ${collectTool}.`];
+function completionNotice(taskId, status, live, collectTool, turn, now = Date.now(), workspace) {
+  const named = turn !== void 0 && turn >= 2 ? `task ${taskId} turn ${turn}` : `task ${taskId}`;
+  const lines = [`${named} ${status}; collect its result with ${collectTool}.`];
+  if (workspace !== void 0 && workspace.removed !== true) {
+    if (workspace.note !== void 0) lines.push(`Workspace: ${workspace.note}. Check ${workspace.path} and branch ${workspace.branch}.`);
+    else if (workspace.commit !== void 0) lines.push(`Its work is on branch ${workspace.branch} at commit ${workspace.commit}, in ${workspace.path}.`);
+    else lines.push(`Check workspace ${workspace.path} and branch ${workspace.branch} for its work.`);
+  }
   if (live.length > 0) {
     lines.push("Still running:");
     for (const task of live) lines.push(`- ${task.taskId} \xB7 ${task.agent} \xB7 ${listingStatus(task, now)}`);
@@ -38164,6 +39860,26 @@ function completionNotice(taskId, status, live, collectTool, now = Date.now()) {
 function stopNotice(taskId) {
   return `task ${taskId} was stopped; no action is needed.`;
 }
+function cancellationDetails(result) {
+  return [result.message, result.workspace?.note].filter((value) => value !== void 0 && value !== "");
+}
+function cancelWarnings(warnings) {
+  return warnings?.map(({ taskId, message }) => `
+task ${taskId}: ${message}`).join("") ?? "";
+}
+
+// src/service/priority.ts
+var PRIORITIES = ["low", "normal", "high"];
+var DEFAULT_PRIORITY = "normal";
+var RANK = { low: 0, normal: 1, high: 2 };
+function priorityRank(priority) {
+  return RANK[priority];
+}
+function parsePriority(value) {
+  if (value === void 0) return { priority: DEFAULT_PRIORITY };
+  if (typeof value === "string" && PRIORITIES.includes(value)) return { priority: value };
+  return { error: `priority must be one of ${PRIORITIES.join(", ")}` };
+}
 
 // src/service/delegation-service.ts
 var EmptyBriefError = class extends Error {
@@ -38173,7 +39889,28 @@ var EmptyBriefError = class extends Error {
     this.name = "EmptyBriefError";
   }
 };
-function renderBrief(delegation) {
+var BaseRefusedError = class extends Error {
+  code = "base_refused";
+  constructor(message) {
+    super(message);
+    this.name = "BaseRefusedError";
+  }
+};
+var BASE_NEEDS_WORKTREE_NOTICE = "base needs a worktree, so this task runs in one";
+var WORKTREE_NOTICE = "workspace: worktree; the child starts from the HEAD of the project root without its uncommitted changes";
+function attachDirectoryProblem(taskId, workspace, cwd) {
+  if (existsSync5(cwd)) return void 0;
+  if (workspace?.kind === "worktree") {
+    const why = workspace.discarded === true ? "was discarded" : "is missing";
+    return `the worktree directory of task ${taskId} ${why} (${cwd}); continue the task to create it again`;
+  }
+  return `the working directory of task ${taskId} is missing (${cwd})`;
+}
+function startsFrom(base) {
+  const short = base.commit.slice(0, 7);
+  return base.ref === short ? `commit ${short}` : `${base.ref} at commit ${short}`;
+}
+function renderBrief(delegation, base) {
   let brief = delegation.briefText;
   const files = (delegation.files ?? []).filter((f) => f !== "");
   if (files.length > 0) brief += `
@@ -38196,55 +39933,84 @@ ${delegation.expectedOutput}`;
 
 Keep your final reply under ${size} characters. It is returned to the parent whole, never cut.`;
   }
+  if (base !== void 0) brief += `
+
+## Workspace
+
+Workspace starts from ${startsFrom(base)}`;
   return brief;
 }
-var EndpointLimiter = class {
+function duplicateNotice(task, key2) {
+  const state = task.startedAt === null ? "queued" : "running";
+  const how = key2 !== void 0 ? `matched on key "${key2}"` : "matched as an identical call";
+  return `no new task started: ${task.taskId} is already ${state} (${how}); this call's brief, files, priority and meta were not used; cancel ${task.taskId} first to replace it`;
+}
+var ModelLimiter = class {
   active = /* @__PURE__ */ new Map();
   queues = /* @__PURE__ */ new Map();
   limits = /* @__PURE__ */ new Map();
-  admit(task, endpoint, limit) {
-    this.limits.set(endpoint, limit);
-    const queue = this.queues.get(endpoint) ?? [];
-    this.queues.set(endpoint, queue);
-    queue.push(task);
-    const stop = task.onStateChange((state) => {
-      if (state === "Cancelled" && queue.includes(task)) {
-        queue.splice(queue.indexOf(task), 1);
-        stop();
+  models = /* @__PURE__ */ new Map();
+  ranks = /* @__PURE__ */ new Map();
+  admit(turn, model, limit, priority = DEFAULT_PRIORITY) {
+    this.limits.set(model, limit);
+    const queue = this.queues.get(model) ?? [];
+    this.queues.set(model, queue);
+    const rank = priorityRank(priority);
+    this.ranks.set(turn, rank);
+    const ahead = queue.findIndex((waiting) => (this.ranks.get(waiting) ?? 0) < rank);
+    if (ahead < 0) queue.push(turn);
+    else queue.splice(ahead, 0, turn);
+    this.models.set(turn, model);
+    const stop = turn.onStateChange((state) => {
+      if (state === "Pending") return;
+      stop();
+      if (state === "Cancelled" && queue.includes(turn)) {
+        queue.splice(queue.indexOf(turn), 1);
+        this.models.delete(turn);
+        this.ranks.delete(turn);
       }
     });
-    this.drain(endpoint);
+    this.drain(model);
   }
-  /** The queue place of a Pending task among the Pending runs of its endpoint, from 1; null when it is not queued here. */
-  place(task) {
-    if (task.state !== "Pending") return null;
-    const pending = (this.queues.get(task.agent.endpoint) ?? []).filter((t) => t.state === "Pending");
-    const index = pending.indexOf(task);
+  /** The queue place of a Pending turn among the Pending runs of its model, from 1; null when it is not queued here. */
+  place(turn) {
+    if (turn.state !== "Pending") return null;
+    const pending = (this.queues.get(this.models.get(turn) ?? "") ?? []).filter((t) => t.state === "Pending");
+    const index = pending.indexOf(turn);
     return index < 0 ? null : index + 1;
   }
-  activeCount(endpoint) {
-    return this.active.get(endpoint) ?? 0;
+  activeCount(model) {
+    return this.active.get(model) ?? 0;
   }
-  drain(endpoint) {
-    const queue = this.queues.get(endpoint);
-    const limit = this.limits.get(endpoint) ?? null;
-    while (queue.length > 0 && (limit === null || this.activeCount(endpoint) < limit)) {
-      const task = queue.shift();
-      if (task.state !== "Pending") continue;
-      this.active.set(endpoint, this.activeCount(endpoint) + 1);
+  drain(model) {
+    const queue = this.queues.get(model);
+    const limit = this.limits.get(model) ?? null;
+    while (queue.length > 0 && (limit === null || this.activeCount(model) < limit)) {
+      const turn = queue.shift();
+      this.ranks.delete(turn);
+      if (turn.state !== "Pending") continue;
+      this.active.set(model, this.activeCount(model) + 1);
       let counted = true;
-      const stop = task.onStateChange((state) => {
+      const stop = turn.onStateChange((state) => {
         if (counted && ENDED_STATES.has(state)) {
           counted = false;
           stop();
-          this.active.set(endpoint, this.activeCount(endpoint) - 1);
-          this.drain(endpoint);
+          this.models.delete(turn);
+          this.active.set(model, this.activeCount(model) - 1);
+          this.drain(model);
         }
       });
-      task.release();
+      turn.release();
     }
   }
 };
+var UNTIL = /* @__PURE__ */ Symbol("until");
+function untilPromise(until) {
+  if (until === void 0) return new Promise(() => {
+  });
+  if (until.aborted) return Promise.resolve(UNTIL);
+  return new Promise((resolve) => until.addEventListener("abort", () => resolve(UNTIL), { once: true }));
+}
 var DelegationService = class {
   constructor(options) {
     this.options = options;
@@ -38255,9 +40021,18 @@ var DelegationService = class {
   connected = null;
   starting = null;
   registry = /* @__PURE__ */ new Map();
-  taskTiers = /* @__PURE__ */ new Map();
+  taskSessions = /* @__PURE__ */ new Map();
   sessions = /* @__PURE__ */ new Map();
-  limiter = new EndpointLimiter();
+  /** What each task this process started was matched on, in start order; it leaves with the task. */
+  matchData = /* @__PURE__ */ new WeakMap();
+  startedCount = 0;
+  opening = /* @__PURE__ */ new Map();
+  chains = /* @__PURE__ */ new Map();
+  sinks = /* @__PURE__ */ new Set();
+  settleListeners = /* @__PURE__ */ new Set();
+  limiter = new ModelLimiter();
+  /** The priority each task last queued a turn at, so a turn that held messages open queues at it too. */
+  taskPriorities = /* @__PURE__ */ new Map();
   warn;
   get projectRoot() {
     return this.connected?.projectRoot;
@@ -38275,6 +40050,22 @@ var DelegationService = class {
     return this.connected.store;
   }
   /**
+   * Register the one sink that hears of turns no call opened: a turn that held messages or unread
+   * steering messages opened settles there. Returns a function that removes it.
+   */
+  onNotice(sink) {
+    this.sinks.add(sink);
+    return () => this.sinks.delete(sink);
+  }
+  /**
+   * Register a listener that hears the settle report of every turn of a task with a parent session id,
+   * for every status, whether or not a call waited for it. Returns a function that removes it.
+   */
+  onSettle(listener) {
+    this.settleListeners.add(listener);
+    return () => this.settleListeners.delete(listener);
+  }
+  /**
    * Resolve the project root and connect. Until a root resolves, every call tries
    * again and throws the unresolved root error; once it resolves it never changes.
    */
@@ -38289,75 +40080,265 @@ var DelegationService = class {
         if (root instanceof UnresolvedRootError) throw root;
         const store = new TaskStore(root, { warn: this.warn, ...this.options.store });
         store.sweep();
-        const core = new TaskCore({ projectRoot: root, store, warn: this.warn });
-        this.connected = { projectRoot: root, store, core };
+        const worktrees = new Worktrees({ projectRoot: root, storeFolder: store.storeFolder });
+        const core = new TaskCore({ projectRoot: root, store, workspace: worktrees, warn: this.warn, onTurnOpened: (task, turn) => this.adoptAutoTurn(task, turn) });
+        this.connected = { projectRoot: root, store, core, worktrees };
         return this.connected;
       })();
       this.starting.catch(() => this.starting = null);
     }
     return this.starting;
   }
+  /** Remember the task of a conversation, and forget it once its latest turn has settled. */
+  track(task, turn, parentSessionId) {
+    this.registry.set(task.taskId, task);
+    if (parentSessionId === void 0) return;
+    this.taskSessions.set(task.taskId, parentSessionId);
+    const session = this.sessions.get(parentSessionId) ?? /* @__PURE__ */ new Set();
+    this.sessions.set(parentSessionId, session);
+    session.add(task.taskId);
+    void turn.result.then((result) => {
+      const report = {
+        taskId: task.taskId,
+        turn: turn.number,
+        agent: task.agent.name,
+        parentSessionId,
+        ...task.meta !== void 0 ? { meta: task.meta } : {},
+        result
+      };
+      for (const listener of this.settleListeners) {
+        try {
+          listener(report);
+        } catch (err) {
+          this.warn(`a settle listener failed: ${err.message}`);
+        }
+      }
+    });
+    void turn.result.finally(() => {
+      if (task.latest.settledResult === void 0) return;
+      session.delete(task.taskId);
+      if (session.size === 0 && this.sessions.get(parentSessionId) === session) this.sessions.delete(parentSessionId);
+    });
+  }
+  /** A turn that held messages or unread steers opened: admit it, and report it through the sink once it settles. */
+  adoptAutoTurn(task, turn) {
+    const parentSessionId = this.taskSessions.get(task.taskId);
+    this.track(task, turn, parentSessionId);
+    this.limiter.admit(turn, task.agent.model, this.limitFor(task), this.taskPriorities.get(task.taskId) ?? DEFAULT_PRIORITY);
+    const base = { taskId: task.taskId, turn: turn.number, ...parentSessionId !== void 0 ? { parentSessionId } : {} };
+    this.tell({ ...base, phase: "opened" });
+    void turn.result.then((result) => this.tell({ ...base, phase: "settled", result }));
+  }
+  tell(notice) {
+    for (const sink of this.sinks) {
+      try {
+        sink(notice);
+      } catch (err) {
+        this.warn(`a notice sink failed: ${err.message}`);
+      }
+    }
+  }
+  /** What each child run of a task starts from: the global file as it is at that moment, never a project file. */
+  childHostOptionsSource(host) {
+    return () => loadGlobalChildHostOptions(host);
+  }
+  /** The agent file of the project, with the starter agents of the registry's hosts. */
+  loadCatalog(projectRoot) {
+    return loadAgentFile(projectRoot, { starterAgents: (host) => this.options.kernel.starterTools(host) });
+  }
+  /** The limit of the model of a task at its next admission: the agent file's now, else the one it was delegated with. */
+  limitFor(task, loaded) {
+    try {
+      return (loaded ?? this.loadCatalog(this.connected.projectRoot)).limits.get(task.agent.model) ?? null;
+    } catch {
+      return task.agent.parallel;
+    }
+  }
   /**
    * Turn an agent and a brief into a task. Throws the unresolved root error,
-   * EmptyBriefError, the load error, the unknown agent error or the tier error with no task made.
+   * EmptyBriefError, the load error, the agent required error, the unknown agent error or the tier error with no task made.
    */
   async delegate(delegation, options) {
     const { projectRoot, core } = await this.connect();
     if (delegation.briefText.trim() === "") throw new EmptyBriefError();
-    const { agent, notice, tier, childHostOptions } = this.chooseAgent(projectRoot, delegation);
+    const { agent, notice, tier } = this.chooseAgent(projectRoot, delegation);
     const port = this.options.kernel.childPort(agent.host);
+    if (delegation.base !== void 0 && delegation.workspace === "shared") {
+      throw new BaseRefusedError("base needs a worktree, but the workspace is shared; omit base or use a worktree");
+    }
+    const base = delegation.base !== void 0 ? await this.resolveBase(delegation.base) : void 0;
+    const ownWorkspace = delegation.workspace ?? agent.workspace ?? "shared";
+    const workspace = base !== void 0 ? "worktree" : ownWorkspace;
+    const brief = renderBrief(delegation, base);
+    const identity = JSON.stringify([agent.name, agent.model, workspace, base?.commit ?? null, brief]);
+    const existing = this.activeMatch(delegation, identity);
+    if (existing !== void 0) {
+      const reply = options.wait ? await this.waitTurn(existing, existing.latest, options) : this.liveReply(existing);
+      return { ...reply, notice: duplicateNotice(existing, delegation.key) };
+    }
     const task = core.start({
       agent,
       port,
-      childHostOptions,
-      brief: renderBrief(delegation),
-      ...delegation.parentSessionId !== void 0 ? { parentSessionId: delegation.parentSessionId } : {}
+      workspace,
+      childHostOptionsSource: this.childHostOptionsSource(agent.host),
+      tier,
+      brief,
+      ...base !== void 0 ? { base } : {},
+      ...delegation.parentSessionId !== void 0 ? { parentSessionId: delegation.parentSessionId } : {},
+      ...delegation.meta !== void 0 ? { meta: delegation.meta } : {}
     });
-    this.registry.set(task.taskId, task);
-    this.taskTiers.set(task.taskId, tier);
-    void task.result.then(() => this.taskTiers.delete(task.taskId));
-    if (delegation.parentSessionId !== void 0) {
-      const session = this.sessions.get(delegation.parentSessionId) ?? /* @__PURE__ */ new Set();
-      this.sessions.set(delegation.parentSessionId, session);
-      session.add(task.taskId);
-      void task.result.finally(() => {
-        session.delete(task.taskId);
-        if (session.size === 0) this.sessions.delete(delegation.parentSessionId);
-      });
+    const turn = task.latest;
+    this.attachTurn(task, turn, options, agent.parallel, delegation.parentSessionId, delegation.priority ?? DEFAULT_PRIORITY);
+    this.matchData.set(task, { ...delegation.key !== void 0 ? { key: delegation.key } : {}, identity, order: this.startedCount++ });
+    let workspaceNotice;
+    if (base !== void 0) workspaceNotice = `workspace: worktree; the child starts from ${startsFrom(base)}, not from the HEAD of the project root`;
+    else if (workspace === "worktree") workspaceNotice = WORKTREE_NOTICE;
+    const needsWorktree = base !== void 0 && ownWorkspace === "shared" ? BASE_NEEDS_WORKTREE_NOTICE : void 0;
+    const notices = [notice, needsWorktree, workspaceNotice].filter((text2) => text2 !== void 0);
+    const flags = {
+      ...notices.length > 0 ? { notice: notices.join("; ") } : {},
+      ...delegation.parentSessionId === void 0 ? { continuable: false } : {}
+    };
+    const withFlags = (reply) => ({ ...reply, ...flags });
+    if (!options.wait) return withFlags(this.liveReply(task));
+    return withFlags(await this.waitTurn(task, turn, options));
+  }
+  /**
+   * Resolve the base of a delegation to the ref to show and the commit, once and before any task exists, and refuse
+   * it with a reason of its own when it cannot be used. A task id, `subzero/<id>` or `refs/heads/subzero/<id>` of a task
+   * in this store is checked as that task; any other value is a git ref or commit of the project root, which is not
+   * checked against a running task unless git names it as a task branch.
+   */
+  async resolveBase(value) {
+    const { store, worktrees } = await this.connect();
+    store.sweep();
+    const named = /^(?:refs\/heads\/)?subzero\/(.+)$/.exec(value)?.[1] ?? value;
+    let id = isTaskId(named) ? named : void 0;
+    let record2 = id !== void 0 ? store.readTask(id) : null;
+    if (id === void 0 || record2 === null && named !== value) {
+      const resolved = await worktrees.resolveBase(value);
+      if (resolved === void 0) throw new BaseRefusedError("base names no commit in this project");
+      record2 = resolved.taskId !== void 0 ? store.readTask(resolved.taskId) : null;
+      if (resolved.taskId === void 0 || record2 === null) return { ref: resolved.ref, commit: resolved.commit };
+      id = resolved.taskId;
     }
-    if (options.onEvent) task.onEvent(options.onEvent);
-    if (options.onState) task.onStateChange(options.onState);
-    if (options.signal) {
-      const { signal } = options;
-      const onAbort = () => void task.cancel();
-      if (signal.aborted) onAbort();
-      else signal.addEventListener("abort", onAbort, { once: true });
-      void task.result.finally(() => signal.removeEventListener("abort", onAbort));
+    if (record2 === null) throw new BaseRefusedError(`base names task ${id}, which does not exist`);
+    const workspace = record2.task?.workspace;
+    if (workspace?.kind !== "worktree") throw new BaseRefusedError(`base names task ${id}, which has no worktree and so no branch`);
+    if (workspace.discarded === true) throw new BaseRefusedError(`base names task ${id}, whose worktree was discarded`);
+    if (record2.status === "running") {
+      throw new BaseRefusedError(`base names task ${id}, which has not finished (it is queued or running); wait for it to end, then try again`);
     }
-    this.limiter.admit(task, agent.endpoint, agent.parallel);
+    if (workspace.removed === true || workspace.path === void 0) {
+      throw new BaseRefusedError(`base names task ${id}, which made no changes, so it has no branch; omit base`);
+    }
+    if (record2.status === "abandoned" || record2.result?.workspace === void 0 || record2.result.workspace.note !== void 0) {
+      throw new BaseRefusedError(`base names task ${id}, whose work was not fully recorded; continue that task to finish it, or discard it`);
+    }
+    const branchName = worktrees.branchOf(id);
+    const branch = await worktrees.resolveBase(`refs/heads/${branchName}`);
+    if (branch === void 0) throw new BaseRefusedError(`base names task ${id}, whose branch is gone`);
+    return { ref: branchName, commit: branch.commit };
+  }
+  /**
+   * Put a turn a call opened under the service: track it, hook the call's listeners and abort signal,
+   * admit it to the limiter, tell the caller its task id, and report it Pending only when the limiter kept it back.
+   */
+  attachTurn(task, turn, options, limit, parentSessionId, priority) {
+    this.track(task, turn, parentSessionId);
+    this.taskPriorities.set(task.taskId, priority);
+    if (options.onEvent) turn.onEvent(options.onEvent);
+    if (options.onState) turn.onStateChange(options.onState);
+    if (options.signal) this.cancelOnAbort(turn, options.signal);
+    this.limiter.admit(turn, task.agent.model, limit, priority);
     options.onTask?.(task.taskId);
-    if (task.state === "Pending") options.onState?.("Pending");
-    const withNotice2 = (reply) => notice !== void 0 ? { ...reply, notice } : reply;
-    if (!options.wait) return withNotice2(this.liveReply(task));
-    return withNotice2({ kind: "result", result: await task.result });
+    if (turn.state === "Pending") options.onState?.("Pending");
+  }
+  /** Aborting the signal cancels the turn, and the listener goes once the turn has a result. */
+  cancelOnAbort(turn, signal) {
+    const onAbort = () => void turn.cancel();
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    void turn.result.finally(() => signal.removeEventListener("abort", onAbort));
+  }
+  /**
+   * Wait for the result of a turn, and, when asked, for the turns that messages held for it open.
+   * An `until` signal ends the wait with the current state and cancels nothing.
+   */
+  async waitTurn(task, first, options) {
+    const results = [];
+    let turn = first;
+    for (; ; ) {
+      const outcome = await Promise.race([turn.result, untilPromise(options.until)]);
+      if (outcome === UNTIL) {
+        if (results.length === 0) return this.liveReply(task);
+        return { kind: "result", result: results[results.length - 1], ...results.length > 1 ? { results } : {} };
+      }
+      results.push(outcome);
+      this.markDelivered(task.taskId, outcome.turn ?? 1);
+      const next = task.latest !== turn && options.followOn === true ? task.latest : void 0;
+      if (next === void 0) break;
+      turn = next;
+    }
+    const last = results[results.length - 1];
+    const opened = task.latest !== turn && task.latest.viaHeld ? task.latest.number : void 0;
+    return {
+      kind: "result",
+      result: last,
+      ...opened !== void 0 ? { openedTurn: opened } : {},
+      ...results.length > 1 ? { results } : {}
+    };
+  }
+  /**
+   * Every path that delivers a result to the parent marks its turn collected. A front end that
+   * decides afterwards which results it shows, such as an await reply with a size limit, collects
+   * with `mark: false` and marks the turns it showed here.
+   */
+  markDelivered(taskId, turn) {
+    try {
+      this.connected?.store.markCollected(taskId, turn);
+    } catch (err) {
+      this.warn(`could not mark turn ${turn} of ${taskId} collected: ${err.message}`);
+    }
+  }
+  /** The path of a turn's collected marker, for a wake marker that another process creates after delivery. */
+  collectedMarkerPath(taskId, turn) {
+    return this.connected?.store.collectedMarkerPath(taskId, turn);
+  }
+  /** The number of the latest turn of a task of this process while it has not settled; undefined otherwise. */
+  runningTurn(taskId) {
+    const task = this.registry.get(taskId);
+    return task !== void 0 && task.settledResult === void 0 ? task.latest.number : void 0;
+  }
+  /** The result of one turn of a task of this process, once it settles; undefined for a turn this process does not hold. */
+  resultOfTurn(taskId, turn) {
+    return this.registry.get(taskId)?.turns.find((t) => t.number === turn)?.result;
   }
   /**
    * The agent entry a delegation runs, resolved at its tier: the one named, `general`
    * for none or for `general`, or `fallback` for a name the agents map does not hold
-   * (with a notice that says so). `general` never falls back.
+   * (with a notice that says so). `general` never falls back. In a project that sets
+   * `require_agent` an omitted name, a name the project file does not define and a built-in
+   * `general` or `fallback` throw the agent required error instead.
    */
   chooseAgent(projectRoot, delegation) {
-    const catalog = loadAgentFile(projectRoot, { starterAgents: (host) => this.options.kernel.starterTools(host) });
+    const catalog = this.loadCatalog(projectRoot);
     const supportedHosts = this.options.kernel.supportedHosts();
     const tier = delegation.tier?.trim().replace(/^tier:/, "").trim();
     const options = { supportedHosts, ...tier !== void 0 && tier !== "" ? { tier } : {} };
     const named = delegation.agent;
+    if (catalog.requireAgent) {
+      const asked = named === "" ? void 0 : named;
+      const entry = asked === void 0 ? void 0 : catalog.entries.get(asked);
+      if (entry === void 0 || entry.starter === true) {
+        throw new AgentRequiredError(asked, [...catalog.entries.values()].filter((e) => e.starter !== true).map((e) => e.name));
+      }
+    }
     if (named === void 0 || named === GENERAL_AGENT || catalog.entries.has(named)) {
       const agent2 = resolveAgent(catalog, named, options);
       return {
         agent: agent2,
-        tier: options.tier ?? catalog.entries.get(named ?? GENERAL_AGENT)?.tier ?? DEFAULT_TIER,
-        childHostOptions: catalog.childHostOptions[agent2.host] ?? {}
+        tier: options.tier ?? catalog.entries.get(named ?? GENERAL_AGENT)?.tier ?? DEFAULT_TIER
       };
     }
     if (!catalog.entries.has(FALLBACK_AGENT)) throw new UnknownAgentError(named, [...catalog.entries.keys()]);
@@ -38365,82 +40346,345 @@ var DelegationService = class {
     return {
       agent,
       tier: options.tier ?? catalog.entries.get(FALLBACK_AGENT)?.tier ?? DEFAULT_TIER,
-      childHostOptions: catalog.childHostOptions[agent.host] ?? {},
       notice: `the agent "${named}" is not configured, so the ${FALLBACK_AGENT} agent ran instead; configured agents: ${[...catalog.entries.keys()].join(", ")}`
     };
+  }
+  /**
+   * The task of the same session that a delegation matches: a task whose latest turn is queued or running, matched on
+   * the key alone when the delegation has one, else on the agent, model, workspace, base commit and brief. The
+   * earliest started wins. A delegation with no session, or an empty one, matches nothing.
+   */
+  activeMatch(delegation, identity) {
+    const session = delegation.parentSessionId;
+    if (session === void 0 || session === "") return void 0;
+    let best;
+    for (const id of this.sessions.get(session) ?? []) {
+      const task = this.registry.get(id);
+      const data2 = task === void 0 ? void 0 : this.matchData.get(task);
+      if (task === void 0 || data2 === void 0 || task.settledResult !== void 0) continue;
+      if (delegation.key !== void 0 ? data2.key !== delegation.key : data2.identity !== identity) continue;
+      if (best === void 0 || data2.order < best.order) best = { task, order: data2.order };
+    }
+    return best?.task;
   }
   /** The reply of a live task that has no result: its start time, or its place in line while Pending. */
   liveReply(task) {
     if (task.startedAt === null) {
-      const place = this.limiter.place(task) ?? 1;
-      return { kind: "queued", taskId: task.taskId, endpoint: task.agent.endpoint, place, enqueuedAt: task.enqueuedAt };
+      const place = this.limiter.place(task.latest) ?? 1;
+      return { kind: "queued", taskId: task.taskId, model: task.agent.model, place, enqueuedAt: task.enqueuedAt };
     }
     return { kind: "started", taskId: task.taskId, startedAt: task.startedAt };
   }
-  /** Collect by task id: the live registry first, then the task record. */
-  async collect(taskId) {
+  // ---- continue ------------------------------------------------------------
+  /**
+   * Give a task a follow-up message: held while its run has not started, steered into a live
+   * run, or the prompt of a new turn when the latest turn ended. Only the task's own conversation
+   * may continue it, and another process takes a task over unless its latest turn is running there.
+   */
+  async continue(request, options) {
+    const opening = { cancelled: false };
+    if (request.parentSessionId !== void 0) {
+      const set2 = this.opening.get(request.parentSessionId) ?? /* @__PURE__ */ new Set();
+      this.opening.set(request.parentSessionId, set2);
+      set2.add(opening);
+    }
+    try {
+      const step = await this.serial(request.taskId, () => this.continueNow(request, options, opening, false));
+      if (step.waitOn === void 0 || step.reply.kind !== "new_turn") return step.reply;
+      const status = await this.waitTurn(step.waitOn.task, step.waitOn.turn, options);
+      return { ...step.reply, status };
+    } finally {
+      if (request.parentSessionId !== void 0) {
+        const set2 = this.opening.get(request.parentSessionId);
+        set2?.delete(opening);
+        if (set2?.size === 0) this.opening.delete(request.parentSessionId);
+      }
+    }
+  }
+  /** Run steps for one task one at a time, so two continuations in one tick open one turn. */
+  serial(taskId, step) {
+    const previous = this.chains.get(taskId) ?? Promise.resolve();
+    const next = previous.then(step, step);
+    const tail = next.catch(() => void 0);
+    this.chains.set(taskId, tail);
+    void tail.then(() => {
+      if (this.chains.get(taskId) === tail) this.chains.delete(taskId);
+    });
+    return next;
+  }
+  async continueNow(request, options, opening, retried) {
+    const { taskId, parentSessionId } = request;
+    const refuse = (reason, status) => ({ reply: { kind: "not_delivered", taskId, reason, ...status !== void 0 ? { status } : {} } });
+    const { store, core } = await this.connect();
+    if (opening.cancelled) return refuse("the conversation was cancelled while the message was being delivered");
+    store.sweep();
+    this.dropTakenOver(store);
+    if (parentSessionId === void 0 || parentSessionId === "") return refuse("this conversation could not be identified");
+    const record2 = store.readTask(taskId);
+    if (record2 === null) throw new Error(`no task ${taskId}`);
+    if (record2.parentSessionId === void 0) return refuse("this conversation could not be identified: the task has no conversation recorded");
+    if (record2.parentSessionId !== parentSessionId) return refuse("this task belongs to another conversation", this.undeliveredStatus(record2));
+    if (record2.task?.workspace?.discarded === true) return refuse("its worktree was discarded, so the task takes no more turns", this.undeliveredStatus(record2));
+    let task = this.registry.get(taskId);
+    if (task === void 0) {
+      const latest = record2.turns[record2.turns.length - 1];
+      if (latest !== void 0 && latest.result === void 0 && record2.status === "running" && latest.owner !== null && !store.isOwner(latest.owner) && store.ownerAlive(latest.owner) !== false) {
+        return refuse(`its latest turn is running in another process (pid ${latest.owner.pid}); wait for its result`, this.undeliveredStatus(record2));
+      }
+      if (record2.task === null) return refuse("its task record is missing");
+      let port;
+      try {
+        port = this.options.kernel.childPort(record2.task.agent.host);
+      } catch (err) {
+        return refuse(err.message);
+      }
+      task = core.load(taskId, port, this.childHostOptionsSource(record2.task.agent.host)) ?? void 0;
+      if (task === void 0) return refuse("its task record could not be loaded");
+    }
+    let catalog;
+    const beforeNewTurn = () => {
+      try {
+        catalog = this.loadCatalog(this.connected.projectRoot);
+        return void 0;
+      } catch (err) {
+        return `the configuration does not load, so no new turn was opened: ${err.message}`;
+      }
+    };
+    if (opening.cancelled) return refuse("the conversation was cancelled while the message was being delivered");
+    const reply = await task.followUp(request.message, beforeNewTurn);
+    if (opening.cancelled && reply.outcome === "new_turn") {
+      this.track(task, reply.turn, parentSessionId);
+      await reply.turn.cancel();
+      return refuse("the conversation was cancelled while the message was being delivered");
+    }
+    if (reply.taken === true && !retried) {
+      this.registry.delete(taskId);
+      return this.continueNow(request, options, opening, true);
+    }
+    switch (reply.outcome) {
+      case "not_delivered":
+        if (reply.refused !== void 0) return refuse(reply.refused);
+        return refuse(reply.taken === true ? "another process opened the next turn first" : this.undeliveredReason(task));
+      case "steered":
+      case "queued":
+        return { reply: { kind: reply.outcome, taskId, turn: task.latest.number } };
+      case "new_turn": {
+        const turn = reply.turn;
+        this.attachTurn(task, turn, options, this.limitFor(task, catalog), parentSessionId, request.priority ?? DEFAULT_PRIORITY);
+        return {
+          reply: { kind: "new_turn", taskId, turn: turn.number, ...reply.replayed !== void 0 ? { replayed: reply.replayed } : {}, status: this.liveReply(task) },
+          ...options.wait ? { waitOn: { task, turn } } : {}
+        };
+      }
+    }
+  }
+  /** The status line of a task whose latest turn has no result, or the first line of the result text of one that settled. */
+  undeliveredStatus(record2) {
+    if (record2.result !== null) return formatResult(record2.result).split("\n")[0];
+    if (record2.status === "abandoned") return "abandoned: its owner process died, so it has no result";
+    const live = this.registry.get(record2.taskId);
+    const queuePlace = live !== void 0 ? this.limiter.place(live.latest) : null;
+    return formatStatusLine(statusFacts({ ...record2, ...queuePlace !== null ? { queuePlace } : {} }));
+  }
+  /** A task of this process whose latest turn another process now owns is read from the task record, not held here. */
+  dropTakenOver(store) {
+    for (const [taskId, task] of [...this.registry]) {
+      if (task.settledResult === void 0) continue;
+      const owner = store.latestTurnOwner(taskId);
+      if (owner !== null && owner !== void 0 && !store.isOwner(owner)) this.registry.delete(taskId);
+    }
+  }
+  /** Why a message reached no child, from the state of the task. */
+  undeliveredReason(task) {
+    const { state } = task;
+    if (state === "Pending" || state === "Starting") return "its child run has not started and the child driver cannot steer a turn, so the message cannot be held";
+    if (state === "Live") return "its child run is stopping";
+    return "the child driver of its host cannot resume a session, or the task never started and the driver cannot steer a turn";
+  }
+  // ---- collect, wait, cancel ----------------------------------------------
+  /**
+   * Collect by task id: every turn whose result no path has delivered yet, oldest first, then the
+   * status of the latest turn when it has not settled. `onlyNew` answers "delivered" for a
+   * settled task whose result already reached the parent.
+   */
+  async collect(taskId, options = {}) {
     const { store } = await this.connect();
     store.sweep();
+    this.dropTakenOver(store);
     const live = this.registry.get(taskId);
-    if (live !== void 0) {
-      const result = live.settledResult;
-      if (result !== void 0) return { kind: "result", result };
+    const record2 = store.readTask(taskId);
+    if (record2 === null) return { kind: "not_found", taskId };
+    const latestTurn = record2.turns[record2.turns.length - 1];
+    const waiting = this.latestStatus(taskId, live, record2);
+    const fresh = record2.turns.filter((t) => t.result !== void 0 && !store.isCollected(taskId, t.turn));
+    if (fresh.length > 0) {
+      const results = fresh.map((turn) => this.turnResult(record2.turns, turn));
+      if (options.mark !== false) for (const { result } of results) this.markDelivered(taskId, result.turn ?? 1);
+      if (results.length === 1 && waiting === null && results[0].openedTurn === void 0) return { kind: "result", result: results[0].result };
+      return { kind: "results", taskId, results, ...waiting !== null ? { then: waiting } : {} };
+    }
+    if (waiting !== null) return waiting;
+    if (options.onlyNew === true && latestTurn !== void 0) {
+      return { kind: "delivered", taskId, turn: latestTurn.turn, status: record2.result.status };
+    }
+    return { kind: "result", result: record2.result };
+  }
+  turnResult(turns, turn) {
+    const next = turns.find((t) => t.turn === turn.turn + 1);
+    return { result: turn.result, ...next?.viaHeld === true ? { openedTurn: next.turn } : {} };
+  }
+  /** The state of the latest turn when it has no result: running, queued, abandoned or in another process. */
+  latestStatus(taskId, live, record2) {
+    if (record2.result !== null) return null;
+    if (live !== void 0 && live.settledResult === void 0) {
       const reply = this.liveReply(live);
       return reply.kind === "started" ? { kind: "running", taskId, startedAt: reply.startedAt } : reply;
     }
-    return this.fromRecord(store, taskId);
+    if (record2.status === "abandoned") {
+      const workspace = this.workspaceText(record2.task?.workspace);
+      return { kind: "abandoned", taskId, ...workspace !== void 0 ? { workspace } : {} };
+    }
+    return {
+      kind: "other_process",
+      taskId,
+      ...record2.model !== void 0 ? { model: record2.model } : {},
+      enqueuedAt: record2.enqueuedAt,
+      ...record2.startedAt !== void 0 ? { startedAt: record2.startedAt } : {}
+    };
   }
-  /** Wait up to timeoutMs for a live task; otherwise answer as collect does. */
-  async waitFor(taskId, timeoutMs) {
-    const first = await this.collect(taskId);
+  /**
+   * Wait for a live task; otherwise answer as collect does. With a bound the wait also ends after timeoutMs; without one
+   * it ends only when the task settles or the until signal fires. No bound means no timer: a delay of Infinity is not
+   * used, because a timer delay above 2147483647 ms fires after 1 ms.
+   */
+  async waitFor(taskId, timeoutMs, options = {}) {
+    const collecting = { onlyNew: true, ...options.mark !== void 0 ? { mark: options.mark } : {} };
+    const first = await this.collect(taskId, collecting);
     const live = this.registry.get(taskId);
     if (first.kind !== "running" && first.kind !== "queued" || live === void 0) return first;
     let timer;
-    const result = await Promise.race([
+    await Promise.race([
       live.result,
-      new Promise((resolve) => timer = setTimeout(() => resolve(null), Math.max(0, timeoutMs)))
+      untilPromise(options.until),
+      ...timeoutMs !== void 0 ? [new Promise((resolve) => timer = setTimeout(() => resolve(null), Math.max(0, timeoutMs)))] : []
     ]);
     clearTimeout(timer);
-    return result === null ? this.collect(taskId) : { kind: "result", result };
+    return this.collect(taskId, collecting);
   }
-  /** Wait for a task owned by this process without a polling deadline. */
-  async waitForCompletion(taskId) {
-    const live = this.registry.get(taskId);
-    return live === void 0 ? this.collect(taskId) : { kind: "result", result: await live.result };
+  /**
+   * Wait for the first of several tasks to have a result that no path collected before. Every task is read without
+   * marking; when none has a result and none is live (each was collected, belongs to another process, was abandoned or is
+   * unknown) the call returns at once with `idle` set. Otherwise it waits for a live task to settle or the until signal,
+   * with no bound, and reads every task again, which marks exactly the turns it returns. A task that did not settle
+   * keeps its result for its completion notice or a later collect.
+   */
+  async waitAny(taskIds, options = {}) {
+    const ids = [...new Set(taskIds)];
+    const peeks = await Promise.all(ids.map((id) => this.collect(id, { onlyNew: true, mark: false })));
+    const fresh = peeks.some((reply) => reply.kind === "result" || reply.kind === "results");
+    const live = ids.flatMap((id, i) => {
+      const kind = peeks[i].kind;
+      const task = this.registry.get(id);
+      return (kind === "running" || kind === "queued") && task !== void 0 && task.settledResult === void 0 ? [task] : [];
+    });
+    if (!fresh && live.length === 0) return { replies: peeks, idle: true };
+    if (!fresh) await Promise.race([...live.map((task) => task.result), untilPromise(options.until)]);
+    return { replies: await Promise.all(ids.map((id) => this.collect(id, { onlyNew: true }))), idle: false };
   }
   async cancel(taskId) {
     const { store } = await this.connect();
     store.sweep();
+    this.dropTakenOver(store);
     const live = this.registry.get(taskId);
-    if (live !== void 0) return { kind: "result", result: await live.cancel() };
-    return this.fromRecord(store, taskId);
+    if (live !== void 0 && live.settledResult === void 0) {
+      const result = await live.cancel();
+      this.markDelivered(taskId, result.turn ?? 1);
+      return { kind: "result", result };
+    }
+    return this.collect(taskId);
   }
-  async cancelSession(parentSessionId) {
+  async cancelSession(parentSessionId, reason) {
     if (parentSessionId === void 0 || parentSessionId === "") return { kind: "unknown_session", taskIds: [], count: 0 };
+    for (const opening of this.opening.get(parentSessionId) ?? []) opening.cancelled = true;
     const taskIds = [...this.sessions.get(parentSessionId) ?? []];
     const tasks = taskIds.map((id) => this.registry.get(id)).filter((task) => task !== void 0 && task.settledResult === void 0);
     const pending = tasks.filter((task) => task.state === "Pending");
     const live = tasks.filter((task) => task.state !== "Pending");
-    await Promise.all(pending.map((task) => task.cancel()));
-    await Promise.all(live.map((task) => task.cancel()));
-    return { kind: "cancelled", taskIds: tasks.map((task) => task.taskId), count: tasks.length };
+    const results = [...await Promise.all(pending.map((task) => task.cancel(reason))), ...await Promise.all(live.map((task) => task.cancel(reason)))];
+    const warnings = results.flatMap((result) => cancellationDetails(result).map((message) => ({ taskId: result.taskId, message })));
+    for (const warning of warnings) this.warn(`task ${warning.taskId}: ${warning.message}`);
+    return { kind: "cancelled", taskIds: tasks.map((task) => task.taskId), count: tasks.length, ...warnings.length ? { warnings } : {} };
   }
-  async list(parentSessionId) {
+  /**
+   * After a pi reload or resume: one text that lists the turns of this conversation that a session
+   * end stopped, or whose process died, and the messages that never reached them, for each turn
+   * not reported before. Marks each listed turn reported, so a later reload does not repeat it.
+   * A turn the user cancelled has no stop reason and is never listed. Undefined when nothing is new.
+   */
+  async reloadReport(parentSessionId) {
+    const { store, core } = await this.connect();
+    store.sweep();
+    const lines = [];
+    for (const view of store.list(parentSessionId)) {
+      const record2 = store.readTask(view.taskId);
+      if (record2 === null) continue;
+      let events;
+      const latest = record2.turns[record2.turns.length - 1];
+      for (const turn of record2.turns) {
+        const abandoned = turn === latest && turn.result === void 0 && record2.status === "abandoned";
+        if (turn.stopReason !== "session_end" && !abandoned) continue;
+        if (store.isReported(view.taskId, turn.turn)) continue;
+        events ??= store.readEvents(view.taskId);
+        const lost = store.undeliveredMessages(turn, events);
+        const named = turn.turn >= 2 ? `${view.taskId} (turn ${turn.turn})` : view.taskId;
+        lines.push(`- ${named} \xB7 ${view.agent} \xB7 stopped${lost.length > 0 ? `; it never received ${lost.map((m) => JSON.stringify(m)).join(", ")}` : ""}`);
+        try {
+          core.recordStopReported(view.taskId, turn.turn);
+        } catch (err) {
+          this.warn(`could not mark a turn of ${view.taskId} reported: ${err.message}`);
+        }
+      }
+    }
+    if (lines.length === 0) return void 0;
+    return ["The session ended while these subzero tasks were running, so they were stopped:", ...lines, "Send a message again with subzero_continue if a task still needs it."].join("\n");
+  }
+  /** The index rows of one parent session id, or of every one, after the start-up sweep ran again. */
+  async views(parentSessionId) {
     const { store } = await this.connect();
     store.sweep();
-    return store.list(parentSessionId).map((view) => {
-      const live = this.registry.get(view.taskId);
-      const place = live !== void 0 ? this.limiter.place(live) : null;
-      return place !== null ? { ...view, queuePlace: place } : view;
-    });
+    this.dropTakenOver(store);
+    return { store, views: store.list(parentSessionId) };
+  }
+  /** A row as a listing shows it: its queue place while it is Pending in this process, and where its worktree is. */
+  row(view, json2) {
+    const live = this.registry.get(view.taskId);
+    const place = live !== void 0 ? this.limiter.place(live.latest) : null;
+    const workspace = this.workspaceText(json2?.workspace);
+    return { ...view, ...place !== null ? { queuePlace: place } : {}, ...workspace !== void 0 ? { workspace } : {} };
+  }
+  async list(parentSessionId) {
+    const { store, views } = await this.views(parentSessionId);
+    return views.map((view) => this.row(view, store.readTaskJson(view.taskId)));
+  }
+  /** The ids of `ids` that no task in the store has, in order. It reads the index only and marks nothing. */
+  async missing(ids) {
+    const { store } = await this.connect();
+    const known = store.readLatest();
+    return ids.filter((id) => !known.has(id));
+  }
+  /** The ids of the tasks of one parent session, newest first. */
+  async sessionTaskIds(parentSessionId) {
+    const { store } = await this.connect();
+    return store.list(parentSessionId).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.taskId.localeCompare(a.taskId)).map((view) => view.taskId);
   }
   async listLiveSession(parentSessionId) {
     const ids = this.sessions.get(parentSessionId) ?? /* @__PURE__ */ new Set();
-    return (await this.list(parentSessionId)).filter((task) => ids.has(task.taskId) && task.status === "running").map((task) => ({
-      ...task,
-      model: this.registry.get(task.taskId)?.agent.model,
-      tier: this.taskTiers.get(task.taskId)
-    }));
+    const { store, views } = await this.views(parentSessionId);
+    return views.filter((view) => ids.has(view.taskId) && view.status === "running").map((view) => {
+      const json2 = store.readTaskJson(view.taskId);
+      const tier = json2?.tier;
+      return { ...this.row(view, json2), model: this.registry.get(view.taskId)?.agent.model, ...tier !== void 0 ? { tier } : {} };
+    });
   }
   async attachCommand(taskId) {
     const { store } = await this.connect();
@@ -38450,31 +40694,63 @@ var DelegationService = class {
     if (record2.status === "running") return { kind: "error", message: `task ${taskId} is still running; wait until it ends before attaching` };
     const spec = record2.task?.launchSpec;
     if (!spec) return { kind: "error", message: `no launch spec was recorded for task ${taskId}` };
+    const missing = attachDirectoryProblem(taskId, record2.task?.workspace, spec.cwd);
+    if (missing !== void 0) return { kind: "error", message: missing };
     const host = record2.task?.agent.host ?? "(not recorded)";
     try {
       const attach = this.options.kernel.attachCommand(host);
       if (!attach) return { kind: "error", message: `the child driver of host ${host} offers no attach command` };
-      return { kind: "command", command: attach(spec) };
+      const { command, env: env2 } = attach(spec, { taskId, agent: record2.task.agent, projectRoot: this.connected.projectRoot });
+      return { kind: "command", command, env: env2 };
     } catch (err) {
       return { kind: "error", message: err.message };
     }
   }
-  async notice(taskId, status, parentSessionId, collectTool) {
-    if (status === "cancelled") return stopNotice(taskId);
-    return completionNotice(taskId, status, (await this.listLiveSession(parentSessionId)).filter((task) => task.taskId !== taskId), collectTool);
+  /** The path and branch of a task's worktree, or what became of it, as a listing shows them. */
+  workspaceText(workspace) {
+    return describeWorkspace(workspace, workspace?.path !== void 0 && existsSync5(workspace.path));
   }
-  fromRecord(store, taskId) {
-    const record2 = store.readTask(taskId);
-    if (record2 === null) return { kind: "not_found", taskId };
-    if (record2.result !== null) return { kind: "result", result: record2.result };
-    if (record2.status === "abandoned") return { kind: "abandoned", taskId };
-    return {
-      kind: "other_process",
-      taskId,
-      ...record2.endpoint !== void 0 ? { endpoint: record2.endpoint } : {},
-      enqueuedAt: record2.createdAt,
-      ...record2.startedAt !== void 0 ? { startedAt: record2.startedAt } : {}
-    };
+  /**
+   * Remove the worktree and branch of a settled worktree task. A running task, a task of another conversation
+   * and, without force, unmerged commits or uncommitted changes are refused. It runs on the queue of its task,
+   * so it never overlaps a continuation.
+   */
+  async discard(request) {
+    const { taskId, parentSessionId } = request;
+    const { store, worktrees } = await this.connect();
+    return this.serial(taskId, async () => {
+      const refuse = (reason) => ({ kind: "refused", taskId, reason });
+      store.sweep();
+      const record2 = store.readTask(taskId);
+      if (record2 === null) return refuse(`no such task ${taskId}`);
+      if (parentSessionId !== void 0 && record2.parentSessionId !== parentSessionId) return refuse("this task belongs to another conversation");
+      if (record2.task?.workspace?.kind !== "worktree") return refuse(`task ${taskId} has no worktree`);
+      if (record2.status === "running") {
+        return refuse(`task ${taskId} is still running (queued, or running in this or another process); wait for it to end, or cancel it, first`);
+      }
+      const { base, startCommit } = record2.task.workspace;
+      const report = await worktrees.discard(taskId, {
+        ...request.force === true ? { force: true } : {},
+        // Only a task with a base gets the split counts, so a task cut from HEAD keeps its text when the root moves.
+        ...base !== void 0 && startCommit !== void 0 ? { startCommit } : {}
+      });
+      if (!report.ok) return refuse(report.refused ?? report.steps.join("; "));
+      const discarded = { kind: "worktree", discarded: true };
+      const live = this.registry.get(taskId);
+      if (live !== void 0) live.recordWorkspace(discarded);
+      else store.writeWorkspace(taskId, discarded);
+      return { kind: "discarded", taskId, steps: report.steps };
+    });
+  }
+  async notice(taskId, status, parentSessionId, collectTool, turn) {
+    const { store } = await this.connect();
+    if (status === "cancelled") {
+      const result = store.readResult(taskId);
+      const details = result === null ? [] : cancellationDetails(result);
+      return details.length ? `task ${taskId} was stopped; attention needed: ${details.join("; ")}` : stopNotice(taskId);
+    }
+    const workspace = store.readResult(taskId)?.workspace;
+    return completionNotice(taskId, status, (await this.listLiveSession(parentSessionId)).filter((task) => task.taskId !== taskId), collectTool, turn, void 0, workspace);
   }
   /**
    * Cancel every live child run of this process and wait for each to end. Returns
@@ -38485,7 +40761,7 @@ var DelegationService = class {
     const live = [...this.registry.values()].filter((task) => task.settledResult === void 0);
     let timer;
     const ended = await Promise.race([
-      Promise.all(live.map((task) => task.cancel())).then(() => true),
+      Promise.all(live.map((task) => task.cancel("session_end"))).then(() => true),
       new Promise((resolve) => timer = setTimeout(() => resolve(false), deadlineMs))
     ]);
     clearTimeout(timer);
@@ -38497,9 +40773,9 @@ var DelegationService = class {
 // src/mcp/parent-session.ts
 import { createHash } from "node:crypto";
 import { execFileSync as execFileSync3 } from "node:child_process";
-import { mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, renameSync as renameSync2, rmSync, statSync as statSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { mkdirSync as mkdirSync4, readdirSync as readdirSync3, readFileSync as readFileSync5, renameSync as renameSync2, rmSync, statSync as statSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import path6 from "node:path";
+import path7 from "node:path";
 function parentIsNonInteractive(pid = process.ppid) {
   try {
     const row = execFileSync3("ps", ["-ww", "-p", String(pid), "-o", "tty=", "-o", "command="], { encoding: "utf8", timeout: 2e3 }).trim();
@@ -38515,21 +40791,21 @@ function setting(value) {
   return value;
 }
 function dataDir(env2) {
-  return setting(env2.SUBZERO_DATA) ?? setting(env2.CLAUDE_PLUGIN_DATA) ?? path6.join(homedir2(), ".subzero");
+  return setting(env2.SUBZERO_DATA) ?? setting(env2.CLAUDE_PLUGIN_DATA) ?? path7.join(homedir2(), ".subzero");
 }
 function projectKey(projectRoot) {
   return createHash("sha256").update(projectRoot).digest("hex").slice(0, 16);
 }
 var SESSION_TTL_MS = 7 * 24 * 3600 * 1e3;
 function sessionFolder(dir, projectRoot) {
-  return path6.join(dir, "sessions", projectKey(projectRoot));
+  return path7.join(dir, "sessions", projectKey(projectRoot));
 }
 function readParentSessionId(dir, projectRoot, ppid) {
   if (projectRoot === void 0) return void 0;
   const folder = sessionFolder(dir, projectRoot);
   let names;
   try {
-    names = readdirSync2(folder);
+    names = readdirSync3(folder);
   } catch {
     return void 0;
   }
@@ -38537,7 +40813,7 @@ function readParentSessionId(dir, projectRoot, ppid) {
   for (const name of names) {
     if (!name.endsWith(".json")) continue;
     try {
-      const value = JSON.parse(readFileSync4(path6.join(folder, name), "utf8"));
+      const value = JSON.parse(readFileSync5(path7.join(folder, name), "utf8"));
       if (typeof value.sessionId !== "string" || value.sessionId === "" || !Array.isArray(value.ancestors) || !value.ancestors.includes(ppid)) continue;
       const at = typeof value.updatedAt === "string" ? Date.parse(value.updatedAt) : Number.NaN;
       if (Number.isNaN(at)) continue;
@@ -38548,18 +40824,44 @@ function readParentSessionId(dir, projectRoot, ppid) {
   return best?.sessionId;
 }
 function readinessDir(dir, projectRoot) {
-  return path6.join(dir, "ready", projectKey(projectRoot));
+  return path7.join(dir, "ready", projectKey(projectRoot));
 }
-function writeReadinessMarker(dir, projectRoot, pid, ppid, taskMode = false) {
+function writeReadinessMarker(dir, projectRoot, pid, ppid) {
   const folder = readinessDir(dir, projectRoot);
-  mkdirSync3(folder, { recursive: true, mode: 448 });
-  const file2 = path6.join(folder, `${pid}.json`);
+  mkdirSync4(folder, { recursive: true, mode: 448 });
+  const file2 = path7.join(folder, `${pid}.json`);
   const tmp = `${file2}.tmp`;
-  writeFileSync3(tmp, JSON.stringify({ pid, ppid, projectRoot, taskMode, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n", { mode: 384 });
+  writeFileSync3(tmp, JSON.stringify({ pid, ppid, projectRoot, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n", { mode: 384 });
   renameSync2(tmp, file2);
 }
 function removeReadinessMarker(dir, projectRoot, pid) {
-  rmSync(path6.join(readinessDir(dir, projectRoot), `${pid}.json`), { force: true });
+  rmSync(path7.join(readinessDir(dir, projectRoot), `${pid}.json`), { force: true });
+}
+var CALL_TTL_MS = 3600 * 1e3;
+function promptFile(dir, projectRoot, sessionId) {
+  return path7.join(sessionFolder(dir, projectRoot), "prompts", `${createHash("sha256").update(sessionId).digest("hex").slice(0, 32)}.json`);
+}
+function readPromptMarker(dir, projectRoot, sessionId) {
+  try {
+    const value = JSON.parse(readFileSync5(promptFile(dir, projectRoot, sessionId), "utf8"));
+    return typeof value.at === "number" && Number.isFinite(value.at) ? value.at : void 0;
+  } catch {
+    return void 0;
+  }
+}
+var TOOL_USE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+function callFile(dir, projectRoot, toolUseId) {
+  return TOOL_USE_ID.test(toolUseId) ? path7.join(sessionFolder(dir, projectRoot), "calls", `${toolUseId}.json`) : void 0;
+}
+function readCallMarker(dir, projectRoot, toolUseId) {
+  const file2 = callFile(dir, projectRoot, toolUseId);
+  if (file2 === void 0) return void 0;
+  try {
+    const value = JSON.parse(readFileSync5(file2, "utf8"));
+    return typeof value.agentId === "string" && value.agentId !== "" ? { agentId: value.agentId } : {};
+  } catch {
+    return void 0;
+  }
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-compat.js
@@ -40328,7 +42630,7 @@ function tierForPhrase(value) {
   return TIER_WORDS.find(({ phrase }) => phrase === value)?.tier;
 }
 function mapRequest(agent, tierText, configuredTiers) {
-  const mappedAgent = agent === "delegate" || agent === "general" || agent === "" ? void 0 : agent;
+  const mappedAgent = agent === "delegate" || agent === "" ? void 0 : agent;
   const value = tierText?.trim() ?? "";
   if (!value) return { agent: mappedAgent, tier: { kind: "none" } };
   const explicit = value.startsWith("tier:") ? value.slice(5) : value;
@@ -40341,22 +42643,32 @@ var TOOL_RESULT_LIMIT = 5e4;
 var REPLY_RESERVE = 2e3;
 var REPLY_BUDGET_CHARS = TOOL_RESULT_LIMIT - REPLY_RESERVE;
 var LISTING_CAP = 50;
-function describeReply(reply, view, now = Date.now()) {
-  return withNotice(describeTaskReply(reply, view, { collect: "await", cancel: "cancel" }, now), "notice" in reply ? reply.notice : void 0);
+var MCP_TOOL_NAMES = { collect: "await", cancel: "cancel", read: "tasks" };
+function describeReply2(reply, view, now = Date.now()) {
+  return withNotice(describeTaskReply(reply, view, MCP_TOOL_NAMES, now), "notice" in reply ? reply.notice : void 0);
 }
 function deferredLine(reply) {
+  if (reply.kind === "results") {
+    const { agent: agent2 } = reply.results[0].result;
+    return `task: ${reply.taskId} \xB7 ${agent2} \xB7 ${reply.results.length} turn results not shown here (reply size); read them whole with tasks(${reply.taskId})`;
+  }
   const { taskId, agent, status } = reply.result;
   return `task: ${taskId} \xB7 ${agent} \xB7 ${status} \xB7 result not shown here (reply size); read it whole with tasks(${taskId})`;
+}
+function deliveredTurns(reply) {
+  if (reply.kind === "result") return [{ taskId: reply.result.taskId, turn: reply.result.turn ?? 1 }];
+  if (reply.kind === "results") return [...reply.results.map((r) => ({ taskId: r.result.taskId, turn: r.result.turn ?? 1 })), ...reply.then !== void 0 ? deliveredTurns(reply.then) : []];
+  return [];
 }
 function formatAwaitWithShown(replies, limit = TOOL_RESULT_LIMIT, now = Date.now()) {
   const sections = [];
   const shown = [];
   let length = 0;
   for (const reply of replies) {
-    const whole = describeReply(reply, void 0, now);
+    const whole = describeReply2(reply, void 0, now);
     const joined = length + (sections.length > 0 ? 2 : 0) + whole.length;
-    const section = reply.kind === "result" && sections.length > 0 && joined > limit ? deferredLine(reply) : whole;
-    if (reply.kind === "result" && section === whole) shown.push(reply.result.taskId);
+    const section = (reply.kind === "result" || reply.kind === "results") && sections.length > 0 && joined > limit ? deferredLine(reply) : whole;
+    if (section === whole) shown.push(...deliveredTurns(reply));
     length += (sections.length > 0 ? 2 : 0) + section.length;
     sections.push(section);
   }
@@ -40452,194 +42764,10 @@ var ProgressReporter = class {
   }
 };
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/stores/in-memory.js
-import { randomBytes as randomBytes3 } from "node:crypto";
-var InMemoryTaskStore = class {
-  constructor() {
-    this.tasks = /* @__PURE__ */ new Map();
-    this.cleanupTimers = /* @__PURE__ */ new Map();
-  }
-  /**
-   * Generates a unique task ID.
-   * Uses 16 bytes of random data encoded as hex (32 characters).
-   */
-  generateTaskId() {
-    return randomBytes3(16).toString("hex");
-  }
-  /**
-   * Returns the stored task unless it belongs to a different session than the caller's.
-   */
-  lookup(taskId, sessionId) {
-    const stored = this.tasks.get(taskId);
-    if (stored && sessionId !== void 0 && stored.sessionId !== void 0 && stored.sessionId !== sessionId) {
-      return void 0;
-    }
-    return stored;
-  }
-  async createTask(taskParams, requestId, request, sessionId) {
-    const taskId = this.generateTaskId();
-    if (this.tasks.has(taskId)) {
-      throw new Error(`Task with ID ${taskId} already exists`);
-    }
-    const actualTtl = taskParams.ttl ?? null;
-    const createdAt = (/* @__PURE__ */ new Date()).toISOString();
-    const task = {
-      taskId,
-      status: "working",
-      ttl: actualTtl,
-      createdAt,
-      lastUpdatedAt: createdAt,
-      pollInterval: taskParams.pollInterval ?? 1e3
-    };
-    this.tasks.set(taskId, {
-      task,
-      request,
-      requestId,
-      sessionId
-    });
-    if (actualTtl) {
-      const timer = setTimeout(() => {
-        this.tasks.delete(taskId);
-        this.cleanupTimers.delete(taskId);
-      }, actualTtl);
-      this.cleanupTimers.set(taskId, timer);
-    }
-    return task;
-  }
-  async getTask(taskId, sessionId) {
-    const stored = this.lookup(taskId, sessionId);
-    return stored ? { ...stored.task } : null;
-  }
-  async storeTaskResult(taskId, status, result, sessionId) {
-    const stored = this.lookup(taskId, sessionId);
-    if (!stored) {
-      throw new Error(`Task with ID ${taskId} not found`);
-    }
-    if (isTerminal(stored.task.status)) {
-      throw new Error(`Cannot store result for task ${taskId} in terminal status '${stored.task.status}'. Task results can only be stored once.`);
-    }
-    stored.result = result;
-    stored.task.status = status;
-    stored.task.lastUpdatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    if (stored.task.ttl) {
-      const existingTimer = this.cleanupTimers.get(taskId);
-      if (existingTimer) {
-        clearTimeout(existingTimer);
-      }
-      const timer = setTimeout(() => {
-        this.tasks.delete(taskId);
-        this.cleanupTimers.delete(taskId);
-      }, stored.task.ttl);
-      this.cleanupTimers.set(taskId, timer);
-    }
-  }
-  async getTaskResult(taskId, sessionId) {
-    const stored = this.lookup(taskId, sessionId);
-    if (!stored) {
-      throw new Error(`Task with ID ${taskId} not found`);
-    }
-    if (!stored.result) {
-      throw new Error(`Task ${taskId} has no result stored`);
-    }
-    return stored.result;
-  }
-  async updateTaskStatus(taskId, status, statusMessage, sessionId) {
-    const stored = this.lookup(taskId, sessionId);
-    if (!stored) {
-      throw new Error(`Task with ID ${taskId} not found`);
-    }
-    if (isTerminal(stored.task.status)) {
-      throw new Error(`Cannot update task ${taskId} from terminal status '${stored.task.status}' to '${status}'. Terminal states (completed, failed, cancelled) cannot transition to other states.`);
-    }
-    stored.task.status = status;
-    if (statusMessage) {
-      stored.task.statusMessage = statusMessage;
-    }
-    stored.task.lastUpdatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    if (isTerminal(status) && stored.task.ttl) {
-      const existingTimer = this.cleanupTimers.get(taskId);
-      if (existingTimer) {
-        clearTimeout(existingTimer);
-      }
-      const timer = setTimeout(() => {
-        this.tasks.delete(taskId);
-        this.cleanupTimers.delete(taskId);
-      }, stored.task.ttl);
-      this.cleanupTimers.set(taskId, timer);
-    }
-  }
-  async listTasks(cursor, sessionId) {
-    const PAGE_SIZE = 10;
-    const allTaskIds = Array.from(this.tasks.keys()).filter((taskId) => this.lookup(taskId, sessionId));
-    let startIndex = 0;
-    if (cursor) {
-      const cursorIndex = allTaskIds.indexOf(cursor);
-      if (cursorIndex >= 0) {
-        startIndex = cursorIndex + 1;
-      } else {
-        throw new Error(`Invalid cursor: ${cursor}`);
-      }
-    }
-    const pageTaskIds = allTaskIds.slice(startIndex, startIndex + PAGE_SIZE);
-    const tasks = pageTaskIds.map((taskId) => {
-      const stored = this.tasks.get(taskId);
-      return { ...stored.task };
-    });
-    const nextCursor = startIndex + PAGE_SIZE < allTaskIds.length ? pageTaskIds[pageTaskIds.length - 1] : void 0;
-    return { tasks, nextCursor };
-  }
-  /**
-   * Cleanup all timers (useful for testing or graceful shutdown)
-   */
-  cleanup() {
-    for (const timer of this.cleanupTimers.values()) {
-      clearTimeout(timer);
-    }
-    this.cleanupTimers.clear();
-    this.tasks.clear();
-  }
-  /**
-   * Get all tasks of all sessions (useful for debugging)
-   */
-  getAllTasks() {
-    return Array.from(this.tasks.values()).map((stored) => ({ ...stored.task }));
-  }
-};
-
-// src/mcp/task-store.ts
-var SubzeroTaskStore = class extends InMemoryTaskStore {
-  constructor(service2) {
-    super();
-    this.service = service2;
-  }
-  service;
-  children = /* @__PURE__ */ new Map();
-  bind(taskId, childId) {
-    this.children.set(taskId, childId);
-  }
-  release(taskId) {
-    this.children.delete(taskId);
-  }
-  reset() {
-    this.children.clear();
-    this.cleanup();
-  }
-  async updateTaskStatus(taskId, status, message, sessionId) {
-    await super.updateTaskStatus(taskId, status, message, sessionId);
-    const child = this.children.get(taskId);
-    if (status === "cancelled" && child) await this.service.cancel(child);
-  }
-  async getTaskResult(taskId, sessionId) {
-    const task = await this.getTask(taskId, sessionId);
-    if (task?.status === "cancelled") return { content: [{ type: "text", text: "The task was stopped; no action is needed." }] };
-    return super.getTaskResult(taskId, sessionId);
-  }
-};
-
 // src/mcp/wake-markers.ts
 import { createHash as createHash2, randomUUID } from "node:crypto";
-import { mkdirSync as mkdirSync4, readFileSync as readFileSync5, readdirSync as readdirSync3, renameSync as renameSync3, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
-import path7 from "node:path";
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync6, readdirSync as readdirSync4, renameSync as renameSync3, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
+import path8 from "node:path";
 var key = (value) => createHash2("sha256").update(value).digest("hex");
 function alive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -40658,18 +42786,18 @@ var WakeMarkers = class {
   dataDir;
   projectRoot;
   folder(session) {
-    return path7.join(this.dataDir, "wake", key(this.projectRoot), key(session));
+    return path8.join(this.dataDir, "wake", key(this.projectRoot), key(session));
   }
   taskFolder(session, task) {
-    return path7.join(this.folder(session), key(task));
+    return path8.join(this.folder(session), key(task));
   }
   start(session, task) {
     const folder = this.folder(session);
-    mkdirSync4(folder, { recursive: true, mode: 448 });
-    const temp = path7.join(folder, `${randomUUID()}.tmp`);
-    mkdirSync4(temp, { mode: 448 });
+    mkdirSync5(folder, { recursive: true, mode: 448 });
+    const temp = path8.join(folder, `${randomUUID()}.tmp`);
+    mkdirSync5(temp, { mode: 448 });
     try {
-      writeFileSync4(path7.join(temp, "owner"), String(process.pid), { mode: 384 });
+      writeFileSync4(path8.join(temp, "owner"), String(process.pid), { mode: 384 });
       renameSync3(temp, this.taskFolder(session, task));
     } finally {
       rmSync2(temp, { recursive: true, force: true });
@@ -40677,10 +42805,10 @@ var WakeMarkers = class {
   }
   finish(session, task, notice) {
     const folder = this.taskFolder(session, task);
-    const temp = path7.join(folder, `${randomUUID()}.tmp`);
+    const temp = path8.join(folder, `${randomUUID()}.tmp`);
     try {
       writeFileSync4(temp, notice, { mode: 384 });
-      renameSync3(temp, path7.join(folder, "done"));
+      renameSync3(temp, path8.join(folder, "done"));
     } catch {
       try {
         this.clear(session, task);
@@ -40697,31 +42825,31 @@ var WakeMarkers = class {
     const folder = this.folder(session);
     let names;
     try {
-      names = readdirSync3(folder).filter((name) => /^[a-f0-9]{64}$/.test(name));
+      names = readdirSync4(folder).filter((name) => /^[a-f0-9]{64}$/.test(name));
     } catch {
       return { pending: false, notice: void 0 };
     }
     let pending = false;
     let notice;
     for (const name of names) {
-      const taskFolder = path7.join(folder, name);
+      const taskFolder = path8.join(folder, name);
       if (notice !== void 0) {
         pending = true;
         continue;
       }
-      const claimed = path7.join(taskFolder, `${process.pid}.${randomUUID()}.claim`);
+      const claimed = path8.join(taskFolder, `${process.pid}.${randomUUID()}.claim`);
       try {
-        renameSync3(path7.join(taskFolder, "done"), claimed);
-        notice = readFileSync5(claimed, "utf8");
+        renameSync3(path8.join(taskFolder, "done"), claimed);
+        notice = readFileSync6(claimed, "utf8");
         rmSync2(taskFolder, { recursive: true, force: true });
       } catch {
         try {
-          const claims = readdirSync3(taskFolder).filter((name2) => name2.endsWith(".claim"));
+          const claims = readdirSync4(taskFolder).filter((name2) => name2.endsWith(".claim"));
           if (claims.length) {
             for (const claim2 of claims) {
               if (!alive(Number(claim2.split(".")[0]))) {
                 try {
-                  renameSync3(path7.join(taskFolder, claim2), path7.join(taskFolder, "done"));
+                  renameSync3(path8.join(taskFolder, claim2), path8.join(taskFolder, "done"));
                 } catch {
                 }
               }
@@ -40729,7 +42857,7 @@ var WakeMarkers = class {
             pending = true;
             continue;
           }
-          const pid = Number(readFileSync5(path7.join(taskFolder, "owner"), "utf8"));
+          const pid = Number(readFileSync6(path8.join(taskFolder, "owner"), "utf8"));
           if (!Number.isInteger(pid) || pid <= 0) throw new Error("invalid owner");
           if (alive(pid)) pending = true;
         } catch {
@@ -40744,24 +42872,37 @@ var WakeMarkers = class {
 var SERVER_INSTRUCTIONS = [
   "Use the delegate tool to hand a task to a child on another model, naming an agent, a model tier, both or neither.",
   "Write a self-contained brief: the goal, the relevant file paths, the constraints and the output you expect.",
-  "The child cannot see this conversation; it sees only the brief."
+  "The child cannot see this conversation; it sees only the brief.",
+  "When the user tells you something a running child needs, or you want a finished child to go on, use the continue tool with its task id and a self-contained message: it steers a running child, holds the message for one that has not started, and starts a new turn on one that finished."
 ].join(" ");
 var MAX_AWAIT_SECONDS = 600;
-var DELEGATE_DESCRIPTION = "Delegate a task to a subzero agent running on another model. With no agent it runs the general agent. A tier picks the model the agent runs on. Returns the result with the task id first, or a task handle or id when running in the background.";
+var DELEGATE_HEAD = "Delegate a task to a subzero agent running on another model.";
+var DELEGATE_TAIL = "A tier picks the model the agent runs on. Runs in the background by default and returns the task id; with wait: true it returns the result with the task id first.";
+var DELEGATE_DESCRIPTION = [DELEGATE_HEAD, DEFAULT_AGENT_SENTENCE, DELEGATE_TAIL].join(" ");
+var PRIORITY_DESCRIPTION = "Where a task waits for a free slot of its model: high starts before normal, normal before low, and equal priorities start in the order they were queued. It never stops a running child. Defaults to normal.";
 var TOOLS = [
   {
     name: "delegate",
-    execution: { taskSupport: "optional" },
     description: DELEGATE_DESCRIPTION,
     inputSchema: {
       type: "object",
       properties: {
-        agent: { type: "string", description: "Name of an agent in .agents/subzero.yaml; none runs the general agent" },
+        agent: { type: "string", description: AGENT_PARAM_DESCRIPTION },
         tier: { type: "string", description: "A model tier, medium or tier:medium; the tiers this server can run are listed in the description of this tool" },
         brief: { type: "string", description: "A self-contained brief; the child cannot see this conversation" },
         files: { type: "array", items: { type: "string" }, description: "Paths the child should read" },
         expected_output: { type: "string", description: "What the result should contain" },
-        wait: { type: "boolean", description: "Wait for the result; defaults to true unless the call requests an MCP task" }
+        workspace: {
+          type: "string",
+          enum: [...WORKSPACES],
+          description: "Where the child works: shared is the project root, worktree is a git worktree of its own on a branch subzero/<task id>, so parallel writers do not overwrite each other. It starts from the HEAD of the project root without its uncommitted changes, and its work is committed to the branch when it ends. Omit this field to use the agent's setting."
+        },
+        base: {
+          type: "string",
+          description: "Start the worktree from an earlier task (its task id) or from any git ref or commit, instead of the HEAD of the project root, so a fresh child sees that work without a merge. It implies a worktree. A task that is still running, or whose work was not fully recorded, is refused."
+        },
+        priority: { type: "string", enum: [...PRIORITIES], description: PRIORITY_DESCRIPTION },
+        wait: { type: "boolean", description: "Wait for the result; defaults to false, which runs it in the background" }
       },
       required: ["brief"]
     },
@@ -40775,12 +42916,12 @@ var TOOLS = [
   },
   {
     name: "await",
-    description: "Collect the results of tasks started with wait: false, waiting up to timeout_s seconds.",
+    description: "Collect task results, waiting up to timeout_s seconds. Defaults to 30 seconds and caps waits at 600 seconds.",
     inputSchema: {
       type: "object",
       properties: {
         tasks: { type: "array", items: { type: "string" } },
-        timeout_s: { type: "number", description: `Seconds to wait, at most ${MAX_AWAIT_SECONDS}` }
+        timeout_s: { type: "number", minimum: 0, description: `Seconds to wait (default 30; values above ${MAX_AWAIT_SECONDS} are capped)` }
       },
       required: ["tasks"]
     },
@@ -40788,9 +42929,35 @@ var TOOLS = [
     _meta: { "anthropic/alwaysLoad": true }
   },
   {
+    name: "continue",
+    description: "Send a follow-up message to a task of this conversation. A running child is steered, one that has not started holds the message, and a finished child starts a new turn in the same session. Write the message self-contained: the child sees nothing else. The reply says which happened.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string", description: "The task id" },
+        message: { type: "string", description: "A self-contained message for the child" },
+        priority: { type: "string", enum: [...PRIORITIES], description: PRIORITY_DESCRIPTION },
+        wait: { type: "boolean", description: "For a new turn: wait for its result; defaults to false, which runs it in the background" }
+      },
+      required: ["task", "message"]
+    }
+  },
+  {
     name: "cancel",
     description: "Cancel one task, or all tasks of this session when no task is given.",
     inputSchema: { type: "object", properties: { task: { type: "string" } } }
+  },
+  {
+    name: "discard",
+    description: "Remove the worktree and branch of a finished worktree task of this conversation. It refuses a running task, a branch whose commits the HEAD of the project root does not reach (a squash or rebase merge is not seen as merged) and a worktree with uncommitted changes, unless force is true. Force loses those commits and changes for good.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string", description: "The task id" },
+        force: { type: "boolean", description: "Discard even though unmerged commits or uncommitted changes would be lost" }
+      },
+      required: ["task"]
+    }
   }
 ];
 function text(body, isError = false) {
@@ -40805,33 +42972,112 @@ function toolError(err) {
     );
   }
   if (err instanceof TierError || err instanceof UnsupportedHostError || err instanceof MissingAgentFileError) return text(`${err.message}. ${PASS_BACK}`, true);
-  if (err instanceof UnknownAgentError || err instanceof LoadError || err instanceof EmptyBriefError) {
+  if (err instanceof AgentRequiredError || err instanceof UnknownAgentError || err instanceof LoadError || err instanceof EmptyBriefError || err instanceof BaseRefusedError) {
     return text(err.message, true);
   }
   return text(`subzero failed: ${err?.message ?? String(err)}`, true);
 }
+var NO_TYPING = { stop() {
+} };
 function stringArg(args, key2) {
   return typeof args[key2] === "string" ? args[key2] : void 0;
 }
+function argumentError(name, args) {
+  if (name === "cancel") {
+    const unknown2 = Object.keys(args).find((key2) => key2 !== "task");
+    if (unknown2 !== void 0) return `unknown cancel argument "${unknown2}"; use task for one task, or omit it to cancel the session`;
+    if (Object.hasOwn(args, "task") && (typeof args.task !== "string" || !isTaskId(args.task))) {
+      return `${invalidTaskIdText("task")}; omit task to cancel the session`;
+    }
+  }
+  const fields = {
+    delegate: { agent: "string", tier: "string", brief: "string", files: "strings", expected_output: "string", base: "string", wait: "boolean" },
+    tasks: { task: "string" },
+    await: { tasks: "strings", timeout_s: "seconds" },
+    continue: { task: "string", message: "string", wait: "boolean" },
+    cancel: { task: "string" },
+    discard: { task: "string", force: "boolean" }
+  };
+  for (const [key2, type] of Object.entries(fields[name] ?? {})) {
+    const value = args[key2];
+    if (value === void 0) continue;
+    const valid = type === "strings" ? Array.isArray(value) && value.every((item) => typeof item === "string") : type === "seconds" ? typeof value === "number" && Number.isFinite(value) && value >= 0 : typeof value === type;
+    if (!valid) return `${key2} must be ${type === "strings" ? "an array of strings" : type === "seconds" ? "a non-negative number" : `a ${type}`}`;
+  }
+  return void 0;
+}
 function createSubzeroServer(options) {
   const { service: service2 } = options;
-  const taskMode = options.taskMode === true && options.nonInteractive !== true;
-  const taskStore = new SubzeroTaskStore(service2);
   const server2 = new Server(
     { name: "subzero", version: options.version ?? "0.0.0-dev" },
-    { capabilities: { tools: {}, ...taskMode ? { tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } } } : {} }, ...taskMode ? { taskStore } : {}, instructions: SERVER_INSTRUCTIONS }
+    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS }
   );
   let lastSession;
   let watcher;
+  const wakeKey = (taskId, turn) => turn >= 2 ? `${taskId}#${turn}` : taskId;
+  const wakeMarkers = () => options.wakeDataDir !== void 0 && service2.projectRoot !== void 0 ? new WakeMarkers(options.wakeDataDir, service2.projectRoot) : void 0;
+  const armWake = (session, taskId, turn) => {
+    const markers = wakeMarkers();
+    const done = service2.resultOfTurn(taskId, turn);
+    if (markers === void 0 || done === void 0) return;
+    const key2 = wakeKey(taskId, turn);
+    try {
+      markers.start(session, key2);
+    } catch {
+      return;
+    }
+    void done.then(async (result) => {
+      if (result.status === "cancelled" && cancellationDetails(result).length === 0) {
+        markers.clear(session, key2);
+        return;
+      }
+      const body = `${describeReply2({ kind: "result", result })}
+
+${await service2.notice(taskId, result.status, session, "await", turn)}`;
+      markers.finish(session, key2, JSON.stringify({ notice: body, collectedMarker: service2.collectedMarkerPath(taskId, turn) }));
+    }).catch(() => {
+      try {
+        markers.clear(session, key2);
+      } catch {
+      }
+    });
+  };
+  const stopSink = service2.onNotice((notice) => {
+    if (notice.parentSessionId === void 0) return;
+    if (notice.phase === "opened") armWake(notice.parentSessionId, notice.taskId, notice.turn);
+  });
+  const watchTyping = (session, startedAtMs, toolUseId) => {
+    const dir = options.wakeDataDir;
+    const root = service2.projectRoot;
+    if (dir === void 0 || root === void 0 || session === void 0 || typeof toolUseId !== "string") return NO_TYPING;
+    const controller = new AbortController();
+    let call;
+    const timer = setInterval(() => {
+      try {
+        call ??= readCallMarker(dir, root, toolUseId);
+        if (call === void 0) return;
+        if (call.agentId !== void 0) {
+          clearInterval(timer);
+          return;
+        }
+        const at = readPromptMarker(dir, root, session);
+        if (at !== void 0 && at > startedAtMs) {
+          controller.abort();
+          clearInterval(timer);
+        }
+      } catch {
+      }
+    }, 200);
+    timer.unref();
+    return { signal: controller.signal, stop: () => clearInterval(timer) };
+  };
+  const typedNote = "note: the user sent a message, so this call stopped waiting; the child keeps running and its result wakes you when it settles";
   const syncSession = async () => {
     await service2.start();
     const current = options.parentSessionId();
     const previous = lastSession;
     if (current !== void 0) lastSession = current;
-    if (current !== void 0 && previous !== void 0 && current !== previous) {
-      taskStore.reset();
-      await service2.cancelSession(previous);
-    }
+    if (current !== void 0 && previous !== void 0 && current !== previous) await service2.cancelSession(previous);
     return current;
   };
   const stopWatchingIfIdle = () => {
@@ -40848,7 +43094,7 @@ function createSubzeroServer(options) {
   server2.onclose = () => {
     if (watcher) clearInterval(watcher);
     watcher = void 0;
-    taskStore.cleanup();
+    stopSink();
   };
   async function delegateDescription() {
     try {
@@ -40856,9 +43102,12 @@ function createSubzeroServer(options) {
       const root = service2.projectRoot;
       if (root === void 0) return DELEGATE_DESCRIPTION;
       const tiers = routableTiers(root, service2.supportedHosts());
-      if (tiers.length === 0) return DELEGATE_DESCRIPTION;
-      const list = tiers.map((t) => `${t.tier} \u2192 ${t.model} (host ${t.host})`).join("; ");
-      return `${DELEGATE_DESCRIPTION} Tiers you can pass as tier: ${list}.`;
+      const agentBlock = agentListText(describedAgents(root));
+      const parts = [requiresAgent(root) ? `${DELEGATE_HEAD} ${DELEGATE_TAIL}` : DELEGATE_DESCRIPTION];
+      if (tiers.length > 0) parts.push(`Tiers you can pass as tier: ${tiers.map((t) => `${t.tier} \u2192 ${t.model} (host ${t.host})`).join("; ")}.`);
+      const head = parts.join(" ");
+      return agentBlock === "" ? head : `${head}
+${agentBlock}`;
     } catch {
       return DELEGATE_DESCRIPTION;
     }
@@ -40869,31 +43118,38 @@ function createSubzeroServer(options) {
     } catch {
     }
     const description = await delegateDescription();
-    return { tools: TOOLS.map((tool) => {
-      if (tool.name !== "delegate") return tool;
-      const { execution, ...base } = tool;
-      return { ...base, description, ...taskMode ? { execution } : {} };
-    }) };
+    return { tools: TOOLS.map((tool) => tool.name === "delegate" ? { ...tool, description } : tool) };
   });
+  const sessionIds = (session) => session === void 0 ? Promise.resolve(void 0) : service2.sessionTaskIds(session);
+  const taskIdError = async (name, ids, session) => {
+    const bad = badTaskIdAt(name, ids);
+    if (bad !== void 0) return invalidTaskIdText(bad, await sessionIds(session));
+    const first = (await service2.missing(uniqueIds(ids)))[0];
+    return first === void 0 ? void 0 : unknownTaskIdText(`${name}[${ids.indexOf(first)}]`, await sessionIds(session));
+  };
   server2.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const args = request.params.arguments ?? {};
+    const toolUseId = request.params._meta?.["claudecode/toolUseId"];
     const startedAt = Date.now();
     try {
-      if (request.params.task && request.params.name !== "delegate") throw new Error("only delegate supports tasks");
+      const invalid = argumentError(request.params.name, args);
+      if (invalid !== void 0) return text(invalid, true);
       const currentSession = await syncSession();
       switch (request.params.name) {
         case "delegate": {
-          options.onTaskMode?.(request.params.task !== void 0 && taskMode);
           const agent = stringArg(args, "agent");
           const brief = stringArg(args, "brief");
-          if (brief === void 0) {
-            if (request.params.task) throw new Error("delegate needs a brief");
-            return text("delegate needs a brief", true);
-          }
+          if (brief === void 0) return text("delegate needs a brief", true);
           const tier = stringArg(args, "tier");
           const files = Array.isArray(args.files) ? args.files.filter((f) => typeof f === "string") : void 0;
           const expectedOutput = stringArg(args, "expected_output");
-          const wait = options.nonInteractive === true || args.wait !== false || options.wakeDataDir !== void 0 && currentSession === void 0 && !request.params.task;
+          const workspace = isWorkspace(args.workspace) ? args.workspace : void 0;
+          if (args.workspace !== void 0 && workspace === void 0) return text("workspace must be shared or worktree", true);
+          const base = stringArg(args, "base");
+          if (base !== void 0 && workspace === "shared") return text("base needs a worktree, but the workspace is shared; omit base or use a worktree", true);
+          const priority = parsePriority(args.priority);
+          if ("error" in priority) return text(priority.error, true);
+          const wait = options.nonInteractive === true || args.wait === true || options.wakeDataDir !== void 0 && currentSession === void 0;
           await service2.start();
           const parentSessionId = currentSession;
           let ownTask;
@@ -40907,7 +43163,7 @@ function createSubzeroServer(options) {
           const mapped = mapRequest(agent, tier, tiers);
           if (mapped.tier.kind === "unmatched") throw new TierError(mapped.tier.value, tiers);
           const progressToken = request.params._meta?.progressToken;
-          const reporter = (request.params.task ? args.wait === true : wait) && progressToken !== void 0 ? new ProgressReporter(
+          const reporter = wait && progressToken !== void 0 ? new ProgressReporter(
             agent ?? "general",
             (progress, message) => void extra.sendNotification({ method: "notifications/progress", params: { progressToken, progress, message } }).catch(() => void 0),
             options.progress
@@ -40918,6 +43174,9 @@ function createSubzeroServer(options) {
             briefText: brief,
             ...files !== void 0 ? { files } : {},
             ...expectedOutput !== void 0 ? { expectedOutput } : {},
+            ...workspace !== void 0 ? { workspace } : {},
+            ...base !== void 0 ? { base } : {},
+            ...args.priority !== void 0 ? { priority: priority.priority } : {},
             replyBudgetChars: REPLY_BUDGET_CHARS,
             ...parentSessionId !== void 0 ? { parentSessionId } : {}
           };
@@ -40929,62 +43188,11 @@ function createSubzeroServer(options) {
             watchSessions();
             if (state === "Settled" || state === "Failed" || state === "Cancelled") setImmediate(stopWatchingIfIdle);
           };
-          if (request.params.task) {
-            try {
-              if (!extra.taskStore) throw new Error("task storage unavailable");
-              const reply = await service2.delegate(delegation, {
-                wait: false,
-                ...reporter ? { onEvent: (event) => reporter.onEvent(event) } : {},
-                onState
-              });
-              if (reply.kind === "result") throw new Error("expected a live task");
-              let task;
-              try {
-                task = await extra.taskStore.createTask({ ttl: null, pollInterval: 100 });
-              } catch (err) {
-                await service2.cancel(reply.taskId);
-                throw err;
-              }
-              taskStore.bind(task.taskId, reply.taskId);
-              const store = extra.taskStore;
-              const completion = (async () => {
-                try {
-                  const result = await service2.waitForCompletion(reply.taskId);
-                  if ((await store.getTask(task.taskId)).status === "cancelled") return;
-                  const notice = result.kind === "result" && parentSessionId !== void 0 ? await service2.notice(reply.taskId, result.result.status, parentSessionId, "await") : "";
-                  const withNotice2 = reply.notice === void 0 ? result : { ...result, notice: reply.notice };
-                  const body = `${describeReply(withNotice2)}${notice ? `
-
-${notice}` : ""}`;
-                  await store.storeTaskResult(task.taskId, result.kind === "result" && result.result.status === "failed" ? "failed" : "completed", text(body));
-                } finally {
-                  taskStore.release(task.taskId);
-                }
-              })();
-              if (args.wait === true || options.nonInteractive === true) {
-                const onAbort2 = () => {
-                  if (Date.now() - startedAt < 12e4 && parentSessionId !== void 0) void service2.cancelSession(parentSessionId);
-                  else void service2.cancel(reply.taskId);
-                };
-                if (extra.signal.aborted) onAbort2();
-                else extra.signal.addEventListener("abort", onAbort2, { once: true });
-                try {
-                  await completion;
-                  return { task: await store.getTask(task.taskId) };
-                } finally {
-                  extra.signal.removeEventListener("abort", onAbort2);
-                }
-              }
-              void completion.catch(() => void 0);
-              return { task };
-            } finally {
-              reporter?.stop();
-            }
-          }
           if (wait) {
             if (extra.signal.aborted) onAbort();
             else extra.signal.addEventListener("abort", onAbort, { once: true });
           }
+          const typing = wait ? watchTyping(parentSessionId, startedAt, toolUseId) : NO_TYPING;
           try {
             const reply = await service2.delegate(
               delegation,
@@ -40994,30 +43202,23 @@ ${notice}` : ""}`;
                   ownTask = taskId;
                   if (wait && (cancelOwnWhenCreated || extra.signal.aborted && Date.now() - startedAt < 12e4)) void service2.cancel(taskId);
                 },
+                ...typing.signal ? { until: typing.signal } : {},
+                ...options.nonInteractive === true ? { followOn: true } : {},
                 ...reporter ? { onEvent: (e) => reporter.onEvent(e) } : {},
                 onState
               }
             );
-            if (!wait && reply.kind !== "result" && parentSessionId !== void 0 && options.wakeDataDir !== void 0 && service2.projectRoot !== void 0) {
-              const markers = new WakeMarkers(options.wakeDataDir, service2.projectRoot);
+            const endedEarly = wait && typing.signal?.aborted === true && reply.kind !== "result";
+            if ((!wait || endedEarly) && reply.kind !== "result" && parentSessionId !== void 0) {
               try {
-                markers.start(parentSessionId, reply.taskId);
-                void service2.waitForCompletion(reply.taskId).then(async (done) => {
-                  if (done.kind !== "result" || done.result.status === "cancelled") markers.clear(parentSessionId, reply.taskId);
-                  else markers.finish(parentSessionId, reply.taskId, `${describeReply(done)}
-
-${await service2.notice(reply.taskId, done.result.status, parentSessionId, "await")}`);
-                }).catch(() => {
-                  try {
-                    markers.clear(parentSessionId, reply.taskId);
-                  } catch {
-                  }
-                });
+                armWake(parentSessionId, reply.taskId, service2.runningTurn(reply.taskId) ?? 1);
               } catch {
               }
             }
-            return text(describeReply(reply));
+            return text(endedEarly ? `${describeReply2(reply)}
+${typedNote}` : describeReply2(reply));
           } finally {
+            typing.stop();
             extra.signal.removeEventListener("abort", onAbort);
             reporter?.stop();
           }
@@ -41025,18 +43226,19 @@ ${await service2.notice(reply.taskId, done.result.status, parentSessionId, "awai
         case "tasks": {
           const task = stringArg(args, "task");
           if (task !== void 0) {
-            if (!isTaskId(task)) return text(`"${task}" is not a task id`, true);
+            if (!isTaskId(task)) return text(invalidTaskIdText("task"), true);
             const views2 = await service2.list();
             const view = views2.find((v) => v.taskId === task);
             if (view === void 0) return text(`task: ${task} \xB7 no such task`);
             const reply = await service2.collect(task);
-            if (reply.kind === "result" && view.parentSessionId !== void 0 && options.wakeDataDir && service2.projectRoot) {
-              try {
-                new WakeMarkers(options.wakeDataDir, service2.projectRoot).clear(view.parentSessionId, task);
+            const markers = wakeMarkers();
+            if (markers !== void 0 && view.parentSessionId !== void 0) {
+              for (const turn of deliveredTurns(reply)) try {
+                markers.clear(view.parentSessionId, wakeKey(turn.taskId, turn.turn));
               } catch {
               }
             }
-            return text(describeReply(reply, view));
+            return text(describeReply2(reply, view));
           }
           await service2.start();
           const parentSessionId = currentSession;
@@ -41044,51 +43246,137 @@ ${await service2.notice(reply.taskId, done.result.status, parentSessionId, "awai
           return text(formatListing(views, parentSessionId !== void 0));
         }
         case "await": {
-          const ids = Array.isArray(args.tasks) ? args.tasks.filter((t) => typeof t === "string") : [];
-          if (ids.length === 0) return text("await needs at least one task id", true);
+          const listed = Array.isArray(args.tasks) ? args.tasks.filter((t) => typeof t === "string") : [];
+          if (listed.length === 0) return text("await needs at least one task id", true);
+          const idError = await taskIdError("tasks", listed, currentSession);
+          if (idError !== void 0) return text(idError, true);
+          const ids = uniqueIds(listed);
           const seconds2 = typeof args.timeout_s === "number" && args.timeout_s >= 0 ? Math.min(args.timeout_s, MAX_AWAIT_SECONDS) : 30;
           const onAbort = () => {
             if (Date.now() - startedAt < 12e4) void service2.cancelSession(currentSession);
           };
           if (extra.signal.aborted) onAbort();
           else extra.signal.addEventListener("abort", onAbort, { once: true });
+          const typing = watchTyping(currentSession, startedAt, toolUseId);
           let replies;
           try {
-            replies = await Promise.all(ids.map((id) => service2.waitFor(id, seconds2 * 1e3)));
+            replies = await Promise.all(ids.map((id) => service2.waitFor(id, seconds2 * 1e3, { mark: false, ...typing.signal ? { until: typing.signal } : {} })));
           } finally {
             extra.signal.removeEventListener("abort", onAbort);
+            typing.stop();
           }
           const formatted = formatAwaitWithShown(replies);
-          if (formatted.shown.length && options.wakeDataDir && service2.projectRoot) {
-            const markers = new WakeMarkers(options.wakeDataDir, service2.projectRoot);
+          for (const { taskId, turn } of formatted.shown) service2.markDelivered(taskId, turn);
+          const markers = wakeMarkers();
+          if (formatted.shown.length && markers !== void 0) {
             const owners = await service2.list().catch(() => []);
-            for (const id of formatted.shown) {
-              const owner = owners.find((task) => task.taskId === id)?.parentSessionId;
+            for (const { taskId, turn } of formatted.shown) {
+              const owner = owners.find((task) => task.taskId === taskId)?.parentSessionId;
               if (owner !== void 0) try {
-                markers.clear(owner, id);
+                markers.clear(owner, wakeKey(taskId, turn));
               } catch {
               }
             }
           }
-          return text(formatted.body);
+          const endedEarly = typing.signal?.aborted === true;
+          if (endedEarly && currentSession !== void 0) {
+            for (const reply of replies) {
+              const pending = pendingOf(reply);
+              if (pending !== void 0) {
+                const turn = service2.runningTurn(pending.taskId);
+                if (turn !== void 0) try {
+                  armWake(currentSession, pending.taskId, turn);
+                } catch {
+                }
+              }
+            }
+          }
+          return text(endedEarly ? `${formatted.body}
+
+${typedNote}` : formatted.body);
+        }
+        case "continue": {
+          const task = stringArg(args, "task");
+          const message = stringArg(args, "message");
+          if (task === void 0 || !isTaskId(task)) return text(invalidTaskIdText("task", await sessionIds(currentSession)), true);
+          if (message === void 0 || message.trim() === "") return text("continue needs a message", true);
+          const priority = parsePriority(args.priority);
+          if ("error" in priority) return text(priority.error, true);
+          await service2.start();
+          if ((await service2.missing([task])).length > 0) return text(unknownTaskIdText("task", await sessionIds(currentSession)), true);
+          const wait = options.nonInteractive === true || args.wait === true || options.wakeDataDir !== void 0 && currentSession === void 0;
+          let ownTask = task;
+          const onAbort = () => {
+            if (Date.now() - startedAt < 12e4 && currentSession !== void 0) void service2.cancelSession(currentSession);
+            else if (ownTask) void service2.cancel(ownTask);
+          };
+          if (wait) {
+            if (extra.signal.aborted) onAbort();
+            else extra.signal.addEventListener("abort", onAbort, { once: true });
+          }
+          const typing = wait ? watchTyping(currentSession, startedAt, toolUseId) : NO_TYPING;
+          const progressToken = request.params._meta?.progressToken;
+          const reporter = wait && progressToken !== void 0 ? new ProgressReporter(
+            (await service2.list().catch(() => [])).find((view) => view.taskId === task)?.agent ?? "general",
+            (progress, message2) => void extra.sendNotification({ method: "notifications/progress", params: { progressToken, progress, message: message2 } }).catch(() => void 0),
+            options.progress
+          ) : null;
+          try {
+            const reply = await service2.continue(
+              {
+                taskId: task,
+                message,
+                ...args.priority !== void 0 ? { priority: priority.priority } : {},
+                ...currentSession !== void 0 ? { parentSessionId: currentSession } : {}
+              },
+              {
+                wait,
+                ...typing.signal ? { until: typing.signal } : {},
+                ...options.nonInteractive === true ? { followOn: true } : {},
+                ...reporter ? { onEvent: (event) => reporter.onEvent(event) } : {},
+                onState: (state) => {
+                  reporter?.onState(state);
+                  watchSessions();
+                }
+              }
+            );
+            if (reply.kind === "new_turn" && reply.status.kind !== "result" && currentSession !== void 0) {
+              try {
+                armWake(currentSession, task, reply.turn);
+              } catch {
+              }
+            }
+            const endedEarly = reply.kind === "new_turn" && wait && typing.signal?.aborted === true && reply.status.kind !== "result";
+            const body = describeContinueReply(reply, MCP_TOOL_NAMES);
+            return text(endedEarly ? `${body}
+${typedNote}` : body);
+          } finally {
+            typing.stop();
+            extra.signal.removeEventListener("abort", onAbort);
+            reporter?.stop();
+          }
         }
         case "cancel": {
           const task = stringArg(args, "task");
           if (task === void 0) {
             await service2.start();
             const cancelled = await service2.cancelSession(currentSession);
-            return cancelled.kind === "unknown_session" ? text("session is unknown; no tasks were cancelled", true) : text(`${cancelled.count} tasks cancelled${cancelled.count ? `: ${cancelled.taskIds.join(", ")}` : ""}`);
+            return cancelled.kind === "unknown_session" ? text("session is unknown; no tasks were cancelled", true) : text(`${cancelled.count} tasks cancelled${cancelled.count ? `: ${cancelled.taskIds.join(", ")}` : ""}${cancelWarnings(cancelled.warnings)}`);
           }
-          return text(describeReply(await service2.cancel(task)));
+          return text(describeReply2(await service2.cancel(task)));
+        }
+        case "discard": {
+          const task = stringArg(args, "task");
+          if (task === void 0) return text("discard needs a task id", true);
+          if (currentSession === void 0) return text("this conversation could not be identified, so no task was discarded", true);
+          await service2.start();
+          const reply = await service2.discard({ taskId: task, ...args.force === true ? { force: true } : {}, parentSessionId: currentSession });
+          return text(describeDiscardReply(reply), reply.kind === "refused");
         }
         default:
           return text(`unknown tool ${request.params.name}`, true);
       }
     } catch (err) {
-      if (request.params.task) {
-        const result = toolError(err);
-        throw new McpError(ErrorCode.InvalidParams, result.content.map((part) => part.type === "text" ? part.text : "").join("\n"));
-      }
       return toolError(err);
     }
   });
@@ -41096,7 +43384,7 @@ ${await service2.notice(reply.taskId, done.result.status, parentSessionId, "awai
 }
 
 // src/mcp/main.ts
-var version2 = true ? "0.1.0-preview.1" : void 0;
+var version2 = true ? "0.2.0-preview.1" : void 0;
 var env = { ...process.env };
 if (setting(env.SUBZERO_PROJECT_DIR) === void 0) delete env.SUBZERO_PROJECT_DIR;
 var server;
@@ -41116,12 +43404,11 @@ var service = new DelegationService({
 });
 var data = dataDir(env);
 var markedRoot;
-var readyTaskMode = false;
 function markReady() {
   const root = service.projectRoot;
   if (root === void 0 || markedRoot !== void 0) return;
   try {
-    writeReadinessMarker(data, root, process.pid, process.ppid, readyTaskMode);
+    writeReadinessMarker(data, root, process.pid, process.ppid);
     markedRoot = root;
   } catch {
   }
@@ -41139,22 +43426,6 @@ server = createSubzeroServer({
   version: version2,
   wakeDataDir: data,
   nonInteractive,
-  taskMode: !nonInteractive,
-  onTaskMode: (enabled) => {
-    if (readyTaskMode === enabled) return;
-    if (markedRoot !== void 0) {
-      try {
-        writeReadinessMarker(data, markedRoot, process.pid, process.ppid, enabled);
-      } catch {
-        try {
-          removeReadinessMarker(data, markedRoot, process.pid);
-        } catch {
-        }
-        markedRoot = void 0;
-      }
-    }
-    readyTaskMode = enabled;
-  },
   parentSessionId: () => {
     markReady();
     return readParentSessionId(data, service.projectRoot, process.ppid);

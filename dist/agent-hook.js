@@ -7389,6 +7389,9 @@ function projectKey(projectRoot) {
   return createHash("sha256").update(projectRoot).digest("hex").slice(0, 16);
 }
 var SESSION_TTL_MS = 7 * 24 * 3600 * 1e3;
+function sessionFolder(dir, projectRoot) {
+  return path.join(dir, "sessions", projectKey(projectRoot));
+}
 function readinessDir(dir, projectRoot) {
   return path.join(dir, "ready", projectKey(projectRoot));
 }
@@ -7414,12 +7417,40 @@ function liveReadinessMarkers(dir, projectRoot) {
     try {
       const value = JSON.parse(readFileSync(path.join(folder, name), "utf8"));
       if (Number.isInteger(value.pid) && Number.isInteger(value.ppid) && isAlive(value.pid)) {
-        live.push({ pid: value.pid, ppid: value.ppid, taskMode: typeof value.taskMode === "boolean" ? value.taskMode : null });
+        live.push({ pid: value.pid, ppid: value.ppid });
       }
     } catch {
     }
   }
   return live;
+}
+var CALL_TTL_MS = 3600 * 1e3;
+function atomicWrite(file2, text) {
+  mkdirSync(path.dirname(file2), { recursive: true, mode: 448 });
+  const tmp = `${file2}.${process.pid}.tmp`;
+  writeFileSync(tmp, text, { mode: 384 });
+  renameSync(tmp, file2);
+}
+var TOOL_USE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+function callFile(dir, projectRoot, toolUseId) {
+  return TOOL_USE_ID.test(toolUseId) ? path.join(sessionFolder(dir, projectRoot), "calls", `${toolUseId}.json`) : void 0;
+}
+function writeCallMarker(dir, projectRoot, toolUseId, agentId, now = Date.now()) {
+  const file2 = callFile(dir, projectRoot, toolUseId);
+  if (file2 === void 0) return;
+  atomicWrite(file2, JSON.stringify({ toolUseId, ...agentId ? { agentId } : {}, at: now }) + "\n");
+  try {
+    const folder = path.dirname(file2);
+    for (const name of readdirSync(folder)) {
+      const other = path.join(folder, name);
+      if (other === file2) continue;
+      try {
+        if (now - statSync(other).mtimeMs > CALL_TTL_MS) rmSync(other, { force: true });
+      } catch {
+      }
+    }
+  } catch {
+  }
 }
 
 // src/routing/routing.ts
@@ -27157,6 +27188,10 @@ var THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"
 var DEFAULT_TIER = "medium";
 var GENERAL_AGENT = "general";
 var FALLBACK_AGENT = "fallback";
+var WORKSPACES = ["shared", "worktree"];
+function isWorkspace(value) {
+  return typeof value === "string" && WORKSPACES.includes(value);
+}
 var RUN_INIT = "; run /subzero:init in Claude Code or /subzero init in pi";
 var LoadError = class extends Error {
   code = "load_error";
@@ -27179,8 +27214,8 @@ var ProjectDisabledError = class extends MissingAgentFileError {
   }
 };
 var MissingDefaultTierError = class extends LoadError {
-  constructor() {
-    super(`the medium tier is required in models.tiers${RUN_INIT}`);
+  constructor(agentFile) {
+    super(`the medium tier is required in models.tiers${RUN_INIT}${agentFile !== void 0 ? ` (agent file ${agentFile})` : ""}`);
     this.name = "MissingDefaultTierError";
   }
 };
@@ -27189,13 +27224,13 @@ function modelEndpoint(model) {
   return slash === -1 ? model : model.slice(0, slash);
 }
 var TIER_KEYS = ["host", "model", "thinking"];
-var AGENT_KEYS = ["description", "skills", "tools", "timeout", "tier", "tiers"];
+var AGENT_KEYS = ["description", "skills", "tools", "extensions", "workspace", "timeout", "tier", "tiers"];
 var ROUTING_KEYS = ["hook", "generic_agents"];
 var agentSchema = external_exports.object({
   description: external_exports.string().min(1, "needs a description").optional(),
   skills: external_exports.array(external_exports.string().min(1)).default([]),
   tools: external_exports.array(external_exports.string().min(1)).min(1, "needs at least one tool"),
-  timeout: external_exports.number().positive(),
+  timeout: external_exports.number().positive().optional(),
   tier: external_exports.string().min(1).optional()
 });
 var tierFieldSchemas = {
@@ -27221,7 +27256,6 @@ function isSameFile(a, b) {
   }
 }
 var PLACEHOLDER_STARTER_AGENTS = () => ({ general: ["read"], fallback: ["read"] });
-var BUILT_IN_TIMEOUT = 1200;
 function loadCatalog(projectRoot, options = {}) {
   const agentFile = path2.join(projectRoot, AGENT_FILE);
   const global = globalFile();
@@ -27255,7 +27289,7 @@ function readGlobalText(file2) {
   }
 }
 var GLOBAL_LAYER_KEYS = ["models", "endpoints", "routing", "hosts"];
-var GLOBAL_KEYS_TEXT = "models.tiers, endpoints, routing and hosts";
+var GLOBAL_KEYS_TEXT = "models.tiers, models.parallel, routing and hosts";
 function inFile(file2, step) {
   try {
     return step();
@@ -27280,11 +27314,11 @@ function build(readGlobal, projectText, options) {
       if (tier === null) tiers.delete(name);
       else tiers.set(name, tier);
     }
-    for (const [endpoint, parallel] of layer.limits) {
-      if (parallel === null) limits.delete(endpoint);
-      else limits.set(endpoint, parallel);
-      if (layer === global) inherited.add(endpoint);
-      else inherited.delete(endpoint);
+    for (const [model, parallel] of layer.limits) {
+      if (parallel === null) limits.delete(model);
+      else limits.set(model, parallel);
+      if (layer === global) inherited.add(model);
+      else inherited.delete(model);
     }
   }
   const routing = { ...global?.routing, ...project?.routing };
@@ -27294,37 +27328,77 @@ function build(readGlobal, projectText, options) {
       entries.set(name, validateAgent(name, raw, project.skillFolders, tiers));
     }
   });
+  if (project?.requireAgent === true && options.allowMissingStarter !== true && !Object.keys(project.agents).some((name) => name !== GENERAL_AGENT && name !== FALLBACK_AGENT)) {
+    throw new LoadError(`require_agent is true, but this project defines no named agent beyond ${GENERAL_AGENT} and ${FALLBACK_AGENT}; add a named agent or remove require_agent in ${agentFile}`);
+  }
+  const legacyEndpoints = legacyLimits(global, globalPath, project, agentFile, tiers, entries);
+  if (legacyEndpoints.length > 0 && options.allowLegacyEndpoints !== true) throw legacyEndpointsError(legacyEndpoints, globalPath);
   const used = /* @__PURE__ */ new Set();
-  for (const tier of tiers.values()) used.add(modelEndpoint(tier.model));
+  for (const tier of tiers.values()) used.add(tier.model);
   for (const entry of entries.values()) {
     for (const override of entry.overrides.values()) {
-      if (override.model !== void 0) used.add(modelEndpoint(override.model));
+      if (override.model !== void 0) used.add(override.model);
     }
   }
-  for (const endpoint of [...limits.keys()]) {
-    if (used.has(endpoint)) continue;
-    if (inherited.has(endpoint)) limits.delete(endpoint);
+  for (const model of [...limits.keys()]) {
+    if (used.has(model)) continue;
+    if (inherited.has(model)) limits.delete(model);
     else if (options.allowUnusedLimits !== true) {
-      throw new LoadError(`endpoint "${endpoint}": no model of a tier or of a tier override belongs to it in ${agentFile}`);
+      throw new LoadError(`model "${model}": no tier or tier override uses it, so it cannot have a parallel limit in ${agentFile}`);
     }
   }
   const medium = tiers.get(DEFAULT_TIER);
   if (options.allowMissingStarter !== true && medium === void 0) {
-    throw project === null ? new MissingAgentFileError(agentFile) : new MissingDefaultTierError();
+    throw project === null ? new MissingAgentFileError(agentFile) : new MissingDefaultTierError(agentFile);
   }
   if (medium !== void 0 && options.starterAgents !== void 0) fillBuiltInAgents(entries, medium.host, options.starterAgents);
   if (options.allowMissingStarter !== true) {
-    if (!entries.has(GENERAL_AGENT)) throw new LoadError(`the general agent is required${RUN_INIT}`);
-    if (!entries.has(FALLBACK_AGENT)) throw new LoadError(`the fallback agent is required${RUN_INIT}`);
+    if (!entries.has(GENERAL_AGENT)) throw new LoadError(`the general agent is required${RUN_INIT} (agent file ${agentFile})`);
+    if (!entries.has(FALLBACK_AGENT)) throw new LoadError(`the fallback agent is required${RUN_INIT} (agent file ${agentFile})`);
   }
   return {
     agentFile,
     entries,
     tiers,
     routing: { hook: routing.hook ?? true, ...routing.genericAgents !== void 0 ? { genericAgents: routing.genericAgents } : {} },
+    requireAgent: project?.requireAgent === true,
     limits,
+    legacyEndpoints,
     childHostOptions: global?.childHostOptions ?? {}
   };
+}
+function legacyLimits(global, globalPath, project, agentFile, tiers, entries) {
+  const out = [];
+  if (global !== null) {
+    const own2 = [...global.tiers.values()].filter((t) => t !== null).map((t) => t.model);
+    for (const [endpoint, parallel] of global.legacyEndpoints) out.push({ file: globalPath, endpoint, parallel, models: coveredBy(endpoint, own2) });
+    if (global.emptyEndpoints) out.push({ file: globalPath, endpoint: "", parallel: null, models: [], empty: true });
+  }
+  if (project !== null) {
+    const merged = new Set([...tiers.values()].map((t) => t.model));
+    for (const entry of entries.values()) for (const override of entry.overrides.values()) if (override.model !== void 0) merged.add(override.model);
+    for (const [endpoint, parallel] of project.legacyEndpoints) out.push({ file: agentFile, endpoint, parallel, models: coveredBy(endpoint, [...merged]) });
+    if (project.emptyEndpoints) out.push({ file: agentFile, endpoint: "", parallel: null, models: [], empty: true });
+  }
+  return out;
+}
+function coveredBy(endpoint, models) {
+  return [...new Set(models.filter((m) => modelEndpoint(m) === endpoint))];
+}
+function legacyEndpointsError(limits, globalPath) {
+  const file2 = limits[0].file;
+  const kind = file2 === globalPath ? "global file" : "agent file";
+  const own2 = limits.filter((l) => l.file === file2);
+  const lines = own2.map((l) => {
+    if (l.empty === true) return "  the map is empty, so there is no limit to keep: remove the key";
+    const was = l.parallel === null ? "no limit" : `limit ${l.parallel}`;
+    return l.models.length === 0 ? `  endpoint ${l.endpoint} (${was}): no model of this configuration uses it, so drop it` : `  endpoint ${l.endpoint} (${was}) covered ${l.models.join(", ")}: give each model its own limit under models.parallel`;
+  });
+  return new LoadError(
+    // The first sentence carries the file, the replacement and the repair command: a warning that cuts the message short still names the fix.
+    `the ${kind} holds "endpoints:", which "models.parallel" replaced, in ${file2}${RUN_INIT}, which repairs it and pre-fills the old values. A limit now belongs to one whole model, shared by every tier that names it:
+${lines.join("\n")}`
+  );
 }
 function fillBuiltInAgents(entries, host, starterAgents) {
   const missing = [GENERAL_AGENT, FALLBACK_AGENT].filter((name) => !entries.has(name));
@@ -27334,7 +27408,7 @@ function fillBuiltInAgents(entries, host, starterAgents) {
     throw new LoadError(`the child driver of the host "${host}" offers no starter tools, so the built-in ${missing.join(" and ")} agent cannot be filled`);
   }
   for (const name of missing) {
-    entries.set(name, { name, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, timeout: BUILT_IN_TIMEOUT, overrides: /* @__PURE__ */ new Map() });
+    entries.set(name, { name, starter: true, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, extensions: [], overrides: /* @__PURE__ */ new Map() });
   }
 }
 function parseLayer(text, file2, kind, options) {
@@ -27360,6 +27434,7 @@ function parseLayer(text, file2, kind, options) {
     throw new LoadError(`the project file holds a "hosts" key, but child host options are allowed in the global file only (a repo must not load code into your children): ${file2}`);
   }
   if (doc.enabled !== void 0 && typeof doc.enabled !== "boolean") throw new LoadError("enabled must be true or false");
+  if ("require_agent" in doc && typeof doc.require_agent !== "boolean") throw new LoadError("require_agent must be true or false");
   const agentsMap = doc.agents ?? {};
   if (!isRecord(agentsMap)) throw malformed('expected an "agents" map');
   const skillsMap = doc.skills ?? {};
@@ -27370,10 +27445,11 @@ function parseLayer(text, file2, kind, options) {
   const modelsMap = doc.models ?? {};
   if (global) {
     for (const key of Object.keys(modelsMap)) {
-      if (key !== "tiers") throw new LoadError(`the global file holds only ${GLOBAL_KEYS_TEXT}, not "models.${key}": ${file2}`);
+      if (key !== "tiers" && key !== "parallel") throw new LoadError(`the global file holds only ${GLOBAL_KEYS_TEXT}, not "models.${key}": ${file2}`);
     }
   }
   if (modelsMap.tiers !== void 0 && !(allowMissingStarter && modelsMap.tiers === null) && !isRecord(modelsMap.tiers)) throw malformed('"models.tiers" must be a map');
+  if (modelsMap.parallel !== void 0 && !isRecord(modelsMap.parallel)) throw malformed('"models.parallel" must be a map');
   const baseDir = path2.dirname(file2);
   const skillFolders = /* @__PURE__ */ new Map();
   for (const [name, value] of Object.entries(skillsMap)) {
@@ -27384,23 +27460,23 @@ function parseLayer(text, file2, kind, options) {
   }
   const removal = (what) => new LoadError(`${what}: a removal entry is only accepted in the agent file`);
   const limits = /* @__PURE__ */ new Map();
-  for (const [endpoint, entry] of Object.entries(endpointsMap)) {
+  for (const [model, entry] of Object.entries(modelsMap.parallel ?? {})) {
     if (entry === null) {
-      if (global) throw removal(`endpoint "${endpoint}"`);
-      limits.set(endpoint, null);
+      if (global) throw removal(`model "${model}"`);
+      limits.set(model, null);
       continue;
     }
-    if (global && isRecord(entry)) {
-      for (const key of Object.keys(entry)) {
-        if (key !== "parallel") throw new LoadError(`the global file holds only ${GLOBAL_KEYS_TEXT}, not "endpoints.${endpoint}.${key}": ${file2}`);
-      }
+    if (typeof entry !== "number" || !Number.isInteger(entry) || entry < 1) {
+      throw new LoadError(`model "${model}": parallel must be a positive whole number`);
     }
-    const parallel = isRecord(entry) ? entry.parallel : void 0;
-    if (typeof parallel !== "number" || !Number.isInteger(parallel) || parallel < 1) {
-      throw new LoadError(`endpoint "${endpoint}": parallel must be a positive whole number`);
-    }
-    limits.set(endpoint, parallel);
+    limits.set(model, entry);
   }
+  const legacyEndpoints = /* @__PURE__ */ new Map();
+  for (const [endpoint, entry] of Object.entries(endpointsMap)) {
+    const parallel = isRecord(entry) ? entry.parallel : void 0;
+    legacyEndpoints.set(endpoint, typeof parallel === "number" ? parallel : null);
+  }
+  const emptyEndpoints = "endpoints" in doc && legacyEndpoints.size === 0;
   const tiers = /* @__PURE__ */ new Map();
   for (const [name, raw] of Object.entries(modelsMap.tiers ?? {})) {
     if (raw === null) {
@@ -27412,8 +27488,11 @@ function parseLayer(text, file2, kind, options) {
   }
   return {
     enabled: doc.enabled !== false,
+    requireAgent: doc.require_agent === true,
     tiers,
     limits,
+    legacyEndpoints,
+    emptyEndpoints,
     routing: validateRouting(doc.routing),
     skillFolders,
     agents: agentsMap,
@@ -27444,6 +27523,22 @@ function checkField(label, key, value) {
 function agentLabel(name) {
   return name === GENERAL_AGENT || name === FALLBACK_AGENT ? name : `agent "${name}"`;
 }
+function validateExtensionNames(label, raw) {
+  if (raw === void 0) return [];
+  if (!Array.isArray(raw)) throw new LoadError(`${label}: extensions must be a list of extension names`);
+  const names = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || item === "") throw new LoadError(`${label}: extensions must hold only non-empty extension names`);
+    if (names.includes(item)) throw new LoadError(`${label}: extensions names "${item}" twice`);
+    names.push(item);
+  }
+  return names;
+}
+function validateWorkspace(label, raw) {
+  if (raw === void 0) return void 0;
+  if (!isWorkspace(raw)) throw new LoadError(`${label}: workspace must be shared or worktree`);
+  return raw;
+}
 function validateAgent(name, raw, skillFolders, tiers) {
   const label = agentLabel(name);
   const reserved = name === GENERAL_AGENT || name === FALLBACK_AGENT;
@@ -27462,12 +27557,11 @@ function validateAgent(name, raw, skillFolders, tiers) {
   if (!reserved && (raw.description === void 0 || raw.description === null || raw.description === "")) {
     throw new LoadError(`${label}: description is required`);
   }
-  if (raw.timeout === void 0 || raw.timeout === null) {
-    throw new LoadError(`${label}: timeout is required (seconds)`);
-  }
-  if (typeof raw.timeout !== "number" || !(raw.timeout > 0)) {
+  if (raw.timeout !== void 0 && (typeof raw.timeout !== "number" || !(raw.timeout > 0))) {
     throw new LoadError(`${label}: timeout must be a positive number of seconds`);
   }
+  const extensions = validateExtensionNames(label, raw.extensions);
+  const workspace = validateWorkspace(label, raw.workspace);
   const parsed = agentSchema.safeParse(raw);
   if (!parsed.success) {
     const issue2 = parsed.error.issues[0];
@@ -27507,7 +27601,9 @@ function validateAgent(name, raw, skillFolders, tiers) {
     ...def.description !== void 0 ? { description: def.description } : {},
     skills,
     tools: def.tools,
-    timeout: def.timeout,
+    extensions,
+    ...workspace !== void 0 ? { workspace } : {},
+    ...def.timeout !== void 0 ? { timeout: def.timeout } : {},
     ...def.tier !== void 0 ? { tier: def.tier } : {},
     overrides
   };
@@ -27551,6 +27647,9 @@ function routableTiers(projectRoot, supportedHosts) {
 function getRouting(projectRoot) {
   return lookup(projectRoot).routing;
 }
+function requiresAgent(projectRoot) {
+  return lookup(projectRoot).requireAgent;
+}
 
 // src/config/tier-words.ts
 var TIER_WORDS = [
@@ -27560,18 +27659,21 @@ var TIER_WORDS = [
 ];
 
 // src/routing/deny-lock.ts
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync as mkdirSync3, rmSync as rmSync2 } from "node:fs";
 import path3 from "node:path";
 var pause = new Int32Array(new SharedArrayBuffer(4));
 var helper = "require('node:fs').writeFileSync(process.argv[1], 'ready', { mode: 0o600 }); process.stdin.resume(); process.stdin.on('end', () => process.exit(0));";
+function lockProgram() {
+  return process.platform === "darwin" ? "lockf" : "flock";
+}
 function withDenyLock(dataDir2, sessionKey, action, wait = true) {
   const root = path3.join(dataDir2, "sessions", "deny-locks");
   mkdirSync3(root, { recursive: true, mode: 448 });
   const lock = path3.join(root, `${sessionKey}.lock`);
   const ready = path3.join(root, `${process.pid}-${randomUUID()}.ready`);
-  const program = process.platform === "darwin" ? "lockf" : "flock";
+  const program = lockProgram();
   const args = process.platform === "darwin" ? ["-k", "-t", wait ? "2" : "0", lock, process.execPath, "-e", helper, ready] : ["-w", wait ? "2" : "0", lock, process.execPath, "-e", helper, ready];
   const child = spawn(program, args, { detached: true, stdio: ["pipe", "ignore", "ignore"] });
   child.on("error", () => void 0);
@@ -27599,6 +27701,8 @@ function withDenyLock(dataDir2, sessionKey, action, wait = true) {
 
 // src/routing/routing.ts
 var DELEGATE_TOOL = "mcp__plugin_subzero_subzero__delegate";
+var AWAIT_TOOL = "mcp__plugin_subzero_subzero__await";
+var CONTINUE_TOOL = "mcp__plugin_subzero_subzero__continue";
 var PASSBACK_WORD = "passback";
 function aliasTier(model) {
   if (model === void 0) return "large";
@@ -27687,9 +27791,9 @@ function sweepDenyMemory(dataDir2, now, keep) {
     }
   }
 }
-function buildDenyReason(tier, prompt, taskMode = false) {
+function buildDenyReason(tier, prompt) {
   return [
-    taskMode === true ? `Send this subagent to subzero instead of the Agent tool: call ${DELEGATE_TOOL} with tier: "${tier}" and brief set to this Agent call's prompt unchanged.` : taskMode === null ? `Send this subagent to subzero instead of the Agent tool: call ${DELEGATE_TOOL} with tier: "${tier}" and brief set to this Agent call's prompt unchanged. If it returns a task id, collect it with the await tool.` : `Send this subagent to subzero instead of the Agent tool: call ${DELEGATE_TOOL} with tier: "${tier}", brief set to this Agent call's prompt unchanged, and wait: false, then collect it with the await tool.`,
+    `Send this subagent to subzero instead of the Agent tool: call ${DELEGATE_TOOL} with tier: "${tier}" and brief set to this Agent call's prompt unchanged, then collect it with the await tool.`,
     "This is a routing rule, not an error; do not call Agent again for this subagent and do not change its model.",
     `Only if ${DELEGATE_TOOL} is refused or returns a tool error and made no task, call Agent again with the prompt unchanged and a short description that begins with \`${PASSBACK_WORD}\`. Once a task id came back the work stays with subzero, even if its result fails.`,
     `brief:
@@ -27714,6 +27818,7 @@ function decideAgentSpawn(spawn2, ctx) {
     const prompt = spawn2.prompt;
     if (typeof prompt !== "string" || prompt === "" || ctx.sessionId.trim() === "") return ALLOW;
     if (!getRouting(ctx.projectRoot).hook) return ALLOW;
+    if (requiresAgent(ctx.projectRoot)) return ALLOW;
     const routable = new Set(wordTiers(routableTiers(ctx.projectRoot)).map((t) => t.tier));
     if (routable.size === 0) return ALLOW;
     const marker = matchingMarker(ctx);
@@ -27726,12 +27831,12 @@ function decideAgentSpawn(spawn2, ctx) {
       const hash2 = promptHash(prompt);
       const kept = rememberedTier(ctx.dataDir, ctx.sessionId, hash2);
       if (kept !== void 0 && isPassback(spawn2.description)) return ALLOW;
-      if (kept !== void 0 && routable.has(kept)) return { decision: "deny", tier: kept, reason: buildDenyReason(kept, prompt, marker.taskMode) };
+      if (kept !== void 0 && routable.has(kept)) return { decision: "deny", tier: kept, reason: buildDenyReason(kept, prompt) };
       if (!isGenericSpawn(spawn2, getRouting(ctx.projectRoot).genericAgents)) return ALLOW;
       const tier = aliasTier(spawn2.model);
       if (tier === void 0 || !routable.has(tier)) return ALLOW;
       remember(ctx.dataDir, ctx.sessionId, hash2, tier);
-      return { decision: "deny", tier, reason: buildDenyReason(tier, prompt, marker.taskMode) };
+      return { decision: "deny", tier, reason: buildDenyReason(tier, prompt) };
     }) ?? ALLOW;
   } catch {
     return ALLOW;
@@ -27744,11 +27849,17 @@ async function readStdin() {
   for await (const chunk of process.stdin) chunks.push(chunk);
   return Buffer.concat(chunks).toString("utf8");
 }
+var SUBZERO_TOOLS = /* @__PURE__ */ new Set([DELEGATE_TOOL, CONTINUE_TOOL, AWAIT_TOOL]);
 var output2 = "";
 try {
   const input2 = JSON.parse(await readStdin());
   const project = setting(process.env.CLAUDE_PROJECT_DIR);
-  if (typeof input2.session_id === "string" && project && typeof input2.tool_input === "object" && input2.tool_input !== null) {
+  if (typeof input2.tool_name === "string" && SUBZERO_TOOLS.has(input2.tool_name)) {
+    if (project && typeof input2.tool_use_id === "string" && input2.tool_use_id !== "") {
+      writeCallMarker(dataDir(process.env), realpathSync2(project), input2.tool_use_id, typeof input2.agent_id === "string" ? input2.agent_id : void 0);
+    }
+  } else if (typeof input2.tool_name === "string" && input2.tool_name !== "Agent" && input2.tool_name !== "Task") {
+  } else if (typeof input2.session_id === "string" && project && typeof input2.tool_input === "object" && input2.tool_input !== null) {
     const decision = decideAgentSpawn(input2.tool_input, {
       projectRoot: realpathSync2(project),
       dataDir: dataDir(process.env),
