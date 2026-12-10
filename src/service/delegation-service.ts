@@ -1205,7 +1205,8 @@ export class DelegationService {
       const { base, startCommit } = record.task.workspace;
       // The queue is local to this process, so another process can claim a turn while the Git calls run. This side writes the
       // marker and then reads the turns; a continuation claims its turn and then reads the marker, so one of the two sees the other.
-      store.markDiscarding(taskId);
+      // Only one discard holds the marker, so a discard that ends never clears the protection of one still running.
+      if (!store.markDiscarding(taskId)) return refuse(`task ${taskId} is already being discarded by another process`);
       try {
         const after = store.readTask(taskId);
         if (after === null || after.status === 'running' || after.turns.length !== record.turns.length) {

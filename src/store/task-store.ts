@@ -478,12 +478,40 @@ export class TaskStore implements TaskRecordWriter {
   /**
    * Say that this process is about to remove the worktree of a task. A discard writes it and then reads the turns; a
    * continuation claims its turn and then reads it, so each of the two sees the other and at least one backs off.
+   * Only one discard holds it: the marker is published whole and only if none exists, so a discard in another live
+   * process makes this call return false and a finished discard never clears the protection of one still running.
+   * The marker of a dead process, or a leftover of this one, is taken over.
    */
-  markDiscarding(taskId: string): void {
-    writeAtomic(this.discardingPath(taskId), { owner: this.owner, at: new Date().toISOString() });
+  markDiscarding(taskId: string): boolean {
+    const file = this.discardingPath(taskId);
+    const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ owner: this.owner, at: new Date().toISOString() }) + '\n', { mode: 0o600 });
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          linkSync(tmp, file);
+          return true;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        }
+        const held = readJson<{ owner: OwnerProcess; at: string }>(file);
+        if (held !== null && !this.isOwner(held.owner) && this.ownerAlive(held.owner) !== false) return false;
+        // Stale or our own leftover: remove it only if it is still the one that was read, then try once more.
+        if (readJson<{ at: string }>(file)?.at === held?.at) this.removeDiscarding(taskId);
+      }
+      return false;
+    } finally {
+      unlinkSync(tmp);
+    }
   }
 
+  /** Remove the marker, but only when this process wrote it. */
   clearDiscarding(taskId: string): void {
+    const held = readJson<{ owner: OwnerProcess }>(this.discardingPath(taskId));
+    if (held !== null && this.isOwner(held.owner)) this.removeDiscarding(taskId);
+  }
+
+  private removeDiscarding(taskId: string): void {
     try {
       unlinkSync(this.discardingPath(taskId));
     } catch (err) {

@@ -228,8 +228,9 @@ describe('DelegationService workspace', () => {
     const mark = svc.store.markDiscarding.bind(svc.store);
     // The other process claims the next turn between the first read of the discard and its marker.
     svc.store.markDiscarding = (id) => {
-      mark(id);
+      const held = mark(id);
       expect(elsewhere.claimTurn(id, 2, { message: 'from elsewhere', enqueuedAt: new Date().toISOString() })).toBe(true);
+      return held;
     };
     expect(await svc.discard({ taskId, force: true })).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/continued in another process/) });
     expect(existsSync(dir)).toBe(true);
@@ -265,6 +266,43 @@ describe('DelegationService workspace', () => {
     expect(svc.store.isDiscarding(taskId)).toBe(false);
     expect(await svc.continue({ taskId, message: 'more', parentSessionId: 'A' }, { wait: false })).toMatchObject({ kind: 'new_turn' });
     await svc.shutdown(50);
+  });
+
+  it('a discard held by another live process refuses a second one, and the first one finishing is the only way the marker clears', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const probe = { startTime: (pid: number) => (pid === process.pid ? 'now' : pid === 4242 ? 'other' : null) };
+    const svc = new DelegationService({
+      env: { SUBZERO_PROJECT_DIR: root },
+      warn: () => {},
+      kernel: kernelWithPort(port),
+      store: { probe, owner: { pid: process.pid, startTime: 'now' } },
+    });
+    const { taskId } = await settledBuilder(root, svc, started, 'work.txt');
+    const dir = path.join(root, '.agents', 'subzero', 'worktrees', taskId);
+    const first = new TaskStore(root, { warn: () => {}, probe, owner: { pid: 4242, startTime: 'other' } });
+    const second = new TaskStore(root, { warn: () => {}, probe, owner: { pid: process.pid, startTime: 'now' } });
+    expect(first.markDiscarding(taskId)).toBe(true);
+    // The second discard does not get the marker, and its end cannot clear the first one's.
+    expect(second.markDiscarding(taskId)).toBe(false);
+    second.clearDiscarding(taskId);
+    expect(second.isDiscarding(taskId)).toBe(true);
+    expect(await svc.discard({ taskId, force: true })).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/already being discarded/) });
+    expect(existsSync(dir)).toBe(true);
+    first.clearDiscarding(taskId);
+    expect(second.isDiscarding(taskId)).toBe(false);
+    expect(second.markDiscarding(taskId)).toBe(true);
+    second.clearDiscarding(taskId);
+  });
+
+  it('a stale marker of a dead process is taken over by the next discard', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const { taskId } = await settledBuilder(root, svc, started, 'work.txt');
+    new TaskStore(root, { warn: () => {}, owner: { pid: 999_999, startTime: 'then' } }).markDiscarding(taskId);
+    expect(await svc.discard({ taskId, force: true })).toMatchObject({ kind: 'discarded' });
+    expect(svc.store.isDiscarding(taskId)).toBe(false);
   });
 
   it('an attach of a worktree task whose directory is gone refuses and names the path', async () => {
