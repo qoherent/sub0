@@ -142,6 +142,32 @@ describe('DelegationService', () => {
       expect(replies.map((r) => r.kind)).toEqual(['abandoned', 'other_process', 'not_found']);
     });
 
+    it('a task that settles between the peek and the wait is returned, never reported idle', async () => {
+      const { port, started } = manualPort();
+      const svc = service(makeProject(), port);
+      const reply = await svc.delegate({ agent: 'free', briefText: 'one', parentSessionId: 'A' }, { wait: false });
+      if (reply.kind === 'result') throw new Error('expected live task');
+      await until(() => started.length === 1);
+      started[0]!.emit({ kind: 'prompt_sent' });
+      const registry = (svc as unknown as { registry: Map<string, { settledResult?: unknown }> }).registry;
+      const realCollect = svc.collect.bind(svc);
+      let peeked = false;
+      // The peek reads the task as running, and the task settles before the peek returns.
+      svc.collect = async (id, options) => {
+        const answer = await realCollect(id, options);
+        if (!peeked && options?.mark === false) {
+          peeked = true;
+          started[0]!.settle({ lastAssistantText: 'just done' });
+          await until(() => registry.get(id)?.settledResult !== undefined);
+        }
+        return answer;
+      };
+      const { replies, idle } = await svc.waitAny([reply.taskId]);
+      expect(peeked).toBe(true);
+      expect(idle).toBe(false);
+      expect(replies[0]).toMatchObject({ kind: 'result', result: { taskId: reply.taskId, summary: 'just done' } });
+    });
+
     it('lists a repeated id once', async () => {
       const { svc, started, ids } = await three();
       started[0]!.settle();
@@ -701,6 +727,31 @@ describe('DelegationService duplicate suppression', () => {
     started[1]!.settle();
     await until(() => svc.runningTurn(idOf(first)) === undefined);
     expect(idOf(await call(svc, { key: 'a4' }))).not.toBe(idOf(first));
+  });
+
+  it('a task a restarted service continued suppresses an identical unkeyed call while its new turn runs', async () => {
+    const root = makeProject();
+    const first = manualPort();
+    const before = service(root, first.port);
+    const made = await call(before);
+    first.started[0]!.emit({ kind: 'prompt_sent' });
+    first.started[0]!.settle();
+    await until(() => before.store.readTask(idOf(made))?.status === 'completed');
+    // A new service has no match data for the task: it loads the task from its record to continue it.
+    const second = manualPort({ steers: true, resume: true });
+    const after = service(root, second.port);
+    expect(await after.continue({ taskId: idOf(made), message: 'go on', parentSessionId: S }, { wait: false })).toMatchObject({ kind: 'new_turn' });
+    const same = await call(after);
+    expect(idOf(same)).toBe(idOf(made));
+    expect(noticeOf(same)).toContain('matched as an identical call');
+    expect(second.started).toHaveLength(1);
+    expect(storedIds(after)).toEqual([idOf(made)]);
+    // A different brief still starts its own task.
+    expect(idOf(await call(after, { briefText: 'something else' }))).not.toBe(idOf(made));
+    second.started[0]!.emit({ kind: 'prompt_sent' });
+    second.started[0]!.settle();
+    await until(() => after.runningTurn(idOf(made)) === undefined);
+    expect(idOf(await call(after))).not.toBe(idOf(made));
   });
 
   it('a queued task suppresses a matching call, and the reply is queued with its place', async () => {

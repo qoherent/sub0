@@ -248,6 +248,11 @@ export function renderBrief(delegation: Pick<Delegation, 'briefText' | 'files' |
   return brief;
 }
 
+/** What two delegations share when they ask for the same work: the agent, its model, the workspace kind, the base commit and the rendered brief. */
+function delegationIdentity(agent: Pick<AgentDefinition, 'name' | 'model'>, workspace: string, baseCommit: string | undefined, brief: string): string {
+  return JSON.stringify([agent.name, agent.model, workspace, baseCommit ?? null, brief]);
+}
+
 /** What a call that matched an active task is told: nothing started, which task answers, and how to replace it. */
 function duplicateNotice(task: Task, key: string | undefined): string {
   const state = task.startedAt === null ? 'queued' : 'running';
@@ -543,7 +548,7 @@ export class DelegationService {
     const workspace = base !== undefined ? 'worktree' : ownWorkspace;
     const brief = renderBrief(delegation, base);
     // From the lookup to the record below nothing is awaited, so two calls made together cannot both miss.
-    const identity = JSON.stringify([agent.name, agent.model, workspace, base?.commit ?? null, brief]);
+    const identity = delegationIdentity(agent, workspace, base?.commit, brief);
     const existing = this.activeMatch(delegation, identity);
     if (existing !== undefined) {
       // A suppressed call owns nothing: no abort listener, no event or state hook, no queue admission, no onTask.
@@ -766,6 +771,16 @@ export class DelegationService {
     return best?.task;
   }
 
+  /**
+   * Give a task adopted from its record the unkeyed identity its delegation had, so an identical delegation matches it
+   * while it runs. The key of the old delegation is not recorded and stays unavailable.
+   */
+  private rememberIdentity(task: Task, spec: TaskJson): void {
+    if (this.matchData.has(task)) return;
+    const identity = delegationIdentity(spec.agent, spec.workspace?.kind ?? 'shared', spec.workspace?.base?.commit, spec.brief);
+    this.matchData.set(task, { identity, order: this.startedCount++ });
+  }
+
   /** The reply of a live task that has no result: its start time, or its place in line while Pending. */
   private liveReply(task: Task): { kind: 'started'; taskId: string; startedAt: string } | ({ kind: 'queued' } & QueuedStatus) {
     // A turn with no start time has not been released, so it is still in line.
@@ -849,6 +864,8 @@ export class DelegationService {
       }
       task = core.load(taskId, port, this.childHostOptionsSource(record.task.agent.host)) ?? undefined;
       if (task === undefined) return refuse('its task record could not be loaded');
+      // A task loaded from its record has no match data, so an identical unkeyed delegation would start a second child while it runs.
+      this.rememberIdentity(task, record.task);
     }
 
     // Steering and holding use the frozen record; only a turn that opens needs the configuration, and the
@@ -1009,10 +1026,12 @@ export class DelegationService {
     const ids = [...new Set(taskIds)];
     const peeks = await Promise.all(ids.map((id) => this.collect(id, { onlyNew: true, mark: false })));
     const fresh = peeks.some((reply) => reply.kind === 'result' || reply.kind === 'results');
+    // A task the peek read as live stays in the wait set even if it has settled since: its result promise is already
+    // resolved, so the wait returns at once and the read below finds the result, never an idle reply.
     const live = ids.flatMap((id, i) => {
       const kind = peeks[i]!.kind;
       const task = this.registry.get(id);
-      return (kind === 'running' || kind === 'queued') && task !== undefined && task.settledResult === undefined ? [task] : [];
+      return (kind === 'running' || kind === 'queued') && task !== undefined ? [task] : [];
     });
     if (!fresh && live.length === 0) return { replies: peeks, idle: true };
     if (!fresh) await Promise.race([...live.map((task) => task.result), untilPromise(options.until)]);
