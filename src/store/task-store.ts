@@ -469,6 +469,34 @@ export class TaskStore implements TaskRecordWriter {
     writeAtomic(file, { ...task, workspace });
   }
 
+  // ---- discard marker ------------------------------------------------------
+
+  private discardingPath(taskId: string): string {
+    return path.join(this.taskDir(taskId), 'discarding.json');
+  }
+
+  /**
+   * Say that this process is about to remove the worktree of a task. A discard writes it and then reads the turns; a
+   * continuation claims its turn and then reads it, so each of the two sees the other and at least one backs off.
+   */
+  markDiscarding(taskId: string): void {
+    writeAtomic(this.discardingPath(taskId), { owner: this.owner, at: new Date().toISOString() });
+  }
+
+  clearDiscarding(taskId: string): void {
+    try {
+      unlinkSync(this.discardingPath(taskId));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+
+  /** True while a process that is not known to be dead holds the marker; the marker of a dead process is stale. */
+  isDiscarding(taskId: string): boolean {
+    const marker = readJson<{ owner: OwnerProcess }>(this.discardingPath(taskId));
+    return marker !== null && this.ownerAlive(marker.owner) !== false;
+  }
+
   appendEvent(taskId: string, event: DomainEvent, turn?: number): void {
     const line = JSON.stringify({ ts: new Date().toISOString(), ...event, ...(turn !== undefined && !('turn' in event) ? { turn } : {}) }) + '\n';
     appendFileSync(path.join(this.taskDir(taskId), 'events.jsonl'), line, { mode: 0o600 });

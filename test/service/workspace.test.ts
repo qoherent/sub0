@@ -218,6 +218,55 @@ describe('DelegationService workspace', () => {
     await svc.shutdown(50);
   });
 
+  it('a discard that finds another process claimed a turn after its first read removes nothing and clears its marker', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const { taskId } = await settledBuilder(root, svc, started, 'work.txt');
+    const dir = path.join(root, '.agents', 'subzero', 'worktrees', taskId);
+    const elsewhere = new TaskStore(root, { warn: () => {}, owner: { pid: 4242, startTime: 'other' } });
+    const mark = svc.store.markDiscarding.bind(svc.store);
+    // The other process claims the next turn between the first read of the discard and its marker.
+    svc.store.markDiscarding = (id) => {
+      mark(id);
+      expect(elsewhere.claimTurn(id, 2, { message: 'from elsewhere', enqueuedAt: new Date().toISOString() })).toBe(true);
+    };
+    expect(await svc.discard({ taskId, force: true })).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/continued in another process/) });
+    expect(existsSync(dir)).toBe(true);
+    expect(git(root, 'branch', '--list', `subzero/${taskId}`)).not.toBe('');
+    expect(svc.store.isDiscarding(taskId)).toBe(false);
+    expect(svc.store.readTask(taskId)!.task!.workspace?.discarded).toBeUndefined();
+  });
+
+  it('a continuation that claims its turn while another process discards cancels it and starts no child', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const { taskId } = await settledBuilder(root, svc, started, 'work.txt');
+    const dir = path.join(root, '.agents', 'subzero', 'worktrees', taskId);
+    // Another live process is in the middle of a discard: its marker is written and its Git calls have not finished.
+    svc.store.markDiscarding(taskId);
+    const refused = await svc.continue({ taskId, message: 'more', parentSessionId: 'A' }, { wait: false });
+    expect(refused).toMatchObject({ kind: 'not_delivered', reason: expect.stringMatching(/being discarded in another process/) });
+    expect(started).toHaveLength(1);
+    expect(existsSync(dir)).toBe(true);
+    // Its turn was claimed, then cancelled, so the record holds no turn that is still running.
+    expect(svc.store.readTask(taskId)!.status).not.toBe('running');
+    svc.store.clearDiscarding(taskId);
+    await svc.shutdown(50);
+  });
+
+  it('a marker of a dead process is stale and keeps no continuation out', async () => {
+    const root = gitProject();
+    const { port, started } = manualPort({ resume: true });
+    const svc = service(root, port);
+    const { taskId } = await settledBuilder(root, svc, started, 'work.txt');
+    new TaskStore(root, { warn: () => {}, owner: { pid: 999_999, startTime: 'then' } }).markDiscarding(taskId);
+    expect(svc.store.isDiscarding(taskId)).toBe(false);
+    expect(await svc.continue({ taskId, message: 'more', parentSessionId: 'A' }, { wait: false })).toMatchObject({ kind: 'new_turn' });
+    await svc.shutdown(50);
+  });
+
   it('an attach of a worktree task whose directory is gone refuses and names the path', async () => {
     const root = gitProject();
     const { port, started } = manualPort({ resume: true });

@@ -889,6 +889,13 @@ export class DelegationService {
       await reply.turn!.cancel();
       return refuse('the conversation was cancelled while the message was being delivered');
     }
+    // The turn is claimed in the record, so a discard in another process either sees it and backs off, or its marker or its
+    // discarded record is seen here (read in that order): the new child must not start in a worktree that is going away.
+    if (reply.outcome === 'new_turn' && (store.isDiscarding(taskId) || store.readTaskJson(taskId)?.workspace?.discarded === true)) {
+      this.track(task, reply.turn!, parentSessionId);
+      await reply.turn!.cancel();
+      return refuse('its worktree is being discarded in another process, so the task takes no more turns', this.undeliveredStatus(store.readTask(taskId) ?? record));
+    }
     if (reply.taken === true && !retried) {
       // Another process claimed the turn first: read the record again and decide afresh.
       this.registry.delete(taskId);
@@ -1179,7 +1186,8 @@ export class DelegationService {
   /**
    * Remove the worktree and branch of a settled worktree task. A running task, a task of another conversation
    * and, without force, unmerged commits or uncommitted changes are refused. It runs on the queue of its task,
-   * so it never overlaps a continuation.
+   * so it never overlaps a continuation of this process; a continuation of another process is kept out by a marker
+   * in the store, and a discard that sees such a continuation removes nothing.
    */
   async discard(request: Discard): Promise<DiscardReply> {
     const { taskId, parentSessionId } = request;
@@ -1195,17 +1203,29 @@ export class DelegationService {
         return refuse(`task ${taskId} is still running (queued, or running in this or another process); wait for it to end, or cancel it, first`);
       }
       const { base, startCommit } = record.task.workspace;
-      const report = await worktrees.discard(taskId, {
-        ...(request.force === true ? { force: true } : {}),
-        // Only a task with a base gets the split counts, so a task cut from HEAD keeps its text when the root moves.
-        ...(base !== undefined && startCommit !== undefined ? { startCommit } : {}),
-      });
-      if (!report.ok) return refuse(report.refused ?? report.steps.join('; '));
-      const discarded: WorkspaceRecord = { kind: 'worktree', discarded: true };
-      const live = this.registry.get(taskId);
-      if (live !== undefined) live.recordWorkspace(discarded);
-      else store.writeWorkspace(taskId, discarded);
-      return { kind: 'discarded', taskId, steps: report.steps };
+      // The queue is local to this process, so another process can claim a turn while the Git calls run. This side writes the
+      // marker and then reads the turns; a continuation claims its turn and then reads the marker, so one of the two sees the other.
+      store.markDiscarding(taskId);
+      try {
+        const after = store.readTask(taskId);
+        if (after === null || after.status === 'running' || after.turns.length !== record.turns.length) {
+          return refuse(`task ${taskId} was continued in another process while it was being discarded; nothing was removed, so try again when it has ended`);
+        }
+        const report = await worktrees.discard(taskId, {
+          ...(request.force === true ? { force: true } : {}),
+          // Only a task with a base gets the split counts, so a task cut from HEAD keeps its text when the root moves.
+          ...(base !== undefined && startCommit !== undefined ? { startCommit } : {}),
+        });
+        if (!report.ok) return refuse(report.refused ?? report.steps.join('; '));
+        const discarded: WorkspaceRecord = { kind: 'worktree', discarded: true };
+        const live = this.registry.get(taskId);
+        if (live !== undefined) live.recordWorkspace(discarded);
+        else store.writeWorkspace(taskId, discarded);
+        return { kind: 'discarded', taskId, steps: report.steps };
+      } finally {
+        // The discarded record is written first, so a continuation that reads the marker and then the record always sees one of them.
+        store.clearDiscarding(taskId);
+      }
     });
   }
 
