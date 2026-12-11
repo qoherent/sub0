@@ -1,6 +1,6 @@
 {
   "name": "subzero",
-  "version": "0.2.0-preview.1",
+  "version": "0.2.0-preview.2",
   "private": true,
   "description": "Delegate a skill's work from Claude Code to an isolated pi child.",
   "type": "module",

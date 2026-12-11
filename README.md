@@ -18,7 +18,7 @@ The live checks on both parents are still pending. A *parent host* is where you
 work (Claude Code or pi); a *child host* is what subzero starts (pi today).
 See [docs/design.md](docs/design.md) §5.5.
 
-This is an experimental preview, version 0.2.0-preview.1. It makes no
+This is an experimental preview, version 0.2.0-preview.2. It makes no
 compatibility promise, and what it does may change between previews. Know these
 limits before you use it:
 

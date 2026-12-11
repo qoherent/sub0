@@ -3,7 +3,7 @@
 subzero reads one file per project, `.agents/subzero.yaml`, and can read a
 global file, `~/.agents/subzero.yaml`, under it. The files say which models the
 children run on, which agents you can ask for by name, and how routing behaves.
-This page is the full reference for both, for version `0.2.0-preview.1`. Changes since `0.1.0-preview.1` (parallel
+This page is the full reference for both, for version `0.2.0-preview.2`. Changes since `0.1.0-preview.1` (parallel
 limits per model, `continue`) are marked as they come. The
 README has the short path: install, then run `/subzero:init` in Claude Code or
 `/subzero init` in pi. You do not have to write either file by hand; see

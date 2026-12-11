@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-preview.2
+
+- `waitAny` no longer reports a false idle reply when a task settles between its first read and its wait; the result is returned.
+- A task continued after a restart now matches an identical unkeyed delegation while it runs, so the call returns that task instead of starting a second child.
+- A discard and a continuation in different processes can no longer overlap: a discard marks the task in the store and removes nothing if another process claimed a turn, and a continuation cancels its new turn when it finds the mark. Only one discard holds the mark at a time.
+
 ## 0.2.0-preview.1
 
 - Safer task controls and worktree cleanup: malformed cancellation arguments
