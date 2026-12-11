@@ -1,12 +1,14 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runCli } from '../../src/cli/cli.js';
 import { getAgent } from '../../src/config/agent-config.js';
 import { unavailableUsage } from '../../src/core/types.js';
 import { Kernel } from '../../src/kernel/kernel.js';
+import { DelegationService } from '../../src/service/delegation-service.js';
 import { TaskStore } from '../../src/store/task-store.js';
-import { DEFAULT_YAML, FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, makeProject, piKernel, tempDir } from '../helpers.js';
+import { commitAll, git } from '../workspace/helpers.js';
+import { DEFAULT_YAML, FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, makeProject, manualPort, piKernel, tempDir, until } from '../helpers.js';
 
 function cli(root: string, scenario: Record<string, unknown> = {}) {
   const fake = fakePiEnv(scenario);
@@ -69,6 +71,18 @@ describe('Cli', () => {
     expect(out[0]).toMatch(/^task: sz-[a-z2-7]{6} · general · status: completed/);
     const taskId = /sz-[a-z2-7]{6}/.exec(out[0]!)![0];
     expect(JSON.parse(readFileSync(path.join(root, '.agents', 'subzero', 'tasks', taskId, 'task.json'), 'utf8')).brief).toBe('helper');
+  });
+
+  it('covers AE5: under require_agent a run with no --agent is refused with the named agents and makes no task, and a named agent runs', async () => {
+    const root = makeProject(`require_agent: true\n${DEFAULT_YAML}`);
+    const { run, out, err } = cli(root);
+    expect(await run('run', 'go')).not.toBe(0);
+    expect(await run('run', '--agent', 'general', 'go')).toBe(0);
+    expect(err.join('\n')).toMatch(/requires a named agent; pass agent as one of: general, fallback, helper/);
+    expect(await run('run', '--agent', 'buidler', 'go')).not.toBe(0);
+    expect(err.join('\n')).toMatch(/agent "buidler" is not an agent this project defines/);
+    expect(await run('run', '--agent', 'helper', 'go')).toBe(0);
+    expect(out.filter((line) => line.startsWith('task:'))).toHaveLength(2);
   });
 
   it('runs general at the default tier with the host, model and thinking of that tier', async () => {
@@ -146,6 +160,46 @@ describe('Cli', () => {
     expect(out[0]).not.toMatch(/--mode rpc|--session /);
   });
 
+  it('prints the environment assignments of the task before the attach command, so whoever attaches acts as that agent', async () => {
+    const root = makeProject();
+    const { run, out } = cli(root);
+    await run('run', '--agent', 'helper', 'x');
+    const taskId = /sz-[a-z2-7]{6}/.exec(out[0]!)![0];
+    out.length = 0;
+    expect(await run('attach', taskId)).toBe(0);
+    expect(out[0]).toMatch(new RegExp(`^PI_OFFLINE=1 PI_TELEMETRY=0 SUBZERO_AGENT_NAME=helper SUBZERO_TASK_ID=${taskId} SUBZERO_PROJECT_ROOT=\\S+ `));
+  });
+
+  it('starts an interactive attach with the identity of the task and the child variables in its environment', async () => {
+    const root = makeProject();
+    const store = new TaskStore(root);
+    const dir = tempDir();
+    const dump = path.join(dir, 'env.json');
+    const script = path.join(dir, 'dump.mjs');
+    writeFileSync(script, `import { writeFileSync } from 'node:fs';
+writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NAME, t: process.env.SUBZERO_TASK_ID, r: process.env.SUBZERO_PROJECT_ROOT, o: process.env.PI_OFFLINE, p: process.env.PI_TELEMETRY }));
+`);
+    const agent = { ...getAgent(root, 'helper'), name: 'helper:large', entryName: 'helper' };
+    store.createTaskRecord({ taskId: 'sz-attach', agent, brief: 'b', createdAt: new Date().toISOString() });
+    store.writeLaunchSpec('sz-attach', { command: [process.execPath, script, '--mode', 'rpc'], cwd: root, envNames: [], version: '1', skillFolders: [], thinkingLevel: 'high' });
+    store.writeResult('sz-attach', { taskId: 'sz-attach', agent: 'helper', status: 'completed' });
+    process.env.DUMP = dump;
+    process.env.SUBZERO_AGENT_NAME = 'builder';
+    try {
+      const code = await runCli(['attach', 'sz-attach'], { out: () => {}, err: () => {} }, {
+        env: { SUBZERO_PROJECT_DIR: root },
+        warn: () => {},
+        interactive: true,
+        kernel: piKernel({ piCommand: FAKE_PI_COMMAND, env: fakePiEnv().env, piAgentDir: tempDir() }).kernel,
+      });
+      expect(code).toBe(0);
+    } finally {
+      delete process.env.DUMP;
+      delete process.env.SUBZERO_AGENT_NAME;
+    }
+    expect(JSON.parse(readFileSync(dump, 'utf8'))).toEqual({ a: 'helper', t: 'sz-attach', r: root, o: '1', p: '0' });
+  });
+
   it('refuses attach while the task is running, and when no launch spec was recorded', async () => {
     const root = makeProject();
     const store = new TaskStore(root);
@@ -192,8 +246,10 @@ describe('Cli', () => {
       const { run, out } = cli(root);
       expect(await run('init', 'r9700/Qwen3.8')).toBe(0);
       expect(out.join('\n')).toMatch(/added.*medium.*general.*fallback/s);
-      expect(getAgent(root, 'general')).toMatchObject({ host: 'pi', model: 'r9700/Qwen3.8', thinking: 'medium', timeout: 1200, tools: FULL, skills: [] });
-      expect(getAgent(root, 'fallback')).toMatchObject({ tools: READ_ONLY, timeout: 1200 });
+      expect(getAgent(root, 'general')).toMatchObject({ host: 'pi', model: 'r9700/Qwen3.8', thinking: 'medium', tools: FULL, skills: [] });
+      expect(getAgent(root, 'fallback')).toMatchObject({ tools: READ_ONLY });
+      expect(getAgent(root, 'general').timeout).toBeUndefined();
+      expect(getAgent(root, 'fallback').timeout).toBeUndefined();
     });
 
     it('takes --timeout, --thinking and --host', async () => {
@@ -244,11 +300,11 @@ describe('Cli', () => {
 
     it('prints the load error, exits non-zero and writes nothing when the file does not load', async () => {
       const text = `models:\n  tiers:\n    medium: { host: pi, model: a/b, thinking: low }\nagents:\n  a:\n    description: d\n    tools: [read]\n`;
-      const root = makeProject(text);
+      const root = makeProject(text + '    timeout: 0\n');
       const { run, err } = cli(root);
       expect(await run('init', 'm/x')).toBe(1);
       expect(err.join('\n')).toMatch(/agent "a": timeout/);
-      expect(readFileSync(agentFile(root), 'utf8')).toBe(text);
+      expect(readFileSync(agentFile(root), 'utf8')).toBe(text + '    timeout: 0\n');
     });
 
     it('prints exactly what it added for a model alone (AE1)', async () => {
@@ -444,5 +500,81 @@ describe('Cli', () => {
       expect(await run('show', 'sz-settle')).toBe(1);
       expect(err.at(-1)).toMatch(/"pi".*supported hosts: \(none\)/);
     });
+  });
+});
+
+describe('Cli worktrees', () => {
+  const YAML =
+    DEFAULT_YAML +
+    `  builder:
+    description: Builds in a worktree of its own
+    tools: [read, write]
+    timeout: 30
+    workspace: worktree
+`;
+
+  /** A git project root with one commit, and a worktree task of the builder agent settled on a manual port. */
+  async function builtTask(options: { directory?: boolean } = {}) {
+    const root = makeProject(YAML);
+    commitAll(root);
+    const { port, started } = manualPort();
+    const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, warn: () => {}, kernel: kernelWithPort(port) });
+    const reply = await service.delegate({ agent: 'builder', briefText: 'build', parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected a live task');
+    await until(() => started.length === 1);
+    const run = started[0]!;
+    const working = run.request.workingDirectory!;
+    run.emit({ kind: 'run_started', launchSpec: { command: ['pi', '--mode', 'rpc', '--session-id', reply.taskId], cwd: working, envNames: [], version: '1', skillFolders: [], thinkingLevel: 'low' } });
+    run.emit({ kind: 'prompt_sent' });
+    writeFileSync(path.join(working, 'out.txt'), 'built\n');
+    run.settle();
+    await service.waitFor(reply.taskId, 5000);
+    if (options.directory === false) rmSync(path.join(root, '.agents', 'subzero', 'worktrees', reply.taskId), { recursive: true, force: true });
+    return { root, taskId: reply.taskId, working };
+  }
+
+  it('prints the workspace of a worktree task that changed nothing, and lists discard in the usage', async () => {
+    const root = makeProject(YAML);
+    commitAll(root);
+    const { run, out, err } = cli(root);
+    expect(await run('run', '--agent', 'builder', 'go')).toBe(0);
+    expect(out.join('\n')).toContain('workspace: nothing changed, so the worktree and its branch were removed');
+    expect(await run('nonsense')).toBe(2);
+    expect(err.join('\n')).toMatch(/subzero discard <task id> \[--force\]/);
+  });
+
+  it('AE7: subzero discard refuses unmerged commits and names them, and --force removes the worktree and branch', async () => {
+    const { root, taskId, working } = await builtTask();
+    const { run, out, err } = cli(root);
+    expect(await run('discard', taskId)).toBe(1);
+    expect(err.join('\n')).toMatch(/1 commit.*force/);
+    expect(existsSync(working)).toBe(true);
+    expect(await run('discard', taskId, '--force')).toBe(0);
+    expect(out.join('\n')).toMatch(/discarded/);
+    expect(existsSync(working)).toBe(false);
+    expect(git(root, 'branch', '--list', `subzero/${taskId}`)).toBe('');
+  });
+
+  it('subzero discard of a merged branch needs no force, reaches a task of any conversation, and rejects an unknown id', async () => {
+    const { root, taskId } = await builtTask();
+    git(root, 'merge', '-q', '--ff-only', `subzero/${taskId}`);
+    const { run, err } = cli(root);
+    expect(await run('discard', taskId)).toBe(0);
+    expect(await run('discard', 'sz-nosuch')).toBe(1);
+    expect(err.join('\n')).toMatch(/no such task/);
+    expect(await run('discard')).toBe(2);
+  });
+
+  it('AE12: subzero attach for a worktree task whose directory is gone fails naming the path, and otherwise runs in the worktree with the shared root', async () => {
+    const gone = await builtTask({ directory: false });
+    const lost = cli(gone.root);
+    expect(await lost.run('attach', gone.taskId)).toBe(1);
+    expect(lost.err.join('\n')).toContain(gone.working);
+
+    const { root, taskId, working } = await builtTask();
+    const { run, out } = cli(root);
+    expect(await run('attach', taskId)).toBe(0);
+    expect(out.join('\n')).toContain(`SUBZERO_PROJECT_ROOT=${root}`);
+    expect(out.join('\n')).not.toContain(`SUBZERO_PROJECT_ROOT=${working}`);
   });
 });

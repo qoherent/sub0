@@ -2,7 +2,7 @@
 //
 // The host-neutral shapes of a task. Nothing here names pi: a child driver fills
 // them in through the child port.
-import type { AgentDefinition, ThinkingLevel } from '../config/agent-config.js';
+import type { AgentDefinition, ThinkingLevel, Workspace } from '../config/agent-config.js';
 
 export type ChildRunState = 'Pending' | 'Starting' | 'Live' | 'Settled' | 'Failed' | 'Cancelled';
 export const ENDED_STATES: ReadonlySet<ChildRunState> = new Set(['Settled', 'Failed', 'Cancelled']);
@@ -89,6 +89,50 @@ export type DomainEvent =
 
 export type DomainEventKind = DomainEvent['kind'];
 
+/** What a worktree task reports in its result: where its work is, and what the workspace did with it. */
+export interface WorkspaceFacts {
+  kind: 'worktree';
+  path: string;
+  branch: string;
+  /** The commit the branch was cut from. */
+  startCommit: string;
+  /** The base the branch was cut from, as a ref (the task branch, or the short name git reports), when the task has one. */
+  base?: string;
+  /** The tip of the task branch, when something changed and the worktree was still on that branch. */
+  commit?: string;
+  /** The branch tip is not the start commit, or the tree held uncommitted changes. */
+  changed?: boolean;
+  /** The project root held uncommitted changes when the child started, which the child did not see. */
+  dirtyRoot?: boolean;
+  /** The worktree and its branch were removed because nothing changed. */
+  removed?: boolean;
+  /** Why nothing was committed, or why the commit failed. */
+  note?: string;
+}
+
+/** Where a worktree task starts: the ref to show, and the commit it resolved to when the task was made. */
+export interface WorkspaceBase {
+  ref: string;
+  commit: string;
+}
+
+/** Short text values a caller attached to a task; kept in its task record and never given to a child. */
+export type TaskMeta = Readonly<Record<string, string>>;
+
+/** The workspace of a task as its task record keeps it: its kind, and for a worktree where it is. */
+export interface WorkspaceRecord {
+  kind: Workspace;
+  path?: string;
+  branch?: string;
+  startCommit?: string;
+  /** Where the task was told to start: a ref to show and the commit it resolved to when the task was made. Kept through every turn. */
+  base?: WorkspaceBase;
+  /** The worktree and branch were removed because nothing changed; the next turn cuts a fresh one. */
+  removed?: true;
+  /** The worktree and branch were discarded on request; the task takes no more turns. */
+  discarded?: true;
+}
+
 /** The one answer a task returns. The task id always comes first. */
 export interface Result {
   taskId: string;
@@ -103,6 +147,8 @@ export interface Result {
   durationMs?: number;
   /** How many held follow-up messages never reached the child, because its run ended before its prompt. */
   heldNotDelivered?: number;
+  /** Where the work of a worktree task is, and what became of it. */
+  workspace?: WorkspaceFacts;
 }
 
 /** What a child driver reports when a child run ends. */
@@ -125,6 +171,13 @@ export interface ChildOutcome {
 export type ChildHostOptions = Readonly<Record<string, unknown>>;
 
 /**
+ * Where a task gets the child host options of each child run it starts. It is asked at each run start, for a first,
+ * a queued, a continued and an opened turn alike, so a change of the global file reaches the next run. It throws
+ * the load error when the global file does not load, and that fails the run.
+ */
+export type ChildHostOptionsSource = () => ChildHostOptions;
+
+/**
  * What a child driver receives on each start. It resolves none of these itself
  * and reads no task record.
  */
@@ -133,12 +186,42 @@ export interface ChildRunRequest {
   agent: AgentDefinition;
   brief: string;
   projectRoot: string;
+  /** Where the child works when that is not the project root: the working directory of its worktree. */
+  workingDirectory?: string;
   /** Where TaskStore keeps child sessions. */
   sessionsFolder: string;
   /** Where the driver keeps its own files of the task, beside the task record. */
   driverFilesFolder: string;
   /** The global file's options for this child host, as its driver reads them. Absent means none. */
   childHostOptions?: ChildHostOptions;
+}
+
+/** What the workspace port made ready for one child run of a worktree task. */
+export interface PreparedWorkspace {
+  workingDirectory: string;
+  path: string;
+  branch: string;
+  startCommit: string;
+  dirtyRoot: boolean;
+}
+
+/** What the workspace port found and did when a child run of a worktree task ended. */
+export interface CapturedWorkspace {
+  commit?: string;
+  changed: boolean;
+  removed: boolean;
+  note?: string;
+}
+
+/**
+ * The workspace port: how a worktree task gets its working directory and its result recorded. TaskCore holds it
+ * like the child port and reads into neither.
+ */
+export interface WorkspacePort {
+  /** Make the workspace ready before a child run; aborting the signal stops it and removes what it made. */
+  prepare(taskId: string, options: { startCommit?: string; base?: string; signal?: AbortSignal }): Promise<PreparedWorkspace>;
+  /** Record the work of the child run that ended. */
+  capture(taskId: string, startCommit: string): Promise<CapturedWorkspace>;
 }
 
 /** What a live run answers a steering message: it took it, had settled already, or is being stopped. */
@@ -181,8 +264,22 @@ export interface ChildPort {
   steers?: boolean;
 }
 
+/** What reopens a child session in a terminal: the command, and the environment assignments the child program needs there. */
+export interface AttachInvocation {
+  command: string[];
+  env: Record<string, string>;
+}
+
+/** The task an attach acts as: its id, its frozen agent definition and the project root it belongs to. */
+export interface AttachTask {
+  taskId: string;
+  agent: AgentDefinition;
+  /** The shared project root, which is not the working directory of a worktree task. */
+  projectRoot: string;
+}
+
 /** Builds the command that reopens a child session in its program's terminal interface. */
-export type AttachCommand = (spec: LaunchSpec) => string[];
+export type AttachCommand = (spec: LaunchSpec, task: AttachTask) => AttachInvocation;
 
 /** Writes a child session as a document a person can read; rejects with the reason. */
 export type SessionExport = (sessionFile: string, outputFile: string) => Promise<void>;

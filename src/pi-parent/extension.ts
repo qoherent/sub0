@@ -2,13 +2,18 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
-import { configuredTierNames } from '../config/agent-config.js';
+import { configuredTierNames, describedAgents, requiresAgent } from '../config/agent-config.js';
+import { AGENT_PARAM_DESCRIPTION, agentListText, DEFAULT_AGENT_SENTENCE } from '../config/agent-list.js';
 import { TIER_WORDS } from '../config/tier-words.js';
+import { isTaskId } from '../core/ids.js';
+import type { Result } from '../core/types.js';
 import type { Kernel } from '../kernel/kernel.js';
-import type { DelegationService, TaskListing } from '../service/delegation-service.js';
-import { describeContinueReply, describeTaskReply, listingStatus, pendingOf, withNotice } from '../service/status-text.js';
+import type { CollectReply, DelegationService, TaskListing } from '../service/delegation-service.js';
+import { parsePriority } from '../service/priority.js';
+import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, listingStatus, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
+import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
 import { clashWarning, SessionWidget } from './ui.js';
 
@@ -19,18 +24,44 @@ const describe = (reply: Parameters<typeof describeTaskReply>[0]) =>
   withNotice(describeTaskReply(reply, undefined, names), 'notice' in reply ? reply.notice : undefined);
 const formatSessionListing = (tasks: TaskListing[]) =>
   tasks.length ? tasks.map((task) => `${task.taskId} · ${task.agent} · ${listingStatus(task)}`).join('\n') : 'no tasks';
-const USAGE = `Usage: /subzero [attach <id> | cancel [id] | ${INIT_SYNTAX}]`;
+const AWAIT_DESCRIPTION =
+  'Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends, so do not await them again. A message the user types ends either wait and the children keep running.';
+const WAIT_FOR_DESCRIPTION = 'all (the default): wait until every named task has a result. any: return as soon as one named task has a result that was not collected before.';
+const IDLE_ANY_NOTE = 'note: no named task can produce a new result (each one was collected, belongs to another process or was abandoned), so this call did not wait';
+const hasResult = (reply: CollectReply) => reply.kind === 'result' || reply.kind === 'results';
+/** The first line of an `any` reply: how many named tasks have a result, and what becomes of the rest. */
+function anyHeadline(replies: CollectReply[]): string {
+  const have = replies.filter(hasResult).length;
+  const running = replies.filter((reply) => !hasResult(reply) && pendingOf(reply) !== undefined).length;
+  const rest = replies.length - have - running;
+  return `any: ${have} of ${replies.length} named tasks have a result`
+    + (running > 0 ? `; ${running} still running and will report by completion notice, so do not await them again` : '')
+    + (rest > 0 ? `; ${rest} cannot be waited on here (see their status lines)` : '');
+}
+const DISCARD_USAGE = 'Usage: /subzero discard <id> [--force]';
+const USAGE = `Usage: /subzero [attach <id> | cancel [id] | discard <id> [--force] | ${INIT_SYNTAX}]`;
 const CONTINUE_HINT = 'When the user gives information that a running or finished task needs, subzero_continue sends that task a follow-up message, written self-contained like a brief.';
-const BASE_DESCRIPTION = `Delegate an isolated task. Await background tasks with subzero_await before using their results. ${CONTINUE_HINT}`;
+const PRIORITY_DESCRIPTION =
+  'Where the task waits for a free slot of its model: high starts before normal, normal before low, equal priorities in the order queued. It never stops a running child. Defaults to normal.';
+const META_DESCRIPTION =
+  'Your own bookkeeping, up to 8 short text values such as {goal_id: "g7"}. It is echoed in the structured event on subzero:turn-settled for each turn of this task and is never shown to the child.';
+const KEY_DESCRIPTION =
+  'Names this task. While a task of this session with the same key is queued or running, a call with that key starts nothing and returns that task, whatever its other arguments; use a different key for a task that should run as well. 1 to 64 characters of letters, digits, _, ., - and :.';
+const BASE_DESCRIPTION = `Delegate a task to a child agent. Await background tasks with subzero_await before using their results. ${CONTINUE_HINT}`;
 
-/** The `subagent` description: each tier phrase, configured or not, from the project's agent file. */
-function tierDescription(root: string): string {
+/**
+ * The `subagent` description: each tier phrase, configured or not, then the agents the project's agent file
+ * defines. A file that does not load gives the base text alone, with neither.
+ */
+function subagentDescription(root: string): string {
   try {
     const tiers = configuredTierNames(root);
-    return [BASE_DESCRIPTION,
+    const agents = agentListText(describedAgents(root), 'worktree');
+    return [requiresAgent(root) ? BASE_DESCRIPTION : `${BASE_DESCRIPTION} ${DEFAULT_AGENT_SENTENCE}`,
       ...TIER_WORDS.map(({ tier, phrase }) => tiers.includes(tier)
         ? `${phrase} (${tier}): pass model: "${tier}".`
         : `${phrase} (${tier}): not configured, omit model.`),
+      ...(agents === '' ? [] : [agents]),
     ].join('\n');
   } catch {
     return BASE_DESCRIPTION;
@@ -42,11 +73,12 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   let sessionId = '';
   let projectRoot = '';
   let session = { closed: true };
-  let stopping: Promise<void> | undefined;
+  let stopping: Promise<Awaited<ReturnType<DelegationService['cancelSession']>>> | undefined;
   let widget: SessionWidget | undefined;
   let warning: string | undefined;
   let description = BASE_DESCRIPTION;
   let stopNotices: (() => void) | undefined;
+  let stopSettle: (() => void) | undefined;
   /** The waited calls a message typed mid-turn may end, each by its own signal. */
   const waits = new Set<AbortController>();
   const startWait = (): { until: AbortSignal; done: () => void; ended: () => boolean } => {
@@ -81,11 +113,23 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     if (!service) throw new Error('subzero session has not started');
     return service;
   };
+  /**
+   * Fail with an error that names where the problem is, and never repeats the value, when a task id is malformed or no
+   * task has it. It runs before a tool waits, sends or changes anything. `ids` is one id under `name`, or a list whose
+   * positions are `name[i]`.
+   */
+  const checkTaskIds = async (svc: DelegationService, name: string, ids: readonly unknown[], single = false): Promise<void> => {
+    const where = (index: number) => (single ? name : `${name}[${index}]`);
+    const bad = badTaskIdAt(name, ids);
+    if (bad !== undefined) throw new Error(invalidTaskIdText(single ? name : bad, await svc.sessionTaskIds(sessionId)));
+    const first = (await svc.missing(uniqueIds(ids as string[])))[0];
+    if (first !== undefined) throw new Error(unknownTaskIdText(where(ids.indexOf(first)), await svc.sessionTaskIds(sessionId)));
+  };
   const respond = async (fn: () => Promise<string>) => {
     try { return result(await fn()); }
     catch (err) { return result((err as Error).message, true); }
   };
-  const stopSession = (svc: DelegationService, ctx: ExtensionContext): Promise<void> => {
+  const stopSession = (svc: DelegationService, ctx: ExtensionContext): Promise<Awaited<ReturnType<DelegationService['cancelSession']>>> => {
     if (stopping) return stopping;
     const activeSession = session;
     stopping = (async () => {
@@ -93,13 +137,15 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       if (cancelled.count && !activeSession.closed) {
         // The parent model gets one stop notice for each stopped task on its next turn.
         for (const taskId of cancelled.taskIds) sendStopped(pi, await svc.notice(taskId, 'cancelled', sessionId, names.collect));
-        if (ctx.hasUI) ctx.ui.notify(`${cancelled.count} subzero tasks cancelled`);
+        if (ctx.hasUI) ctx.ui.notify(`${cancelled.count} subzero tasks cancelled${cancelWarnings(cancelled.warnings)}`);
       }
+      return cancelled;
     })().finally(() => { stopping = undefined; });
     return stopping;
   };
   pi.on('session_start', async (event, ctx) => {
     stopNotices?.();
+    stopSettle?.();
     service = createService(ctx);
     sessionId = ctx.sessionManager.getSessionId();
     projectRoot = ctx.cwd;
@@ -118,13 +164,21 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         if (!activeSession.closed) sendCompletion(pi, text);
       })().catch(() => {});
     });
+    // Every ended turn of this session's tasks is published as a structured event, next to the notices.
+    const ownSession = sessionId;
+    stopSettle = svc.onSettle((report) => {
+      if (report.parentSessionId !== ownSession || activeSession.closed) return;
+      try {
+        pi.events.emit(SETTLE_CHANNEL, settleEvent(report));
+      } catch { /* A failing subscriber must not break the session. */ }
+    });
     if (event?.reason === 'reload' || event?.reason === 'resume') {
       try {
         const report = await svc.reloadReport(sessionId);
         if (report !== undefined) sendReloadReport(pi, report);
       } catch { /* A report that cannot be built must not stop the session from starting. */ }
     }
-    description = tierDescription(ctx.cwd);
+    description = subagentDescription(ctx.cwd);
     pi.setActiveTools(pi.getActiveTools());
     warning = clashWarning(pi, ownFile);
     if (warning) {
@@ -137,14 +191,27 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     if (!svc) return;
     session.closed = true;
     widget?.close();
-    const count = (await svc.listLiveSession(sessionId)).length;
+    const live = await svc.listLiveSession(sessionId);
+    const settled = new Map<string, Result>();
+    for (const { taskId, turn } of live) {
+      const currentTurn = turn ?? svc.runningTurn(taskId) ?? 1;
+      void svc.resultOfTurn(taskId, currentTurn)?.then((result) => { settled.set(taskId, result); }).catch(() => {});
+    }
     stopNotices?.();
     stopNotices = undefined;
+    stopSettle?.();
+    stopSettle = undefined;
     // The session ends here, so each stopped turn is recorded as stopped by a session end.
     void svc.cancelSession(sessionId, 'session_end');
     if (!(await svc.shutdown())) killRemaining();
+    const warnings = live.flatMap(({ taskId, turn }) => {
+      const saved = svc.store.readResult(taskId);
+      const result = settled.get(taskId) ?? (saved !== null && (saved.turn ?? 1) === (turn ?? 1) ? saved : null);
+      return result === null ? [] : cancellationDetails(result).map((message) => ({ taskId, message }));
+    });
     service = undefined;
-    if (count && ctx.hasUI) ctx.ui.notify(`${count} subzero tasks cancelled`);
+    if (live.length && ctx.hasUI) ctx.ui.notify(`${live.length} subzero tasks cancelled${cancelWarnings(warnings)}`);
+    else if (!ctx.hasUI && warnings.length) process.stderr.write(`subzero: cancellation warnings${cancelWarnings(warnings)}\n`);
   });
   // A message typed while the parent is blocked in a wait ends that wait, cancelling nothing.
   pi.on('input', (event) => {
@@ -160,10 +227,18 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     executionMode: 'parallel',
     prepareLoadout: () => ({ descriptions: { subagent: description } }),
     parameters: Type.Object({
-      task: Type.String(), agent: Type.Optional(Type.String()), model: Type.Optional(Type.String()),
-      async: Type.Optional(Type.Boolean()), files: Type.Optional(Type.Array(Type.String())),
-      expected_output: Type.Optional(Type.String()), worktree: Type.Optional(Type.Boolean()),
+      task: Type.String({ description: 'A self-contained brief: the child cannot see this conversation.' }),
+      agent: Type.Optional(Type.String({ description: AGENT_PARAM_DESCRIPTION })),
+      model: Type.Optional(Type.String({ description: 'A configured model tier, such as medium; the tiers are listed in the tool description.' })),
+      async: Type.Optional(Type.Boolean({ description: 'Run in the background by default; set false to wait for the result. Print and JSON modes always wait.' })),
+      files: Type.Optional(Type.Array(Type.String(), { description: 'Paths the child should read.' })),
+      expected_output: Type.Optional(Type.String({ description: 'What the result should contain.' })),
+      worktree: Type.Optional(Type.Boolean({ description: 'Override the agent workspace: true uses a git worktree starting at the project root HEAD without uncommitted changes; false uses the shared project root. Omit to use the agent setting.' })),
+      base: Type.Optional(Type.String({ description: 'Start the worktree from an earlier task (its task id) or from any git ref or commit, instead of the project root HEAD, so a fresh child sees that work without a merge. Implies a worktree. A task that is still running, or whose work was not fully recorded, is refused.' })),
       isolation: Type.Optional(Type.String()), context: Type.Optional(Type.String()),
+      priority: Type.Optional(Type.String({ description: PRIORITY_DESCRIPTION })),
+      meta: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: META_DESCRIPTION })),
+      key: Type.Optional(Type.String({ description: KEY_DESCRIPTION })),
       action: Type.Optional(Type.String()), workflow: Type.Optional(Type.Unknown()),
     }),
     async execute(_id, args, signal, _update, ctx) {
@@ -211,25 +286,37 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     },
   });
   pi.registerTool({
-    name: 'subzero_await', label: 'Await subzero tasks', description: 'Collect task results, waiting up to 600 seconds.',
-    parameters: Type.Object({ tasks: Type.Array(Type.String()), timeout_s: Type.Optional(Type.Number()) }),
+    name: 'subzero_await', label: 'Await subzero tasks',
+    description: AWAIT_DESCRIPTION,
+    parameters: Type.Object({
+      tasks: Type.Array(Type.String()),
+      wait_for: Type.Optional(Type.String({ enum: ['all', 'any'], description: WAIT_FOR_DESCRIPTION })),
+    }),
     async execute(_id, args, signal, _update, ctx) {
       return respond(async () => {
+        if (args.wait_for !== undefined && args.wait_for !== 'all' && args.wait_for !== 'any') throw new Error('wait_for must be "all" or "any"');
         if (args.tasks.length === 0) throw new Error('await needs at least one task id');
-        const seconds = args.timeout_s !== undefined && args.timeout_s >= 0 ? Math.min(args.timeout_s, 600) : 30;
         const svc = getService();
+        await checkTaskIds(svc, 'tasks', args.tasks);
+        const ids = uniqueIds(args.tasks);
+        const any = args.wait_for === 'any';
         const abort = () => void stopSession(svc, ctx);
         if (signal?.aborted) abort();
         else signal?.addEventListener('abort', abort, { once: true });
         const typing = startWait();
         let returned!: () => void;
         const call = new Promise<void>((resolve) => (returned = resolve));
-        for (const id of args.tasks) awaiting.set(id, (awaiting.get(id) ?? new Set()).add(call));
+        for (const id of ids) awaiting.set(id, (awaiting.get(id) ?? new Set()).add(call));
         try {
-          const replies = await Promise.all(args.tasks.map((id) => svc.waitFor(id, seconds * 1000, { until: typing.until })));
+          let replies: CollectReply[];
+          let idle = false;
+          if (any) ({ replies, idle } = await svc.waitAny(ids, { until: typing.until }));
+          else replies = await Promise.all(ids.map((id) => svc.waitFor(id, undefined, { until: typing.until })));
           let text = replies.map(describe).join('\n\n');
-          if (typing.ended()) {
-            text += `\n\n${TYPED_NOTE}`;
+          if (any) text = `${idle ? IDLE_ANY_NOTE : anyHeadline(replies)}\n\n${text}`;
+          if (typing.ended()) text += `\n\n${TYPED_NOTE}`;
+          // A task that is still running reports by completion notice: after a typed message, and after an any wait that returned early.
+          if (typing.ended() || (any && !idle)) {
             for (const reply of replies) {
               const pending = pendingOf(reply);
               if (pending !== undefined) {
@@ -242,7 +329,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         } finally {
           signal?.removeEventListener('abort', abort);
           typing.done();
-          for (const id of args.tasks) {
+          for (const id of ids) {
             const calls = awaiting.get(id);
             calls?.delete(call);
             if (calls?.size === 0) awaiting.delete(id);
@@ -256,10 +343,16 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     name: 'subzero_continue', label: 'Continue a subzero task',
     description:
       'Send a follow-up message to a task of this session. A running child is steered, one that has not started holds the message, and a finished child starts a new turn in the same session. Write the message self-contained: the child sees nothing else.',
-    parameters: Type.Object({ task: Type.String(), message: Type.String(), async: Type.Optional(Type.Boolean()) }),
+    parameters: Type.Object({
+      task: Type.String(), message: Type.String(), async: Type.Optional(Type.Boolean()),
+      priority: Type.Optional(Type.String({ description: PRIORITY_DESCRIPTION })),
+    }),
     async execute(_id, args, signal, _update, ctx) {
       return respond(async () => {
         const svc = getService();
+        await checkTaskIds(svc, 'task', [args.task], true);
+        const priority = parsePriority(args.priority);
+        if ('error' in priority) throw new Error(priority.error);
         const forced = ctx.mode === 'print' || ctx.mode === 'json';
         const wait = forced || args.async === false;
         const abort = () => void stopSession(svc, ctx);
@@ -270,7 +363,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         const typing = wait && !forced ? startWait() : undefined;
         try {
           const reply = await svc.continue(
-            { taskId: args.task, message: args.message, parentSessionId: sessionId },
+            { taskId: args.task, message: args.message, ...(args.priority !== undefined ? { priority: priority.priority } : {}), parentSessionId: sessionId },
             { wait, ...(typing ? { until: typing.until } : {}), ...(forced ? { followOn: true } : {}), onState: () => void widget?.refresh() },
           );
           let text = describeContinueReply(reply, names);
@@ -293,29 +386,50 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     parameters: Type.Object({ task: Type.Optional(Type.String()) }),
     async execute(_id, args) {
       return respond(async () => {
-        if (args.task) return describe(await getService().collect(args.task));
+        if (args.task) {
+          const svc = getService();
+          await checkTaskIds(svc, 'task', [args.task], true);
+          return describe(await svc.collect(args.task));
+        }
         const tasks = await getService().list(sessionId);
         return formatSessionListing(tasks);
       });
     },
   });
   pi.registerTool({
-    name: 'subzero_cancel', label: 'Cancel subzero tasks', description: 'Cancel one task or all tasks in this session.',
-    parameters: Type.Object({ task: Type.Optional(Type.String()) }),
+    name: 'subzero_cancel', label: 'Cancel subzero tasks', description: 'Cancel one task or omit task to cancel all tasks in this session.',
+    // Keep an explicit null visible to execute; Pi coerces null for optional string fields to omission.
+    parameters: Type.Object({
+      task: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: 'The task ID. Omit this field to cancel the session. An explicit null is invalid.' })),
+    }, { additionalProperties: false }),
     async execute(_id, args, _signal, _update, ctx) {
       return respond(async () => {
         const svc = getService();
-        if (!args.task) {
-          const count = (await svc.listLiveSession(sessionId)).length;
-          await stopSession(svc, ctx);
-          return `${count} tasks cancelled`;
+        if (args.task === undefined) {
+          const cancelled = await stopSession(svc, ctx);
+          return `${cancelled.count} tasks cancelled${cancelWarnings(cancelled.warnings)}`;
         }
+        if (typeof args.task !== 'string' || !isTaskId(args.task)) throw new Error(invalidTaskIdText('task'));
         const wasLive = (await svc.listLiveSession(sessionId)).some((task) => task.taskId === args.task);
         const reply = await svc.cancel(args.task);
         if (wasLive && reply.kind === 'result' && reply.result.status === 'cancelled' && !session.closed) {
           sendStopped(pi, await svc.notice(args.task, 'cancelled', sessionId, names.collect));
         }
         return describe(reply);
+      });
+    },
+  });
+  pi.registerTool({
+    name: 'subzero_discard', label: 'Discard a subzero worktree',
+    description: 'Remove the worktree and branch of a finished worktree task of this session. It refuses a running task, a branch whose commits the HEAD of the project root does not reach (a squash or rebase merge is not seen as merged) and a worktree with uncommitted changes, unless force is true. Force loses those commits and changes for good.',
+    parameters: Type.Object({ task: Type.String(), force: Type.Optional(Type.Boolean()) }),
+    async execute(_id, args) {
+      return respond(async () => {
+        const svc = getService();
+        await checkTaskIds(svc, 'task', [args.task], true);
+        const reply = await svc.discard({ taskId: args.task, ...(args.force === true ? { force: true } : {}), parentSessionId: sessionId });
+        if (reply.kind === 'refused') throw new Error(describeDiscardReply(reply));
+        return describeDiscardReply(reply);
       });
     },
   });
@@ -328,7 +442,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       return svc.projectRoot ?? projectRoot;
     },
     refreshTierText: () => {
-      description = tierDescription(projectRoot);
+      description = subagentDescription(projectRoot);
       pi.setActiveTools(pi.getActiveTools());
     },
   });
@@ -342,13 +456,19 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         await init.command(rest, ctx);
         return;
       }
+      if (first === 'discard') {
+        const [, id, ...flags] = words;
+        if (!id || flags.some((flag) => flag !== '--force')) { ctx.ui.notify(DISCARD_USAGE); return; }
+        const reply = await getService().discard({ taskId: id, ...(flags.length ? { force: true } : {}), parentSessionId: sessionId });
+        ctx.ui.notify(describeDiscardReply(reply));
+        return;
+      }
       const [action, id, ...extra] = words;
       if (extra.length) { ctx.ui.notify(USAGE); return; }
       if (action === 'attach') {
         if (!id) { ctx.ui.notify('Usage: /subzero attach <id>'); return; }
         const attach = await getService().attachCommand(id);
-        const quote = (arg: string) => /^[A-Za-z0-9_./:=+-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
-        ctx.ui.notify(attach.kind === 'command' ? attach.command.map(quote).join(' ') : attach.message);
+        ctx.ui.notify(attach.kind === 'command' ? formatAttachInvocation(attach) : attach.message);
         return;
       }
       if (action === 'cancel' && id) {
@@ -358,16 +478,16 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         const reply = await svc.cancel(id);
         if (reply.kind === 'result' && reply.result.status === 'cancelled') {
           sendStopped(pi, await svc.notice(id, 'cancelled', sessionId, names.collect));
-          ctx.ui.notify('1 subzero task cancelled');
+          ctx.ui.notify(`1 subzero task cancelled${cancelWarnings(cancellationDetails(reply.result).map((message) => ({ taskId: id, message })))}`);
         } else ctx.ui.notify(describe(reply));
         return;
       }
       if (action === 'cancel') {
         const svc = getService();
         const count = (await svc.listLiveSession(sessionId)).length;
-        await stopSession(svc, ctx);
+        const cancelled = await stopSession(svc, ctx);
         if (ctx.hasUI && count === 0) ctx.ui.notify('0 subzero tasks cancelled');
-        if (!ctx.hasUI) process.stderr.write(`subzero: ${count} tasks cancelled\n`);
+        if (!ctx.hasUI) process.stderr.write(`subzero: ${count} tasks cancelled${cancelWarnings(cancelled.warnings)}\n`);
         return;
       }
       if (action) { ctx.ui.notify(USAGE); return; }

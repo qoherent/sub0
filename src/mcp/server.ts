@@ -4,13 +4,15 @@
 // names them mcp__plugin_subzero_subzero__<tool>.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { configuredTierNames, LoadError, MissingAgentFileError, routableTiers, TierError, UnknownAgentError, UnresolvedRootError } from '../config/agent-config.js';
+import { AgentRequiredError, configuredTierNames, describedAgents, LoadError, MissingAgentFileError, requiresAgent, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, isWorkspace, WORKSPACES, type Workspace } from '../config/agent-config.js';
+import { AGENT_PARAM_DESCRIPTION, agentListText, DEFAULT_AGENT_SENTENCE } from '../config/agent-list.js';
 import { mapRequest } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { ChildRunState } from '../core/types.js';
 import { UnsupportedHostError } from '../kernel/kernel.js';
-import { EmptyBriefError, type DelegationService } from '../service/delegation-service.js';
-import { describeContinueReply, pendingOf } from '../service/status-text.js';
+import { BaseRefusedError, EmptyBriefError, type DelegationService } from '../service/delegation-service.js';
+import { PRIORITIES, parsePriority } from '../service/priority.js';
+import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, invalidTaskIdText, pendingOf, uniqueIds, unknownTaskIdText } from '../service/status-text.js';
 import { deliveredTurns, describeReply, formatAwaitWithShown, formatListing, MCP_TOOL_NAMES, REPLY_BUDGET_CHARS } from './format.js';
 import { readCallMarker, readPromptMarker } from './parent-session.js';
 import { ProgressReporter, type ProgressOptions } from './progress.js';
@@ -25,8 +27,14 @@ export const SERVER_INSTRUCTIONS = [
 
 export const MAX_AWAIT_SECONDS = 600;
 
-const DELEGATE_DESCRIPTION =
-  'Delegate a task to a subzero agent running on another model. With no agent it runs the general agent. A tier picks the model the agent runs on. Runs in the background by default and returns the task id; with wait: true it returns the result with the task id first.';
+const DELEGATE_HEAD = 'Delegate a task to a subzero agent running on another model.';
+const DELEGATE_TAIL =
+  'A tier picks the model the agent runs on. Runs in the background by default and returns the task id; with wait: true it returns the result with the task id first.';
+/** The whole text, for a project whose file does not load: it keeps the default-agent sentence. */
+const DELEGATE_DESCRIPTION = [DELEGATE_HEAD, DEFAULT_AGENT_SENTENCE, DELEGATE_TAIL].join(' ');
+
+const PRIORITY_DESCRIPTION =
+  'Where a task waits for a free slot of its model: high starts before normal, normal before low, and equal priorities start in the order they were queued. It never stops a running child. Defaults to normal.';
 
 const TOOLS = [
   {
@@ -35,11 +43,23 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        agent: { type: 'string', description: 'Name of an agent in .agents/subzero.yaml; none runs the general agent' },
+        agent: { type: 'string', description: AGENT_PARAM_DESCRIPTION },
         tier: { type: 'string', description: 'A model tier, medium or tier:medium; the tiers this server can run are listed in the description of this tool' },
         brief: { type: 'string', description: 'A self-contained brief; the child cannot see this conversation' },
         files: { type: 'array', items: { type: 'string' }, description: 'Paths the child should read' },
         expected_output: { type: 'string', description: 'What the result should contain' },
+        workspace: {
+          type: 'string',
+          enum: [...WORKSPACES],
+          description:
+            'Where the child works: shared is the project root, worktree is a git worktree of its own on a branch subzero/<task id>, so parallel writers do not overwrite each other. It starts from the HEAD of the project root without its uncommitted changes, and its work is committed to the branch when it ends. Omit this field to use the agent\'s setting.',
+        },
+        base: {
+          type: 'string',
+          description:
+            'Start the worktree from an earlier task (its task id) or from any git ref or commit, instead of the HEAD of the project root, so a fresh child sees that work without a merge. It implies a worktree. A task that is still running, or whose work was not fully recorded, is refused.',
+        },
+        priority: { type: 'string', enum: [...PRIORITIES], description: PRIORITY_DESCRIPTION },
         wait: { type: 'boolean', description: 'Wait for the result; defaults to false, which runs it in the background' },
       },
       required: ['brief'],
@@ -54,12 +74,12 @@ const TOOLS = [
   },
   {
     name: 'await',
-    description: 'Collect the results of tasks started with wait: false, waiting up to timeout_s seconds.',
+    description: 'Collect task results, waiting up to timeout_s seconds. Defaults to 30 seconds and caps waits at 600 seconds.',
     inputSchema: {
       type: 'object',
       properties: {
         tasks: { type: 'array', items: { type: 'string' } },
-        timeout_s: { type: 'number', description: `Seconds to wait, at most ${MAX_AWAIT_SECONDS}` },
+        timeout_s: { type: 'number', minimum: 0, description: `Seconds to wait (default 30; values above ${MAX_AWAIT_SECONDS} are capped)` },
       },
       required: ['tasks'],
     },
@@ -75,6 +95,7 @@ const TOOLS = [
       properties: {
         task: { type: 'string', description: 'The task id' },
         message: { type: 'string', description: 'A self-contained message for the child' },
+        priority: { type: 'string', enum: [...PRIORITIES], description: PRIORITY_DESCRIPTION },
         wait: { type: 'boolean', description: 'For a new turn: wait for its result; defaults to false, which runs it in the background' },
       },
       required: ['task', 'message'],
@@ -84,6 +105,19 @@ const TOOLS = [
     name: 'cancel',
     description: 'Cancel one task, or all tasks of this session when no task is given.',
     inputSchema: { type: 'object', properties: { task: { type: 'string' } } },
+  },
+  {
+    name: 'discard',
+    description:
+      'Remove the worktree and branch of a finished worktree task of this conversation. It refuses a running task, a branch whose commits the HEAD of the project root does not reach (a squash or rebase merge is not seen as merged) and a worktree with uncommitted changes, unless force is true. Force loses those commits and changes for good.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'The task id' },
+        force: { type: 'boolean', description: 'Discard even though unmerged commits or uncommitted changes would be lost' },
+      },
+      required: ['task'],
+    },
   },
 ];
 
@@ -114,7 +148,7 @@ function toolError(err: unknown): CallToolResult {
     );
   }
   if (err instanceof TierError || err instanceof UnsupportedHostError || err instanceof MissingAgentFileError) return text(`${err.message}. ${PASS_BACK}`, true);
-  if (err instanceof UnknownAgentError || err instanceof LoadError || err instanceof EmptyBriefError) {
+  if (err instanceof AgentRequiredError || err instanceof UnknownAgentError || err instanceof LoadError || err instanceof EmptyBriefError || err instanceof BaseRefusedError) {
     return text(err.message, true);
   }
   return text(`subzero failed: ${(err as Error)?.message ?? String(err)}`, true);
@@ -125,6 +159,34 @@ const NO_TYPING: { signal?: AbortSignal; stop: () => void } = { stop() {} };
 
 function stringArg(args: Record<string, unknown>, key: string): string | undefined {
   return typeof args[key] === 'string' ? (args[key] as string) : undefined;
+}
+
+/** Reject malformed optional arguments instead of silently treating them as omitted. */
+function argumentError(name: string, args: Record<string, unknown>): string | undefined {
+  if (name === 'cancel') {
+    const unknown = Object.keys(args).find((key) => key !== 'task');
+    if (unknown !== undefined) return `unknown cancel argument "${unknown}"; use task for one task, or omit it to cancel the session`;
+    if (Object.hasOwn(args, 'task') && (typeof args.task !== 'string' || !isTaskId(args.task))) {
+      return `${invalidTaskIdText('task')}; omit task to cancel the session`;
+    }
+  }
+  const fields: Record<string, Record<string, 'string' | 'boolean' | 'strings' | 'seconds'>> = {
+    delegate: { agent: 'string', tier: 'string', brief: 'string', files: 'strings', expected_output: 'string', base: 'string', wait: 'boolean' },
+    tasks: { task: 'string' },
+    await: { tasks: 'strings', timeout_s: 'seconds' },
+    continue: { task: 'string', message: 'string', wait: 'boolean' },
+    cancel: { task: 'string' },
+    discard: { task: 'string', force: 'boolean' },
+  };
+  for (const [key, type] of Object.entries(fields[name] ?? {})) {
+    const value = args[key];
+    if (value === undefined) continue;
+    const valid = type === 'strings' ? Array.isArray(value) && value.every((item) => typeof item === 'string')
+      : type === 'seconds' ? typeof value === 'number' && Number.isFinite(value) && value >= 0
+      : typeof value === type;
+    if (!valid) return `${key} must be ${type === 'strings' ? 'an array of strings' : type === 'seconds' ? 'a non-negative number' : `a ${type}`}`;
+  }
+  return undefined;
 }
 
 export function createSubzeroServer(options: SubzeroServerOptions): Server {
@@ -146,7 +208,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
     const key = wakeKey(taskId, turn);
     try { markers.start(session, key); } catch { return; /* A marker for this turn already waits. */ }
     void done.then(async (result) => {
-      if (result.status === 'cancelled') { markers.clear(session, key); return; }
+      if (result.status === 'cancelled' && cancellationDetails(result).length === 0) { markers.clear(session, key); return; }
       const body = `${describeReply({ kind: 'result', result })}\n\n${await service.notice(taskId, result.status, session, 'await', turn)}`;
       markers.finish(session, key, JSON.stringify({ notice: body, collectedMarker: service.collectedMarkerPath(taskId, turn) }));
     }).catch(() => { try { markers.clear(session, key); } catch { /* The marker may already be gone. */ } });
@@ -199,16 +261,19 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
   };
   server.onclose = () => { if (watcher) clearInterval(watcher); watcher = undefined; stopSink(); };
 
-  // The delegate description names the tiers the agent file holds now, read at each listing.
+  // The delegate description names the tiers and the agents the agent file holds now, read at each listing.
+  // A load failure in either read gives the static text, so a broken file never lists half of it.
   async function delegateDescription(): Promise<string> {
     try {
       await service.start();
       const root = service.projectRoot;
       if (root === undefined) return DELEGATE_DESCRIPTION;
       const tiers = routableTiers(root, service.supportedHosts());
-      if (tiers.length === 0) return DELEGATE_DESCRIPTION;
-      const list = tiers.map((t) => `${t.tier} → ${t.model} (host ${t.host})`).join('; ');
-      return `${DELEGATE_DESCRIPTION} Tiers you can pass as tier: ${list}.`;
+      const agentBlock = agentListText(describedAgents(root));
+      const parts = [requiresAgent(root) ? `${DELEGATE_HEAD} ${DELEGATE_TAIL}` : DELEGATE_DESCRIPTION];
+      if (tiers.length > 0) parts.push(`Tiers you can pass as tier: ${tiers.map((t) => `${t.tier} → ${t.model} (host ${t.host})`).join('; ')}.`);
+      const head = parts.join(' ');
+      return agentBlock === '' ? head : `${head}\n${agentBlock}`;
     } catch {
       return DELEGATE_DESCRIPTION;
     }
@@ -220,11 +285,22 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
     return { tools: TOOLS.map((tool) => (tool.name === 'delegate' ? { ...tool, description } : tool)) };
   });
 
+  /** The task ids of the conversation for an id error, or none when the conversation is not known. */
+  const sessionIds = (session: string | undefined) => (session === undefined ? Promise.resolve(undefined) : service.sessionTaskIds(session));
+  /** The error for a malformed id, or for one that no task has, before a call waits or changes anything. */
+  const taskIdError = async (name: string, ids: readonly string[], session: string | undefined): Promise<string | undefined> => {
+    const bad = badTaskIdAt(name, ids);
+    if (bad !== undefined) return invalidTaskIdText(bad, await sessionIds(session));
+    const first = (await service.missing(uniqueIds(ids)))[0];
+    return first === undefined ? undefined : unknownTaskIdText(`${name}[${ids.indexOf(first)}]`, await sessionIds(session));
+  };
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
     const toolUseId = request.params._meta?.['claudecode/toolUseId'];
     const startedAt = Date.now();
     try {
+      const invalid = argumentError(request.params.name, args);
+      if (invalid !== undefined) return text(invalid, true);
       const currentSession = await syncSession();
       switch (request.params.name) {
         case 'delegate': {
@@ -234,6 +310,12 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
           const tier = stringArg(args, 'tier');
           const files = Array.isArray(args.files) ? args.files.filter((f): f is string => typeof f === 'string') : undefined;
           const expectedOutput = stringArg(args, 'expected_output');
+          const workspace: Workspace | undefined = isWorkspace(args.workspace) ? args.workspace : undefined;
+          if (args.workspace !== undefined && workspace === undefined) return text('workspace must be shared or worktree', true);
+          const base = stringArg(args, 'base');
+          if (base !== undefined && workspace === 'shared') return text('base needs a worktree, but the workspace is shared; omit base or use a worktree', true);
+          const priority = parsePriority(args.priority);
+          if ('error' in priority) return text(priority.error, true);
           const wait = options.nonInteractive === true || args.wait === true ||
             (options.wakeDataDir !== undefined && currentSession === undefined);
           // Connect first, so the parent session id is read for the resolved root.
@@ -265,6 +347,9 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
             briefText: brief,
             ...(files !== undefined ? { files } : {}),
             ...(expectedOutput !== undefined ? { expectedOutput } : {}),
+            ...(workspace !== undefined ? { workspace } : {}),
+            ...(base !== undefined ? { base } : {}),
+            ...(args.priority !== undefined ? { priority: priority.priority } : {}),
             replyBudgetChars: REPLY_BUDGET_CHARS,
             ...(parentSessionId !== undefined ? { parentSessionId } : {}),
           };
@@ -313,7 +398,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
         case 'tasks': {
           const task = stringArg(args, 'task');
           if (task !== undefined) {
-            if (!isTaskId(task)) return text(`"${task}" is not a task id`, true);
+            if (!isTaskId(task)) return text(invalidTaskIdText('task'), true);
             const views = await service.list();
             const view = views.find((v) => v.taskId === task);
             if (view === undefined) return text(`task: ${task} · no such task`);
@@ -331,8 +416,11 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
         }
 
         case 'await': {
-          const ids = Array.isArray(args.tasks) ? args.tasks.filter((t): t is string => typeof t === 'string') : [];
-          if (ids.length === 0) return text('await needs at least one task id', true);
+          const listed = Array.isArray(args.tasks) ? args.tasks.filter((t): t is string => typeof t === 'string') : [];
+          if (listed.length === 0) return text('await needs at least one task id', true);
+          const idError = await taskIdError('tasks', listed, currentSession);
+          if (idError !== undefined) return text(idError, true);
+          const ids = uniqueIds(listed);
           const seconds = typeof args.timeout_s === 'number' && args.timeout_s >= 0 ? Math.min(args.timeout_s, MAX_AWAIT_SECONDS) : 30;
           const onAbort = () => {
             if (Date.now() - startedAt < 120_000) void service.cancelSession(currentSession);
@@ -372,9 +460,12 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
         case 'continue': {
           const task = stringArg(args, 'task');
           const message = stringArg(args, 'message');
-          if (task === undefined || !isTaskId(task)) return text(`"${task ?? ''}" is not a task id`, true);
+          if (task === undefined || !isTaskId(task)) return text(invalidTaskIdText('task', await sessionIds(currentSession)), true);
           if (message === undefined || message.trim() === '') return text('continue needs a message', true);
+          const priority = parsePriority(args.priority);
+          if ('error' in priority) return text(priority.error, true);
           await service.start();
+          if ((await service.missing([task])).length > 0) return text(unknownTaskIdText('task', await sessionIds(currentSession)), true);
           // A new turn waits only when asked to; a steered or queued message always replies at once.
           // Forced to true where the wait of a delegate call is: a non-interactive or unknown mode, or
           // no known parent session id while wake markers are in use.
@@ -403,7 +494,12 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
             : null;
           try {
             const reply = await service.continue(
-              { taskId: task, message, ...(currentSession !== undefined ? { parentSessionId: currentSession } : {}) },
+              {
+                taskId: task,
+                message,
+                ...(args.priority !== undefined ? { priority: priority.priority } : {}),
+                ...(currentSession !== undefined ? { parentSessionId: currentSession } : {}),
+              },
               {
                 wait,
                 ...(typing.signal ? { until: typing.signal } : {}),
@@ -432,9 +528,18 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
             const cancelled = await service.cancelSession(currentSession);
             return cancelled.kind === 'unknown_session'
               ? text('session is unknown; no tasks were cancelled', true)
-              : text(`${cancelled.count} tasks cancelled${cancelled.count ? `: ${cancelled.taskIds.join(', ')}` : ''}`);
+              : text(`${cancelled.count} tasks cancelled${cancelled.count ? `: ${cancelled.taskIds.join(', ')}` : ''}${cancelWarnings(cancelled.warnings)}`);
           }
           return text(describeReply(await service.cancel(task)));
+        }
+
+        case 'discard': {
+          const task = stringArg(args, 'task');
+          if (task === undefined) return text('discard needs a task id', true);
+          if (currentSession === undefined) return text('this conversation could not be identified, so no task was discarded', true);
+          await service.start();
+          const reply = await service.discard({ taskId: task, ...(args.force === true ? { force: true } : {}), parentSessionId: currentSession });
+          return text(describeDiscardReply(reply), reply.kind === 'refused');
         }
 
         default:

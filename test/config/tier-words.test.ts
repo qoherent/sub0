@@ -13,7 +13,9 @@ describe('shared request mapping', () => {
     expect(mapRequest('reviewer', 'anthropic/claude-opus', []).tier).toEqual({ kind: 'unmatched', value: 'anthropic/claude-opus' });
     expect(mapRequest('general', '', []).tier).toEqual({ kind: 'none' });
     expect(mapRequest('delegate', undefined, []).agent).toBeUndefined();
-    expect(mapRequest('general', undefined, []).agent).toBeUndefined();
+    expect(mapRequest('', undefined, []).agent).toBeUndefined();
+    // An explicit general reaches the service, which treats it as the default agent unless the project requires a named one.
+    expect(mapRequest('general', undefined, []).agent).toBe('general');
     expect(mapRequest('reviewer', undefined, []).agent).toBe('reviewer');
   });
 });

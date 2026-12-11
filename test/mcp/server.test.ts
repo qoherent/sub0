@@ -10,6 +10,8 @@ import { formatListing } from '../../src/mcp/format.js';
 import { writeCallMarker, writePromptMarker } from '../../src/mcp/parent-session.js';
 import { createSubzeroServer } from '../../src/mcp/server.js';
 import { DelegationService } from '../../src/service/delegation-service.js';
+import { invalidTaskIdText } from '../../src/service/status-text.js';
+import { commitAll, git } from '../workspace/helpers.js';
 import type { TaskView } from '../../src/store/task-store.js';
 import { FAKE_PI, FAKE_PI_COMMAND, TIERED_YAML, fakePiEnv, isAlive, kernelWithPort, GLOBAL_MEDIUM_YAML, makeProject, manualPort, piKernel, tempDir, until, useGlobalConfig } from '../helpers.js';
 
@@ -77,6 +79,254 @@ function wakeDone(dataDir: string, root: string, session: string, key: string): 
   try { return JSON.parse(readFileSync(path.join(wakeFolder(dataDir, root, session, key), 'done'), 'utf8')); } catch { return undefined; }
 }
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The tiered project plus a `builder` agent whose default workspace is a worktree. */
+const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
+
+describe('MCP argument errors', () => {
+  it('shows cleanup warnings returned by session cancellation', async () => {
+    const h = await connectManual(undefined, 'A');
+    vi.spyOn(h.service, 'cancelSession').mockResolvedValue({ kind: 'cancelled', count: 1, taskIds: ['sz-aaaaaa'], warnings: [{ taskId: 'sz-aaaaaa', message: 'cleanup failed: worktree remains' }] });
+    expect(h.textOf(await h.call('cancel', {}))).toContain('task sz-aaaaaa: cleanup failed: worktree remains');
+    await h.client.close();
+  });
+  it('rejects invalid cancel task ids before synchronizing the session', async () => {
+    let session = 'A';
+    const h = await connectManual(TIERED_YAML, () => session);
+    const id = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'keep running' })));
+    await until(() => h.started.length === 1);
+    session = 'B';
+    for (const task of ['', ' ', 'not-an-id', null, 42]) {
+      const reply = await h.call('cancel', { task });
+      expect(reply.isError, JSON.stringify(task)).toBe(true);
+      expect(h.textOf(reply)).toMatch(/valid task id/i);
+      expect((await h.service.list('A'))[0]?.status).toBe('running');
+    }
+    session = 'A';
+    h.started[0]!.settle();
+    await h.service.waitFor(id, 5000);
+    await h.client.close();
+  });
+
+  it('covers AE9: await rejects a malformed or unknown id before it waits, names the position, repeats nothing and lists the session', async () => {
+    const h = await connectManual(TIERED_YAML, 'A');
+    const id = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'keep running' })));
+    await until(() => h.started.length === 1);
+    const garbage = 'Status: timeout while waiting. '.repeat(8);
+    const bad = await h.call('await', { tasks: [id, garbage], timeout_s: 5 });
+    expect(bad.isError).toBe(true);
+    expect(h.textOf(bad)).toContain('invalid task id at tasks[1]');
+    expect(h.textOf(bad)).not.toContain('Status');
+    expect(h.textOf(bad)).toContain(id);
+    const unknown = await h.call('await', { tasks: ['sz-aaaaaa'], timeout_s: 5 });
+    expect(unknown.isError).toBe(true);
+    expect(h.textOf(unknown)).toContain('unknown task id at tasks[0]; no task has that id');
+    expect(h.textOf(unknown)).toContain(id);
+    // Nothing was waited on or collected.
+    expect(h.service.store.isCollected(id, 1)).toBe(false);
+    expect((await h.service.collect(id)).kind).toBe('running');
+    h.started[0]!.settle();
+    await h.service.waitFor(id, 5000);
+    await h.client.close();
+  });
+
+  it('covers AE9: continue rejects a malformed or unknown id and sends no message', async () => {
+    const h = await connectManual(TIERED_YAML, 'A', { steers: true, resume: true });
+    const id = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'keep running' })));
+    await until(() => h.started.length === 1);
+    for (const [task, expected] of [['not-an-id', /invalid task id at task;/], ['sz-aaaaaa', /unknown task id at task;/]] as const) {
+      const reply = await h.call('continue', { task, message: 'more' });
+      expect(reply.isError).toBe(true);
+      expect(h.textOf(reply)).toMatch(expected);
+      expect(h.textOf(reply)).not.toContain(task);
+      expect(h.textOf(reply)).toContain(id);
+    }
+    expect(h.started).toHaveLength(1);
+    expect(h.started[0]!.steers).toEqual([]);
+    h.started[0]!.settle();
+    await h.service.waitFor(id, 5000);
+    await h.client.close();
+  });
+
+  it('gives an id error no session list when the conversation is not known, and counts a repeated await id once', async () => {
+    const h = await connectManual(TIERED_YAML, undefined);
+    const bad = await h.call('await', { tasks: ['nope'] });
+    expect(bad.isError).toBe(true);
+    expect(h.textOf(bad)).not.toContain('\n');
+    const id = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'work' })));
+    await until(() => h.started.length === 1);
+    h.started[0]!.emit({ kind: 'prompt_sent' });
+    h.started[0]!.settle({ lastAssistantText: 'only once' });
+    const reply = await h.call('await', { tasks: [id, id], timeout_s: 5 });
+    expect(reply.isError).not.toBe(true);
+    expect(h.textOf(reply).match(/only once/g)).toHaveLength(1);
+    await h.client.close();
+  });
+
+  it('tasks and cancel report a malformed id in the shared words without the value; tasks keeps its reply for an unknown id', async () => {
+    const h = await connectManual(TIERED_YAML, 'A');
+    const tasks = await h.call('tasks', { task: 'not-an-id' });
+    expect(tasks.isError).toBe(true);
+    expect(h.textOf(tasks)).toBe(invalidTaskIdText('task'));
+    const cancel = await h.call('cancel', { task: 'not-an-id' });
+    expect(cancel.isError).toBe(true);
+    expect(h.textOf(cancel)).toBe(`${invalidTaskIdText('task')}; omit task to cancel the session`);
+    const unknown = await h.call('tasks', { task: 'sz-aaaaaa' });
+    expect(unknown.isError).not.toBe(true);
+    expect(h.textOf(unknown)).toContain('no such task');
+    await h.client.close();
+  });
+
+  it('cancels only the named task when a valid task id is supplied', async () => {
+    const h = await connectManual(TIERED_YAML, 'A');
+    const first = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'one' })));
+    const second = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'two' })));
+    await until(() => h.started.length === 2);
+    const reply = await h.call('cancel', { task: first });
+    expect(reply.isError).not.toBe(true);
+    expect(h.textOf(reply)).toMatch(/cancelled/i);
+    expect((await h.service.collect(second)).kind).toBe('running');
+    h.started[1]!.settle();
+    await h.service.waitFor(second, 5000);
+    await h.client.close();
+  });
+
+  it('rejects malformed inputs without cancelling a session or starting tasks', async () => {
+    const h = await connectManual(undefined, 'A');
+    const id = h.idIn(h.textOf(await h.call('delegate', { brief: 'keep running' })));
+    await until(() => h.started.length === 1);
+    for (const [name, args] of [
+      ['cancel', { task: 42 }],
+      ['cancel', { tasks: [id] }],
+      ['tasks', { task: 42 }],
+      ['delegate', { brief: 'go', files: ['ok', 42] }],
+      ['delegate', { brief: 'go', wait: 'true' }],
+      ['await', { tasks: [id, 42], timeout_s: 0 }],
+      ['await', { tasks: [id], timeout_s: -1 }],
+      ['discard', { task: id, force: 'true' }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const reply = await h.call(name, args);
+      expect(reply.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
+    }
+    expect(h.started).toHaveLength(1);
+    expect(h.textOf(await h.call('tasks', { task: id }))).toMatch(/running|starting/i);
+    h.started[0]!.settle();
+    await h.service.waitFor(id, 5000);
+    await h.client.close();
+  });
+});
+
+describe('ClaudeMcpServer workspace', () => {
+  const YAML = WITH_BUILDER;
+
+  /** A manual-port server whose project root is a git repository with one commit. */
+  async function connectGit(sessionId = 'A') {
+    const harness = await connectManual(YAML, sessionId, { resume: true });
+    commitAll(harness.root);
+    return harness;
+  }
+
+  /** Delegates one task, lets its child write a file in its working directory, settles it, and returns its id. */
+  async function builtTask(h: Awaited<ReturnType<typeof connectGit>>, args: Record<string, unknown> = {}): Promise<string> {
+    const index = h.started.length;
+    const taskId = h.idIn(h.textOf(await h.call('delegate', { agent: 'builder', brief: 'build', wait: false, ...args })));
+    await until(() => h.started.length === index + 1);
+    const run = h.started[index]!;
+    run.emit({ kind: 'prompt_sent' });
+    writeFileSync(path.join(run.request.workingDirectory!, `${taskId}.txt`), 'built\n');
+    run.settle();
+    await h.service.waitFor(taskId, 5000);
+    return taskId;
+  }
+
+  it('AE1: delegate takes a workspace, and refuses a value other than shared or worktree', async () => {
+    const h = await connectGit();
+    const worktreeTask = h.idIn(h.textOf(await h.call('delegate', { agent: 'builder', brief: 'a', wait: false })));
+    await until(() => h.started.length === 1);
+    expect(h.started[0]!.request.workingDirectory).toBeDefined();
+    h.started[0]!.settle();
+    await h.service.waitFor(worktreeTask, 5000);
+    const shared = h.idIn(h.textOf(await h.call('delegate', { agent: 'builder', brief: 'b', workspace: 'shared', wait: false })));
+    await until(() => h.started.length === 2);
+    expect(h.started[1]!.request.workingDirectory).toBeUndefined();
+    h.started[1]!.settle();
+    await h.service.waitFor(shared, 5000);
+    const refused = await h.call('delegate', { agent: 'builder', brief: 'c', workspace: 'copy', wait: false });
+    expect(refused.isError).toBe(true);
+    expect(h.textOf(refused)).toMatch(/workspace must be shared or worktree/);
+    const { tools } = await h.client.listTools();
+    expect((tools.find((t) => t.name === 'delegate')!.inputSchema.properties as any).workspace.enum).toEqual(['shared', 'worktree']);
+  });
+
+  it('AE1 and AE2: delegate takes a base that starts the child on an earlier task, and refuses it with a shared workspace or a non-text value', async () => {
+    const h = await connectGit();
+    const first = await builtTask(h);
+    const tip = git(h.root, 'rev-parse', `subzero/${first}`);
+    const second = h.idIn(h.textOf(await h.call('delegate', { agent: 'builder', brief: 'next', base: first, wait: false })));
+    await until(() => h.started.length === 2);
+    expect(h.started[1]!.request.brief.endsWith(`Workspace starts from subzero/${first} at commit ${tip.slice(0, 7)}`)).toBe(true);
+    expect(git(h.started[1]!.request.workingDirectory!, 'rev-parse', 'HEAD')).toBe(tip);
+    const before = (await h.service.list()).length;
+    const shared = await h.call('delegate', { agent: 'builder', brief: 'x', base: first, workspace: 'shared', wait: false });
+    expect(shared.isError).toBe(true);
+    expect(h.textOf(shared)).toBe('base needs a worktree, but the workspace is shared; omit base or use a worktree');
+    for (const base of [7, true, ['main']]) {
+      const reply = await h.call('delegate', { agent: 'builder', brief: 'x', base, wait: false });
+      expect(reply.isError).toBe(true);
+      expect(h.textOf(reply)).toMatch(/base must be a string/);
+    }
+    expect((await h.service.list()).length).toBe(before);
+    // A running base is refused as plain error text, with no failure prefix and no pass-back advice.
+    const running = await h.call('delegate', { agent: 'builder', brief: 'y', base: second, wait: false });
+    expect(running.isError).toBe(true);
+    expect(h.textOf(running)).toBe(`base names task ${second}, which has not finished (it is queued or running); wait for it to end, then try again`);
+    expect(h.textOf(running)).not.toMatch(/subzero failed|passback/);
+    // An empty base is passed on and refused by the service.
+    const empty = await h.call('delegate', { agent: 'builder', brief: 'z', base: '', wait: false });
+    expect(empty.isError).toBe(true);
+    expect(h.textOf(empty)).toBe('base names no commit in this project');
+    const { tools } = await h.client.listTools();
+    const delegate = tools.find((t) => t.name === 'delegate')!;
+    expect((delegate.inputSchema.properties as any).base).toMatchObject({ type: 'string' });
+    // Claude Code's delegate takes no key: it gets the identical-call match only.
+    expect(delegate.inputSchema.properties).not.toHaveProperty('key');
+    expect(delegate.inputSchema.required).toEqual(['brief']);
+    h.started[1]!.settle();
+    await h.service.waitFor(second, 5000);
+  });
+
+  it('AE8: the discard tool refuses an unmerged task and names the loss, and force removes it', async () => {
+    const h = await connectGit();
+    const taskId = await builtTask(h);
+    const refused = await h.call('discard', { task: taskId });
+    expect(refused.isError).toBe(true);
+    expect(h.textOf(refused)).toMatch(/1 commit.*force/);
+    const forced = await h.call('discard', { task: taskId, force: true });
+    expect(forced.isError).toBeFalsy();
+    expect(h.textOf(forced)).toMatch(/discarded/);
+    expect(git(h.root, 'branch', '--list', `subzero/${taskId}`)).toBe('');
+    const { tools } = await h.client.listTools();
+    expect(tools.find((t) => t.name === 'discard')!.description).toMatch(/force.*lose/i);
+  });
+
+  it('the discard tool reaches only the tasks of its own conversation, and refuses when the conversation is unknown', async () => {
+    let session: string | undefined = 'A';
+    const h = await connectManual(YAML, () => session, { resume: true });
+    commitAll(h.root);
+    const taskId = h.idIn(h.textOf(await h.call('delegate', { agent: 'builder', brief: 'a', wait: false })));
+    await until(() => h.started.length === 1);
+    h.started[0]!.settle();
+    await h.service.waitFor(taskId, 5000);
+    session = undefined;
+    const unknown = await h.call('discard', { task: taskId, force: true });
+    expect(unknown.isError).toBe(true);
+    expect(h.textOf(unknown)).toMatch(/could not be identified/);
+    session = 'B';
+    const other = await h.call('discard', { task: taskId, force: true });
+    expect(other.isError).toBe(true);
+    expect(h.textOf(other)).toMatch(/another conversation/);
+    expect((await h.call('discard', {})).isError).toBe(true);
+  });
+});
 
 describe('ClaudeMcpServer', () => {
   it('cancels the previous session when a new session is observed on a request', async () => {
@@ -126,11 +376,13 @@ describe('ClaudeMcpServer', () => {
     expect(textOf(result)).toMatch(/missing.*subzero init.*Agent tool.*passback/s);
     expect(await service.list()).toEqual([]);
   });
-  it('exposes five tools and only delegate and await are always loaded', async () => {
+  it('exposes six tools and only delegate and await are always loaded', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(['await', 'cancel', 'continue', 'delegate', 'tasks']);
+    expect(tools.map((t) => t.name).sort()).toEqual(['await', 'cancel', 'continue', 'delegate', 'discard', 'tasks']);
     for (const tool of tools) expect(Boolean(tool._meta?.['anthropic/alwaysLoad'])).toBe(tool.name === 'delegate' || tool.name === 'await');
+    expect(tools.find((tool) => tool.name === 'delegate')?.inputSchema.properties?.workspace)
+      .toMatchObject({ enum: ['shared', 'worktree'], description: expect.stringMatching(/omit.*agent/i) });
     expect(client.getInstructions()).toMatch(/self-contained brief/);
     expect(client.getInstructions()).toMatch(/cannot see this conversation/);
     expect(client.getInstructions()).not.toMatch(/configured/i);
@@ -247,19 +499,20 @@ describe('ClaudeMcpServer', () => {
     const second = textOf(await call('delegate', { agent: 'other', brief: 'two', wait: false }));
     const third = textOf(await call('delegate', { agent: 'other', brief: 'three', wait: false }));
     expect(first).toMatch(/^task: sz-[a-z2-7]{6} · running, started \d{4}-[\d\-T:.Z]+ \(\d+s ago\)/);
-    expect(second).toContain("queued, not launched yet: no child is running; it starts when model local/qwen has room (place 1 in this session's queue, waiting ");
+    expect(second).toContain("queued, not launched yet: no child is running; it starts when model local/qwen has room (place 1 in this session's queue)");
     expect(third).toContain("place 2 in this session's queue");
     for (const reply of [second, third]) expect(reply).not.toMatch(/running, started|still running|\bstarted\b/);
     expect(started.length).toBe(1);
   });
 
-  it('shows queued with its place and wait in tasks(task), never running, and moves the place when the first one is cancelled', async () => {
+  it('shows queued with its place and no wait in tasks(task), never running, and moves the place when the first one is cancelled', async () => {
     const { call, textOf, idIn } = await connectManual();
     await call('delegate', { agent: 'helper', brief: 'one', wait: false });
     const second = idIn(textOf(await call('delegate', { agent: 'other', brief: 'two', wait: false })));
     const third = idIn(textOf(await call('delegate', { agent: 'other', brief: 'three', wait: false })));
     const shown = textOf(await call('tasks', { task: third }));
-    expect(shown).toMatch(/queued, not launched yet: .* \(place 2 in this session's queue, waiting \d+s\)/);
+    expect(shown).toMatch(/queued, not launched yet: .* \(place 2 in this session's queue\)/);
+    expect(shown).not.toMatch(/waiting|\d+s\b/);
     expect(shown).not.toMatch(/running, started|still running|\bstarted\b/);
     expect(textOf(await call('cancel', { task: second }))).toMatch(/cancelled/);
     expect(textOf(await call('tasks', { task: third }))).toContain("place 1 in this session's queue");
@@ -282,7 +535,7 @@ describe('ClaudeMcpServer', () => {
     expect(textOf(await call('await', { tasks: [second], timeout_s: 5 }))).toMatch(/status: completed/);
   });
 
-  it('shows a task queued in another process as queued with its wait and no place', async () => {
+  it('shows a task queued in another process as queued with no place and no wait', async () => {
     const owner = await connectManual();
     await owner.call('delegate', { agent: 'helper', brief: 'one', wait: false });
     const second = owner.idIn(owner.textOf(await owner.call('delegate', { agent: 'other', brief: 'two', wait: false })));
@@ -294,7 +547,8 @@ describe('ClaudeMcpServer', () => {
     await Promise.all([server.connect(a), client.connect(b)]);
     const text = (r: any) => r.content.map((c: any) => c.text).join('\n') as string;
     const shown = text(await client.callTool({ name: 'tasks', arguments: { task: second } }, CallToolResultSchema));
-    expect(shown).toMatch(/queued, not launched yet: .*model local\/qwen .*waiting \d+s/);
+    expect(shown).toMatch(/queued, not launched yet: .*model local\/qwen .*\(in another session's queue\)/);
+    expect(shown).not.toMatch(/waiting|\d+s\b/);
     expect(shown).not.toMatch(/place \d|this session's queue|running, started|still running|\bstarted\b/);
     expect(shown).toMatch(/another process/);
     const listing = text(await client.callTool({ name: 'tasks', arguments: {} }, CallToolResultSchema));
@@ -526,7 +780,7 @@ describe('ClaudeMcpServer tiers, general, fallback and await bounds', () => {
     const { client, root } = await connect({}, null, undefined, TIERED_YAML);
     const delegateText = async () => {
       const { tools } = await client.listTools();
-      expect(tools.map((t) => t.name).sort()).toEqual(['await', 'cancel', 'continue', 'delegate', 'tasks']);
+      expect(tools.map((t) => t.name).sort()).toEqual(['await', 'cancel', 'continue', 'delegate', 'discard', 'tasks']);
       return tools.find((t) => t.name === 'delegate')!.description!;
     };
     writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'agents: [');
@@ -964,5 +1218,149 @@ describe('ClaudeMcpServer continue, early end and wake markers by turn', () => {
     await until(() => done(h, `${id}#2`) !== undefined);
     expect(done(h, `${id}#2`)!.notice).toMatch(/turn 2/);
     expect(done(h, `${id}#2`)!.notice).toContain('second answer');
+  });
+});
+
+describe('ClaudeMcpServer require_agent', () => {
+  const REQUIRED = `require_agent: true\n${WITH_BUILDER}`;
+  const delegateTool = async (client: Awaited<ReturnType<typeof connect>>['client']) => (await client.listTools()).tools.find((t) => t.name === 'delegate')!;
+
+  it('covers AE7: a delegate with no agent is a plain tool error that lists the named agents and has no pass-back or failure prefix, and makes no task', async () => {
+    const h = await connectManual(REQUIRED, 'S');
+    for (const args of [{ brief: 'go' }, { agent: 'delegate', brief: 'go' }, { agent: '', brief: 'go' }, { agent: 'buidler', brief: 'go' }]) {
+      const reply = await h.call('delegate', args);
+      const text = h.textOf(reply);
+      expect(reply.isError, JSON.stringify(args)).toBe(true);
+      expect(text).toMatch(/requires a named agent/);
+      expect(text).toMatch(/builder/);
+      expect(text).not.toMatch(/pass-back|passback|Agent tool|subzero failed/);
+    }
+    expect(h.started).toEqual([]);
+    // A tier error keeps its pass-back.
+    const tier = h.textOf(await h.call('delegate', { agent: 'builder', tier: 'tier:nope', brief: 'go' }));
+    expect(tier).toMatch(/pass-back|passback/);
+    expect(await h.call('delegate', { agent: 'builder', brief: 'go' })).not.toMatchObject({ isError: true });
+  });
+
+  it('covers AE6: the description does not say that no agent runs the general agent, and does without the key', async () => {
+    const required = (await delegateTool((await connect({}, null, undefined, REQUIRED)).client)).description!;
+    expect(required).not.toMatch(/general agent/);
+    expect(required).toMatch(/Delegate a task to a subzero agent/);
+    expect(required).toContain('- builder (worktree): builds in a worktree');
+    const plain = (await delegateTool((await connect({}, null, undefined, WITH_BUILDER)).client)).description!;
+    expect(plain).toContain('With no agent it runs the general agent.');
+  });
+
+  it('keeps the static description, with its default-agent sentence, when the file does not load', async () => {
+    const { client, root } = await connect({}, null, undefined, REQUIRED);
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'agents: [');
+    expect((await delegateTool(client)).description).toContain('With no agent it runs the general agent.');
+  });
+});
+
+describe('ClaudeMcpServer agent list', () => {
+  const STARTER_ONLY = TIERED_YAML.slice(0, TIERED_YAML.indexOf('  helper:\n'));
+  const delegateTool = async (client: Awaited<ReturnType<typeof connect>>['client']) => (await client.listTools()).tools.find((t) => t.name === 'delegate')!;
+
+  it('covers AE1: lists each defined agent, marks the worktree one and never lists general or fallback', async () => {
+    const { client } = await connect({}, null, undefined, WITH_BUILDER);
+    const text = (await delegateTool(client)).description!;
+    expect(text).toMatch(/Agents you can pass as agent:/);
+    expect(text).toContain('- builder (worktree): builds in a worktree');
+    expect(text).toContain('- reviewer: A reviewer with its own model for large');
+    expect(text).toMatch(/\(worktree\) means the agent runs in its own git worktree/);
+    expect(text).not.toMatch(/^- (general|fallback)\b/m);
+    // The tier sentence still comes before the agent block.
+    expect(text.indexOf('medium → r9700/Qwen3.8')).toBeGreaterThan(-1);
+    expect(text.indexOf('medium → r9700/Qwen3.8')).toBeLessThan(text.indexOf('Agents you can pass as agent:'));
+  });
+
+  it('covers AE4: lists no agents for a file with only the starter entries, and keeps the tiers', async () => {
+    expect(STARTER_ONLY).not.toMatch(/helper:/);
+    const { client } = await connect({}, null, undefined, STARTER_ONLY);
+    const text = (await delegateTool(client)).description!;
+    expect(text).not.toMatch(/Agents you can pass/);
+    expect(text).toMatch(/medium → r9700\/Qwen3.8 \(host pi\)/);
+  });
+
+  it('covers AE4: lists the tools with the static description and no list when the agent file is broken or off', async () => {
+    const { client, root } = await connect({}, null, undefined, WITH_BUILDER);
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'agents: [');
+    const broken = (await delegateTool(client)).description!;
+    expect(broken).toMatch(/Delegate a task to a subzero agent/);
+    expect(broken).not.toMatch(/Agents you can pass/);
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'enabled: false\n');
+    expect((await delegateTool(client)).description).toBe(broken);
+  });
+
+  it('covers AE5: shows an agent added between two listings', async () => {
+    const { client, root } = await connect({}, null, undefined, WITH_BUILDER);
+    expect((await delegateTool(client)).description).not.toContain('- scout:');
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), WITH_BUILDER.replace(/^agents:\n/m, 'agents:\n  scout:\n    description: Scouts the repository\n    tools: [read]\n    timeout: 30\n'));
+    expect((await delegateTool(client)).description).toContain('- scout: Scouts the repository');
+  });
+
+  it('lists the agents when no tier is routable, and still lists the tiers when no agent is defined', async () => {
+    const noTiers = WITH_BUILDER.replace(/ {4}(medium|small|cloud|large|default): \{ host: pi.*\n/g, (m) => m.replace('host: pi', 'host: farhost'));
+    const { client } = await connect({}, null, undefined, noTiers);
+    const text = (await delegateTool(client)).description!;
+    expect(text).not.toMatch(/→/);
+    expect(text).toContain('- builder (worktree): builds in a worktree');
+  });
+
+  it('points the agent property at the list, and still requires only the brief', async () => {
+    const { client } = await connect({}, null, undefined, WITH_BUILDER);
+    const tool = await delegateTool(client);
+    const schema = tool.inputSchema as any;
+    expect(schema.properties.agent.description).toMatch(/listed in the description of this tool/);
+    expect(schema.required).toEqual(['brief']);
+  });
+});
+
+describe('ClaudeMcpServer priority', () => {
+  const YAML = TIERED_YAML.replace('  parallel:\n', '  parallel:\n    r9700/Qwen3.8: 1\n');
+
+  it('offers priority on delegate and continue with the three levels', async () => {
+    const h = await connectManual(YAML, 'A');
+    const { tools } = await h.client.listTools();
+    for (const name of ['delegate', 'continue']) {
+      expect((tools.find((t) => t.name === name)!.inputSchema.properties as any).priority.enum).toEqual(['low', 'normal', 'high']);
+    }
+  });
+
+  it('covers AE7: refuses a priority that is none of the three, naming them, and starts no task', async () => {
+    const h = await connectManual(YAML, 'A');
+    const refused = await h.call('delegate', { brief: 'a', priority: 'urgent', wait: false });
+    expect(refused.isError).toBe(true);
+    expect(h.textOf(refused)).toMatch(/low, normal, high/);
+    expect(h.started).toHaveLength(0);
+  });
+
+  it('queues a high task ahead of a waiting normal one', async () => {
+    const h = await connectManual(YAML, 'A');
+    await h.call('delegate', { brief: 'running', wait: false });
+    const normal = h.textOf(await h.call('delegate', { brief: 'normal', wait: false }));
+    expect(normal).toMatch(/place 1/);
+    const high = h.textOf(await h.call('delegate', { brief: 'high', priority: 'high', wait: false }));
+    expect(high).toMatch(/place 1/);
+    const normalId = h.idIn(normal);
+    const listing = h.textOf(await h.call('tasks', {}));
+    expect(listing.split('\n').find((line) => line.includes(normalId))).toMatch(/place 2/);
+  });
+
+  it('passes the priority of a continue that opens a new turn, and refuses a bad one', async () => {
+    const h = await connectManual(YAML, 'A', { steers: true, resume: true });
+    const done = h.idIn(h.textOf(await h.call('delegate', { brief: 'first', wait: false })));
+    await until(() => h.started.length === 1);
+    h.started[0]!.emit({ kind: 'prompt_sent' });
+    h.started[0]!.settle();
+    await h.service.waitFor(done, 5000);
+    await h.call('delegate', { brief: 'running', wait: false });
+    await h.call('delegate', { brief: 'waiting', wait: false });
+    const refused = await h.call('continue', { task: done, message: 'more', priority: 'soon' });
+    expect(refused.isError).toBe(true);
+    expect(h.textOf(refused)).toMatch(/low, normal, high/);
+    const reply = h.textOf(await h.call('continue', { task: done, message: 'urgent', priority: 'high' }));
+    expect(reply).toMatch(/place 1/);
   });
 });

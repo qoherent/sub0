@@ -12,6 +12,9 @@ export function fakePi(root: string, mode: 'tui' | 'rpc' | 'json' | 'print' = 't
   const widgets: (string[] | undefined)[] = [];
   const registeredTools: any[] = [];
   const registeredCommands: any[] = [];
+  /** The extension event bus: every published event, and a switch that makes a publish throw. */
+  const events: { channel: string; data: any }[] = [];
+  const bus = { failing: false };
   /** Scripted dialog answers, taken in order; an empty queue answers as a dismissed dialog. */
   const answers = { select: [] as (string | undefined)[], input: [] as (string | undefined)[], confirm: [] as boolean[] };
   const dialogs: { kind: 'select' | 'input' | 'confirm'; title: string; detail?: unknown }[] = [];
@@ -38,6 +41,13 @@ export function fakePi(root: string, mode: 'tui' | 'rpc' | 'json' | 'print' = 't
       list.push(handler);
       handlers.set(event, list);
       return () => handlers.set(event, (handlers.get(event) ?? []).filter((h) => h !== handler));
+    },
+    events: {
+      emit: (channel: string, data: unknown) => {
+        if (bus.failing) throw new Error('subscriber failed');
+        events.push({ channel, data });
+      },
+      on: () => () => undefined,
     },
     sendMessage: (...args: unknown[]) => messages.push(args),
     sendUserMessage: (content: unknown) => { userMessages.push(content); },
@@ -66,7 +76,7 @@ export function fakePi(root: string, mode: 'tui' | 'rpc' | 'json' | 'print' = 't
   const command = (name: string, args: string) =>
     (commands.get(name) as { handler: (args: string, ctx: ExtensionContext) => Promise<void> }).handler(args, context);
   return {
-    api, context, tools, commands, messages, userMessages, notifications, widgets, registeredTools, registeredCommands,
+    api, context, tools, commands, messages, userMessages, notifications, widgets, registeredTools, registeredCommands, events, bus,
     answers, dialogs, emit, startRun, command,
     activeTools: () => [...active],
     setIdle: (value: boolean) => { idle = value; },

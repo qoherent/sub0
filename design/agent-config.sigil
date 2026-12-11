@@ -38,7 +38,10 @@ component AgentConfig {
     value holds a *removal entry*, which takes it out of the merged
     configuration.
     The agent file may hold an *enabled switch*, and an agent file whose enabled
-    switch is false switches subzero off for its project.
+    switch is false switches subzero off for its project. The agent file may
+    also hold a *require-agent switch*, which is false when absent. A project
+    whose agent file holds a require-agent switch that is true requires every
+    delegation to name an agent that the agent file defines.
 
     The models map holds a *tiers map* and a *parallel map*. The tiers map
     gives each *model tier* by name a
@@ -52,12 +55,16 @@ component AgentConfig {
     so the merged configuration must hold it.
 
     An agent entry has a *description*, the names of its skills, a *tool list*
-    and a *timeout*, and may name a model tier as its own tier and hold a
+    and may have a *timeout*. It may list the names of *named extensions* for its
+    children, and may name a model tier as its own tier and hold a
     *tier override* for any model tier. The entries named general and fallback
     have
     no description. A tier override replaces, for that agent only, any of the
     child host, the model and the thinking level of the model tier it names,
     and leaves the rest of that model tier as it is.
+
+    A *requested agent name* is the name supplied for lookup, which may be
+    unknown. It is distinct from the entry name of a resolved agent definition.
 
     An *agent definition* is one agent entry resolved at one model tier: the
     tier that the request names, or else the entry's own tier, or else the
@@ -65,7 +72,14 @@ component AgentConfig {
     timeout of the entry, and the child host, the model and the thinking level
     of that model tier after the entry's tier override for it. It is named
     after the entry, and named <entry>:<tier> when the request names a
-    model tier.
+    model tier. It also keeps the *entry name*, the name of the entry alone,
+    and the names of the named extensions of the entry, in the order the
+    entry lists them, which the child driver of its child host resolves.
+
+    An agent entry may also name its *workspace*, shared or worktree, where
+    shared is the default, and the agent definition carries it beside the entry
+    name. The agent file of a project may name it, because it only narrows
+    where a child writes.
 
     The parallel map gives the *parallel limit* of a model, keyed by the whole
     model, a positive whole number that is the most child runs that one
@@ -78,7 +92,8 @@ component AgentConfig {
     parallel limit to each model endpoint, one *endpoints entry* for each, and
     it is no longer part of the agent file or the global file.
 
-    The timeout is a required number of seconds. It limits the wall-clock time
+    A timeout is an optional positive number of seconds. When present, it
+    limits the wall-clock time
     of the child run of each turn from its spawn to its settlement, including
     skill verification, starts again each time a steering message is
     delivered into that child run, and does not run while the child run is
@@ -99,7 +114,7 @@ component AgentConfig {
     for a general agent and the built-in fallback agent has the tool list that
     only reads, both from the starter tools that the caller gives for the child
     host of the medium tier, as the init with a model writes them. A built-in
-    agent has no skills and a timeout of 1200 seconds, and an entry of the
+    agent has no skills or timeout, and an entry of the
     agents map with the same name replaces it. The medium tier, the general agent
     and the fallback agent that
     the init with a model adds to the agent file are the *starter entries*.
@@ -109,6 +124,20 @@ component AgentConfig {
     caller gives no supported child hosts. The medium tier is a routable tier
     on the same terms as any other, and a front end that routes by tier word
     leaves out a routable tier that has no tier word.
+
+    The *agent list* is the agent entries of the agent file other than the
+    general agent and the fallback agent, in the order the file holds them,
+    each with its name, its description and its workspace. It is for the
+    parent models, which see it in the description of their delegate tool, so
+    that a parent can name an agent instead of guessing. The global file
+    cannot define agents, so the agent list holds only the agents of the agent
+    file. The *agent list text* renders it with at most 10 agents, each
+    description cut to 100 characters and each name cut to 40, every run of
+    whitespace and control characters in a name or a description folded to one
+    space, and, when more agents exist, a last line that says how many are not
+    shown and that any defined agent can still be passed by name. It marks an
+    agent whose workspace is worktree and says what the mark means. It is
+    empty when the agent list is empty. It reads no file.
 
     A *tier word* is how a compound-engineering skill names the model of a
     generic subagent. The tier word cheapest capable maps to the model tier
@@ -163,7 +192,7 @@ component AgentConfig {
     against the *agent-file schema*, which consists only of the validation rules in
     this
     AgentConfig contract, merge the two layers by name, fill each default
-    agent, and validate the merged configuration: every model tier, every agent
+    agent, which marks that entry as a built-in agent, and validate the merged configuration: every model tier, every agent
     entry,
     the general agent, the fallback agent and the medium tier included, and every
     tier override. Resolve each skill folder relative to the directory of the
@@ -173,7 +202,12 @@ component AgentConfig {
     as the global layer, and the
     agent file layer is then empty, as if the agent file were missing, so
     that its enabled switch is not read and a key meant only for the agent
-    file is a global file error. The flow returns each agent entry, each
+    file is a global file error. The require-agent switch is read from the agent
+    file layer only. When it is true and the agent file defines no agent entry
+    other than general and fallback, the load fails with a load error that names
+    the switch, says that the project defines no named agent and names the agent
+    file, except in the lenient loads that guided setup uses to repair a file.
+    The flow returns each agent entry, each
     model tier, the child host options and the names of each routable tier to its
     caller, or stops with the off error when
     the agent file is missing and the merged configuration holds no medium tier,
@@ -183,7 +217,8 @@ component AgentConfig {
     file is unreadable or malformed or holds an endpoints map. One invalid
     model tier or agent entry fails the whole load.
 
-    On a request for an agent, resolve the agent entry for the agent name, or
+    On a request for an agent, resolve the agent entry for the
+    requested agent name, or
     the general agent when the request names no agent or an agent alias. A name
     that no agent entry of the merged configuration holds, a built-in agent
     included, stops the flow with the unknown agent error. Then choose the
@@ -264,13 +299,23 @@ component AgentConfig {
   }
 
   constraints {
+    An agent entry must be rejected, naming it, when its workspace is anything
+    other than shared or worktree.
+
     A model tier must be rejected with a load error that names it when it has
     no child host, no model or no thinking level. A tier override must be
     rejected with a load error that names its agent and its model tier when it
     names a model tier that is not configured or holds anything other than a
     child host, a model or a thinking level. An agent entry must be rejected,
     naming it, when its own tier is not a configured model tier, or when it
-    holds a child host, a model or a thinking level directly.
+    holds a child host, a model or a thinking level directly. An agent entry
+    must also be rejected, naming it, when its named extensions are not a list
+    of non-empty strings without a repeated name. The entries named general
+    and fallback may list named extensions like any other entry, and a
+    built-in one lists none. The load checks no name against the global
+    file, because the child driver of the child host resolves it when it
+    would start a child, and a name that is not a name, such as a path, is
+    reported then too.
 
     The merged configuration must be rejected with a load error that names the
     medium tier when the agent file exists and neither file holds a model tier
@@ -278,13 +323,15 @@ component AgentConfig {
     without it. When the caller gives no starter tools to a call that returns an
     agent definition, a general agent or fallback agent that the agents map does
     not hold must be rejected with a load error that names it. A call that
-    lists only the tier names, the routable tiers or the routing block needs no
-    tool list, and fills each built-in agent without one.
+    lists only the tier names, the routable tiers, the agent list or the
+    routing block needs no tool list, and fills each built-in agent without
+    one.
 
     The global file must be rejected with a load error that names the global
     file and the key when it holds anything other than a models map with a
     tiers map and a parallel map, the routing block or the child host options,
-    the enabled switch, a skills map and an agents map included. The key
+    the enabled switch, the require-agent switch, a skills map and an agents map
+    included. The key
     hosts must be a map whose every value is a map, and anything else gives a
     load error that names the global file, the key hosts and, for a value that
     is not a map, its child host. The load checks
@@ -343,8 +390,8 @@ component AgentConfig {
     saying that the map is empty and that the key goes, and guided setup removes
     the key.
 
-    An agent entry must be rejected, naming it, when it has no timeout or its
-    timeout is not a positive number of seconds.
+    An agent entry must be rejected, naming it, when its present timeout is not
+    a positive number of seconds.
 
     An agent entry that names a skill missing from the skills map must be
     rejected with the agent and the skill both named.
@@ -471,8 +518,8 @@ component AgentConfig {
     local/qwen3-coder-30b. With a global file that holds a medium
     tier and no agent file, the project is on, and the general agent resolves
     to a built-in agent on the medium tier with the tool list for a general
-    agent from the starter tools that the caller gives and a timeout of 1200
-    seconds, and the fallback agent to a built-in agent whose tool list only
+    agent from the starter tools that the caller gives and no timeout, and the
+    fallback agent to a built-in agent whose tool list only
     reads. With a global file that holds
     no medium tier and no agent file, the project is off with the off error.
     An agent file that holds only an enabled switch of false is off with the
@@ -583,7 +630,8 @@ component AgentConfig {
   }
 
   interface {
-    Resolve an agent entry of the merged configuration by name at a requested
+    Resolve an agent entry of the merged configuration by requested agent name at a
+    requested
     model tier,
     at its own tier or at the medium tier, and provide the agent definition
     with its child host, its model, its thinking level, its tool list, its
@@ -592,11 +640,17 @@ component AgentConfig {
     built-in agent from the starter tools that the caller gives, so that the
     general agent and the fallback agent resolve in a project that holds neither.
 
+    Provide the agent list of a project root that its caller hands over, and
+    render the agent list text of an agent list, so that each parent host
+    builds the description of its delegate tool the same way. A load error is
+    raised as it is, and its caller falls back to the description without the
+    list.
+
     Report which starter entries it added and which the agent file already
     held, and add the starter entries to the agent file under a project root
     that its caller hands over: the medium tier from a child host, a model and
     a thinking level, and the general agent and the fallback agent from the
-    starter tools that the caller gives and a timeout, each only when the
+    starter tools that the caller gives and an optional timeout, each only when the
     agent file does not hold it yet, with no skills, creating the agent file,
     its models map and its agents map when missing. Refuse with the load error
     when the file exists and does not load for a reason other than missing
@@ -644,6 +698,13 @@ component AgentConfig {
 
     List the names of every agent entry of the merged configuration, the
     built-in agents included, so that a caller can report them in an error.
+
+    Provide whether the project requires an agent, which is the require-agent
+    switch of the agent file, so that a caller that builds a description or
+    decides on a spawn reads it from the one place that loads it. Return an
+    *agent required error* that names the agent that was refused, when one was
+    named, and lists every agent entry that the agent file defines, a built-in
+    agent that the load filled in left out, so that a front end can show it.
 
     Return an *unknown agent error* that names the unknown name and every
     configured agent entry when a name is not configured, so that a front end

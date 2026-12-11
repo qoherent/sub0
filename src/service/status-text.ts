@@ -4,13 +4,49 @@
 // or a person whether a child has started, and every result text, comes through
 // here, so that no front end imports another front end for it.
 import type { StarterResult } from '../config/agent-config.js';
-import { isUnavailable, type DomainEvent, type Measure, type Result, type SessionUsage } from '../core/types.js';
-import type { CollectReply, ContinueReply, DelegateReply, TaskListing } from './delegation-service.js';
+import { isTaskId } from '../core/ids.js';
+import { isUnavailable, type AttachInvocation, type DomainEvent, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
+import type { CollectReply, ContinueReply, DelegateReply, DiscardReply, TaskListing } from './delegation-service.js';
 
 /** The running or queued status a collect reply ends in, or undefined when none of its turns is unsettled. */
 export function pendingOf(reply: CollectReply): Extract<CollectReply, { kind: 'running' | 'queued' }> | undefined {
   const last = reply.kind === 'results' ? reply.then : reply;
   return last !== undefined && (last.kind === 'running' || last.kind === 'queued') ? last : undefined;
+}
+
+/** A list of ids with each repeated id dropped, in first-seen order. */
+export function uniqueIds(ids: readonly string[]): string[] {
+  return [...new Set(ids)];
+}
+
+/** The position (`name[i]`) of the first value that is not a task id, or undefined when every value is one; the value itself is never returned. */
+export function badTaskIdAt(name: string, values: readonly unknown[]): string | undefined {
+  const index = values.findIndex((value) => typeof value !== 'string' || !isTaskId(value));
+  return index === -1 ? undefined : `${name}[${index}]`;
+}
+
+const SESSION_LIST_LIMIT = 20;
+
+/** The ids of this session that a model can recover with, newest first as the caller gave them. */
+export function sessionTasksText(sessionIds: readonly string[]): string {
+  if (sessionIds.length === 0) return 'this session has no tasks';
+  const shown = sessionIds.slice(0, SESSION_LIST_LIMIT).join(', ');
+  const more = sessionIds.length - SESSION_LIST_LIMIT;
+  return `this session's tasks, newest first: ${shown}${more > 0 ? `, and ${more} more` : ''}`;
+}
+
+function withSessionTasks(first: string, sessionIds: readonly string[] | undefined): string {
+  return sessionIds === undefined ? first : `${first}\n${sessionTasksText(sessionIds)}`;
+}
+
+/** The error for a value that is not a task id. It names where the value was and never repeats it. */
+export function invalidTaskIdText(position: string, sessionIds?: readonly string[]): string {
+  return withSessionTasks(`invalid task id at ${position}; a task id is "sz-" followed by six letters or digits, such as sz-abc234`, sessionIds);
+}
+
+/** The error for a well-formed task id that no task has. It names where the value was and never repeats it. */
+export function unknownTaskIdText(position: string, sessionIds?: readonly string[]): string {
+  return withSessionTasks(`unknown task id at ${position}; no task has that id`, sessionIds);
 }
 
 export function formatProgress(agent: string, latest: string, elapsedMs: number): string {
@@ -45,13 +81,15 @@ function describeReply(reply: DelegateReply | CollectReply, view: { agent: strin
   if (reply.kind === 'delivered') return `task: ${reply.taskId} · turn ${reply.turn} already reached you (${reply.status}); read it again with ${tools.read ?? tools.collect}`;
   const id = `task: ${reply.taskId}`;
   const lead = view !== undefined ? `${id} · ${view.agent}` : id;
-  if (reply.kind === 'abandoned') return `${lead} · abandoned: its owner process died, so it has no result`;
+  if (reply.kind === 'abandoned') {
+    return `${lead} · abandoned: its owner process died, so it has no result${reply.workspace !== undefined ? `; ${reply.workspace}` : ''}`;
+  }
   if (reply.kind === 'not_found') return `${id} · no such task`;
   const line = reply.kind === 'started' || reply.kind === 'running'
     ? formatStatusLine({ state: 'running', startedAt: reply.startedAt }, now)
     : reply.kind === 'queued'
-      ? formatStatusLine({ state: 'queued', model: reply.model, ...(reply.place !== undefined ? { place: reply.place } : {}), enqueuedAt: reply.enqueuedAt }, now)
-      : formatStatusLine(statusFacts({ ...(reply.startedAt !== undefined ? { startedAt: reply.startedAt } : {}), ...(reply.model !== undefined ? { model: reply.model } : {}), createdAt: reply.enqueuedAt }), now);
+      ? formatStatusLine({ state: 'queued', model: reply.model, ...(reply.place !== undefined ? { place: reply.place } : {}) }, now)
+      : formatStatusLine(statusFacts({ ...(reply.startedAt !== undefined ? { startedAt: reply.startedAt } : {}), ...(reply.model !== undefined ? { model: reply.model } : {}) }), now);
   if (reply.kind === 'started' || reply.kind === 'queued') return `${lead} · ${line}; collect it with ${tools.collect} or cancel it with ${tools.cancel}`;
   if (reply.kind === 'other_process') return `${lead} · ${line}; it belongs to another process, so it cannot be collected or cancelled here`;
   return `${lead} · ${line}`;
@@ -111,12 +149,61 @@ export function formatUsage(usage: SessionUsage): string {
   ].join(' · ');
 }
 
+/** A word as a shell reads it: left alone when it holds only safe characters, else in single quotes. */
+function shellWord(word: string): string {
+  return /^[A-Za-z0-9_./:=+@%-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+}
+
+/** An attach invocation as one line: the environment assignments, then the command. A value is quoted, because an agent name is free text. */
+export function formatAttachInvocation(invocation: AttachInvocation): string {
+  const assignments = Object.entries(invocation.env).map(([name, value]) => `${name}=${shellWord(value)}`);
+  return [...assignments, ...invocation.command.map(shellWord)].join(' ');
+}
+
+/**
+ * Where the worktree of a task is, for a listing or a status: its path and branch while the directory exists, and
+ * what became of it otherwise. Nothing for a shared task or a worktree that was never prepared.
+ */
+export function describeWorkspace(workspace: WorkspaceRecord | undefined, directoryExists: boolean): string | undefined {
+  if (workspace === undefined || workspace.kind !== 'worktree') return undefined;
+  if (workspace.discarded === true) return 'worktree discarded';
+  if (workspace.removed === true) return 'worktree removed (nothing changed)';
+  if (workspace.path === undefined || workspace.branch === undefined) return undefined;
+  return directoryExists
+    ? `worktree ${workspace.path} (task branch ${workspace.branch}${workspace.base !== undefined ? `, base ${workspace.base.ref}` : ''})`
+    : `worktree directory is missing (${workspace.path}); check branch ${workspace.branch} for committed work`;
+}
+
+/** What `discard` answers: the steps it took, or why it took none. */
+export function describeDiscardReply(reply: DiscardReply): string {
+  return reply.kind === 'discarded'
+    ? `task: ${reply.taskId} · discarded: ${reply.steps.join('; ')}`
+    : `task: ${reply.taskId} · not discarded: ${reply.reason}`;
+}
+
+/** What a worktree task tells its parent: where its work is, and what the workspace did with it. */
+function workspaceLines(workspace: WorkspaceFacts): string[] {
+  if (workspace.removed === true) return ['workspace: nothing changed, so the worktree and its branch were removed'];
+  const parts = [
+    `workspace: worktree ${workspace.path}`,
+    `branch ${workspace.branch}`,
+    ...(workspace.commit !== undefined ? [`commit ${workspace.commit}`] : []),
+    `start ${workspace.startCommit}${workspace.base !== undefined ? ` (base ${workspace.base})` : ''}`,
+    ...(workspace.changed !== undefined ? [workspace.changed ? 'changed' : 'unchanged'] : []),
+  ];
+  const lines = [parts.join(' · ')];
+  if (workspace.note !== undefined) lines.push(`note: ${workspace.note}`);
+  if (workspace.dirtyRoot === true) lines.push('note: the project root had uncommitted changes that the child did not see');
+  return lines;
+}
+
 /** The task id comes first so it survives compaction of the parent's history. */
 export function formatResult(result: Result): string {
   const head = [`task: ${result.taskId}`, ...(result.turn !== undefined ? [`turn ${result.turn}`] : []), result.agent, `status: ${result.status}`];
   if (result.failureKind !== undefined) head.push(`failure: ${result.failureKind}`);
   const lines = [head.join(' · ')];
   if (result.message !== undefined) lines.push(`message: ${result.message}`);
+  if (result.workspace !== undefined) lines.push(...workspaceLines(result.workspace));
   if (result.heldNotDelivered !== undefined) {
     lines.push(`note: ${result.heldNotDelivered} follow-up message${result.heldNotDelivered === 1 ? '' : 's'} held for this turn did not reach the child`);
   }
@@ -130,32 +217,27 @@ export function formatResult(result: Result): string {
 
 /** What a reader knows of a task that has no result yet. */
 export type StatusFacts =
-  | { state: 'queued'; model?: string; place?: number; enqueuedAt: string }
+  | { state: 'queued'; model?: string; place?: number }
   | { state: 'running'; startedAt: string };
 
 /** A task with a start time is running; a task without one has not launched, whatever its stored status says. */
-export function statusFacts(task: { startedAt?: string; model?: string; queuePlace?: number; createdAt: string; enqueuedAt?: string }): StatusFacts {
+export function statusFacts(task: { startedAt?: string; model?: string; queuePlace?: number }): StatusFacts {
   if (task.startedAt !== undefined) return { state: 'running', startedAt: task.startedAt };
   return {
     state: 'queued',
     ...(task.model !== undefined ? { model: task.model } : {}),
     ...(task.queuePlace !== undefined ? { place: task.queuePlace } : {}),
-    // The time waited counts from the enqueue time of the latest turn, which is the creation time for turn 1.
-    enqueuedAt: task.enqueuedAt ?? task.createdAt,
   };
 }
 
-/** The status line of a task with no result: queued with its place and wait, or running with its start time. */
+/** The status line of a task with no result: queued with its place and no clock, or running with its start time. */
 export function formatStatusLine(facts: StatusFacts, now = Date.now()): string {
   if (facts.state === 'running') {
     return `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
   }
-  const waiting = formatElapsed(now - Date.parse(facts.enqueuedAt));
   const model = facts.model ?? 'unknown';
-  const where =
-    facts.place !== undefined
-      ? `place ${facts.place} in this session's queue, waiting ${waiting}`
-      : `in another session's queue, waiting ${waiting}`;
+  // No time waited: a number that grows while the task only waits for a slot reads as a stall.
+  const where = facts.place !== undefined ? `place ${facts.place} in this session's queue` : `in another session's queue`;
   return `queued, not launched yet: no child is running; it starts when model ${model} has room (${where})`;
 }
 
@@ -169,12 +251,26 @@ export function withNotice(text: string, notice: string | undefined): string {
 
 /** The row of a listing: queued or running by its status line, anything else by its stored status. */
 export function listingStatus(t: TaskListing, now = Date.now()): string {
-  return t.status === 'running' ? formatStatusLine(statusFacts(t), now) : t.status;
+  const status = t.status === 'running' ? formatStatusLine(statusFacts(t), now) : t.status;
+  return t.workspace !== undefined ? `${status} · ${t.workspace}` : status;
 }
 
-export function completionNotice(taskId: string, status: string, live: TaskListing[], collectTool: string, turn?: number, now = Date.now()): string {
+export function completionNotice(
+  taskId: string,
+  status: string,
+  live: TaskListing[],
+  collectTool: string,
+  turn?: number,
+  now = Date.now(),
+  workspace?: WorkspaceFacts,
+): string {
   const named = turn !== undefined && turn >= 2 ? `task ${taskId} turn ${turn}` : `task ${taskId}`;
   const lines = [`${named} ${status}; collect its result with ${collectTool}.`];
+  if (workspace !== undefined && workspace.removed !== true) {
+    if (workspace.note !== undefined) lines.push(`Workspace: ${workspace.note}. Check ${workspace.path} and branch ${workspace.branch}.`);
+    else if (workspace.commit !== undefined) lines.push(`Its work is on branch ${workspace.branch} at commit ${workspace.commit}, in ${workspace.path}.`);
+    else lines.push(`Check workspace ${workspace.path} and branch ${workspace.branch} for its work.`);
+  }
   if (live.length > 0) {
     lines.push('Still running:');
     for (const task of live) lines.push(`- ${task.taskId} · ${task.agent} · ${listingStatus(task, now)}`);
@@ -185,6 +281,16 @@ export function completionNotice(taskId: string, status: string, live: TaskListi
 
 export function stopNotice(taskId: string): string {
   return `task ${taskId} was stopped; no action is needed.`;
+}
+
+/** Details from a cancelled result that need the caller's attention. */
+export function cancellationDetails(result: Result): string[] {
+  return [result.message, result.workspace?.note].filter((value): value is string => value !== undefined && value !== '');
+}
+
+/** Cancellation warnings are retained with the task ID so partial cleanup is visible. */
+export function cancelWarnings(warnings: readonly { taskId: string; message: string }[] | undefined): string {
+  return warnings?.map(({ taskId, message }) => `\ntask ${taskId}: ${message}`).join('') ?? '';
 }
 
 /** What `init <model>` reports about the starter entries: one line each. */

@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  BUILT_IN_TIMEOUT,
   LoadError,
   MissingAgentFileError,
   ProjectDisabledError,
@@ -109,11 +108,10 @@ describe('docs/configuration.md', () => {
       // The limit of the model is inherited, and the routing key too.
       expect(catalog.limits.get('local/qwen3-coder-30b')).toBe(1);
       expect(catalog.routing.hook).toBe(true);
-      // Built-in agents fill general and fallback: 1200 seconds, no skills, the host's starter tools.
-      expect(BUILT_IN_TIMEOUT).toBe(1200);
-      expect(DOC).toContain('the timeout is 1200 seconds');
-      expect(catalog.entries.get('general')).toMatchObject({ timeout: 1200, skills: [], tools: STARTER().general });
-      expect(catalog.entries.get('fallback')).toMatchObject({ timeout: 1200, skills: [], tools: STARTER().fallback });
+      // Built-in agents fill general and fallback without an execution timeout.
+      expect(DOC).toContain('no execution timeout');
+      expect(catalog.entries.get('general')).toMatchObject({ skills: [], tools: STARTER().general });
+      expect(catalog.entries.get('fallback')).toMatchObject({ skills: [], tools: STARTER().fallback });
     });
 
     it('turns subzero on with no project file, and a project agent replaces the built-in one', () => {
@@ -144,8 +142,8 @@ describe('docs/configuration.md', () => {
       expect(() => loadCatalog(projectWith('routing: { hook: true }\n'), { starterAgents: STARTER })).toThrow(LoadError);
     });
 
-    it('holds only models.tiers, models.parallel, routing and hosts.pi.extensions, and an error names the file and the key', () => {
-      for (const key of ['models.tiers', 'models.parallel', 'routing', 'hosts.pi.extensions']) expect(sectionOfDoc(GLOBAL_SECTION)).toContain(key);
+    it('holds only models.tiers, models.parallel, routing, hosts.pi.extensions and hosts.pi.named_extensions, and an error names the file and the key', () => {
+      for (const key of ['models.tiers', 'models.parallel', 'routing', 'hosts.pi.extensions', 'hosts.pi.named_extensions']) expect(sectionOfDoc(GLOBAL_SECTION)).toContain(key);
       const file = useGlobalConfig('agents:\n  a: { tools: [read], timeout: 5 }\n');
       expect(() => loadCatalog(projectWith(MINIMAL), { starterAgents: STARTER })).toThrow(`not "agents": ${file}`);
       for (const [yaml, fragment] of [
@@ -191,15 +189,50 @@ describe('docs/configuration.md', () => {
       expect(() => loadCatalog(projectWith(`hosts:\n  pi:\n    extensions: []\n${MINIMAL}`), { starterAgents: STARTER })).toThrow(/global file only/);
       expect(text).toMatch(/A project file that holds a `hosts` key is a load error that names the project file/);
       expect(text).toMatch(/a repository must not be able to load code into your children/);
-      expect(text).toMatch(/an extension dialog blocks in RPC mode/);
+      expect(text).toMatch(/child runs cancel select, confirm, input and editor dialogs/);
+      expect(text).toMatch(/model listing and model checks have their own deadlines/);
       expect(text).toMatch(/Child runs, the model listing of guided init \(`subzero config models`\) and the model check \(`subzero config check`\)/);
       expect(text).toMatch(/absolute or starts with `~\/`/);
       expect(text).toMatch(/Whether the file exists is not checked when the config loads/);
       expect(text).toMatch(/Subzero\s+trusts the process environment as a whole/);
       expect(text).toMatch(/no sandbox against an extension/);
-      expect(DOC).toMatch(/Only `models.tiers`, `models.parallel`, `routing` and `hosts.pi.extensions`/);
+      expect(DOC).toMatch(/Only `models.tiers`, `models.parallel`,\s+`routing`, `hosts.pi.extensions` and `hosts.pi.named_extensions`/);
       expect(CHANGELOG).toContain('`hosts.pi.extensions`');
       expect(flat(read('docs/target-claude-pi.md'))).toContain('`hosts.pi.extensions` of the global file');
+    });
+
+    it('documents named_extensions with examples that load, resolve an agent by name and fail for a name nobody defines', () => {
+      const named = yamlBlocks(GLOBAL_SECTION).find((block) => block.includes('named_extensions:'))!;
+      const agentBlock = yamlBlocks(GLOBAL_SECTION).find((block) => block.includes('extensions: [egg-memory]'))!;
+      expect(named).toBe('# ~/.agents/subzero.yaml\nhosts:\n  pi:\n    named_extensions:\n      egg-memory: ~/.pi/pi-egg-memory/index.ts\n');
+      const home = tempDir('subzero-confighome-');
+      mkdirSync(path.join(home, '.pi', 'pi-egg-memory'), { recursive: true });
+      writeFileSync(path.join(home, '.pi', 'pi-egg-memory', 'index.ts'), '');
+      const homedir = vi.spyOn(os, 'homedir').mockReturnValue(home);
+      try {
+        const fileAtDefaultPlace = path.join(home, '.agents', 'subzero.yaml');
+        mkdirSync(path.dirname(fileAtDefaultPlace), { recursive: true });
+        writeFileSync(fileAtDefaultPlace, `${globalYaml!}${named}`);
+        vi.stubEnv('SUBZERO_GLOBAL_CONFIG', '');
+        // The agent example adds `critic` to the project's agents.
+        const root = projectWith(MINIMAL + agentBlock.split('agents:\n')[1]!);
+        const catalog = loadCatalog(root, { starterAgents: STARTER });
+        const critic = resolveAgent(catalog, 'critic');
+        expect(critic.extensions).toEqual(['egg-memory']);
+        const egg = path.join(home, '.pi', 'pi-egg-memory', 'index.ts');
+        expect(piExtensionsOf(catalog.childHostOptions.pi, critic.extensions).files).toEqual([egg]);
+        // An agent that lists no name loads none of them, and a name nobody defines fails with a message that names it.
+        expect(piExtensionsOf(catalog.childHostOptions.pi, resolveAgent(catalog, 'general').extensions).files).toEqual([]);
+        expect(piExtensionsOf(catalog.childHostOptions.pi, ['nobody']).problem).toContain('"nobody"');
+      } finally {
+        vi.unstubAllEnvs();
+        homedir.mockRestore();
+      }
+      const text = flat(sectionOfDoc(GLOBAL_SECTION));
+      expect(text).toMatch(/The project file is committed and shared, so it can only pick from the entries in your global file and can never give a path/);
+      expect(text).toMatch(/pi's `--tools` filters extension tools|applies that list to the tools an extension registers/);
+      expect(text).toMatch(/can bypass the extension/);
+      expect(CHANGELOG).toContain('`hosts.pi.named_extensions`');
     });
 
     it('merges limits by model, ignores an inherited limit nothing uses, and keeps an own unused limit an error', () => {
@@ -258,7 +291,7 @@ describe('docs/configuration.md', () => {
   });
 
   it('names every key of a tier, an agent, and the routing block', () => {
-    for (const key of ['host', 'model', 'thinking', 'description', 'tools', 'timeout', 'skills', 'tier', 'tiers', 'hook', 'generic_agents', 'parallel', 'enabled']) {
+    for (const key of ['host', 'model', 'thinking', 'description', 'tools', 'timeout', 'skills', 'tier', 'tiers', 'hook', 'generic_agents', 'parallel', 'enabled', 'require_agent']) {
       expect(DOC, key).toContain(`\`${key}\``);
     }
   });
@@ -272,10 +305,10 @@ describe('docs/configuration.md', () => {
 
     it('defaults.timeout does not give an agent a timeout', () => {
       const root = projectWith(`defaults: { timeout: 99 }\n${MINIMAL}  a:\n    description: d\n    tools: [read]\n`);
-      expect(() => loadAgentFile(root)).toThrow(/timeout is required/);
+      expect(resolveAgent(loadAgentFile(root), 'a').timeout).toBeUndefined();
     });
 
-    it.each(['instructions', 'permissions', 'delegates', 'expose', 'result', 'output', 'process', 'record', 'retention', 'workspace'])(
+    it.each(['instructions', 'permissions', 'delegates', 'expose', 'result', 'output', 'process', 'record', 'retention'])(
       'the agent field %s is an unknown-key error',
       (key) => {
         const root = projectWith(`${MINIMAL}  a:\n    description: d\n    tools: [read]\n    timeout: 5\n    ${key}: x\n`);
@@ -376,7 +409,7 @@ describe('docs/configuration.md', () => {
       ['description is required', `${MINIMAL}  a:\n    tools: [read]\n    timeout: 5\n`],
       ['model cannot be set on an agent', `${MINIMAL}  a:\n    description: d\n    tools: [read]\n    timeout: 5\n    model: x/y\n`],
       ['unknown key "color"', `${MINIMAL}  a:\n    description: d\n    tools: [read]\n    timeout: 5\n    color: red\n`],
-      ['timeout is required (seconds)', `${MINIMAL}  a:\n    description: d\n    tools: [read]\n`],
+      ['timeout must be a positive number of seconds', `${MINIMAL}  a:\n    description: d\n    tools: [read]\n    timeout: 0\n`],
       ['skill "nope" is not in the skills map', `${MINIMAL}  a:\n    description: d\n    tools: [read]\n    timeout: 5\n    skills: [nope]\n`],
       ['no tier or tier override uses it', MINIMAL.replace('agents:', '  parallel:\n    zzz/y: 1\nagents:')],
       ['the agent file holds "endpoints:"', `endpoints:\n  zzz: { parallel: 1 }\n${MINIMAL}`],
@@ -444,5 +477,128 @@ describe('docs/configuration.md', () => {
     }
     expect(DOC_RAW).not.toContain('—');
     expect(DOC_RAW).not.toMatch(/\b(seamless(ly)?|powerful|robust|leverage|supercharge|effortless(ly)?|cutting-edge)\b/i);
+  });
+});
+
+describe('worktree documentation', () => {
+  const worktrees = flat(sectionOfDoc('Worktrees: a child in a git worktree of its own'));
+
+  it('documents the workspace key in the agents table, with its values and the load error', () => {
+    const agents = flat(sectionOfDoc('`agents`: what you can ask for by name'));
+    expect(agents).toMatch(/`workspace` \| no \| Where the agent's children work: `shared` \(the project root, the default\) or `worktree`/);
+    expect(agents).toMatch(/Any other value is a load error that names the agent/);
+  });
+
+  it('explains how to ask for a worktree, what happens, the discard rules and the failure', () => {
+    expect(worktrees).toMatch(/`workspace: "worktree"` \(or `"shared"`\) on Claude Code's `delegate`, `worktree: true` \(or `false`\) on pi's `subagent`/);
+    expect(worktrees).toMatch(/A request wins over the agent in either direction/);
+    expect(worktrees).toContain('`subzero/<task id>`');
+    expect(worktrees).toContain('.agents/subzero/worktrees/<task id>/');
+    expect(worktrees).toMatch(/does not see the root's uncommitted edits/);
+    expect(worktrees).toMatch(/`SUBZERO_PROJECT_ROOT` still names the shared project root/);
+    expect(worktrees).toMatch(/A task that changed nothing .* removed at once/);
+    expect(worktrees).toMatch(/A crash, an abandoned task or a forced shutdown commits nothing/);
+    expect(worktrees).toMatch(/never falls back to the shared root/);
+    expect(worktrees).toMatch(/`subzero discard <task id> \[--force\]`/);
+    expect(worktrees).toMatch(/A squash or rebase merge is not seen as merged/);
+    expect(worktrees).toMatch(/A parent's tools reach only the tasks of their own conversation; the command line reaches any task/);
+  });
+
+  it('lists every limit a person needs before relying on a worktree', () => {
+    expect(worktrees).toMatch(/tracked files only: no `node_modules`, build output or `.env`/);
+    expect(worktrees).toMatch(/Submodules, Git LFS and sparse checkouts are not supported/);
+    expect(worktrees).toMatch(/use relative paths/);
+    expect(worktrees).toMatch(/`git add -A` commits anything git does not ignore/);
+    expect(worktrees).toMatch(/Each parallel builder costs a full checkout/);
+    expect(worktrees).toMatch(/`git clean -ffdx` in the root deletes them/);
+    expect(worktrees).toMatch(/stale lock .* Remove the lock file/);
+    expect(worktrees).toMatch(/Running subzero itself inside a worktree is not supported/);
+    expect(worktrees).toMatch(/let a cloned repository make subzero create branches and commits in your repository/);
+  });
+
+  it('is announced in the README, the status page and the CHANGELOG, and the README still keeps Claude worktree spawns on Claude', () => {
+    expect(README).toMatch(/worktree[^.]*fork[^.]*(stay|stays) on Claude/is);
+    expect(README).toContain('/subzero discard <id>');
+    expect(read('docs/status.md')).toMatch(/Per-child git worktree isolation \| Built on both parents/);
+    expect(CHANGELOG).toMatch(/Git worktrees for parallel writers/);
+  });
+});
+
+describe('agent list documentation', () => {
+  const agents = flat(sectionOfDoc('`agents`: what you can ask for by name'));
+
+  it('explains what the parent sees, with the bounds, the omissions, the refresh and the prompt exposure', () => {
+    expect(agents).toContain('### What the parent sees');
+    expect(agents).toMatch(/Every agent except `general` and `fallback`/);
+    expect(agents).toMatch(/The global file cannot define agents/);
+    expect(agents).toMatch(/At most 10 agents are listed, each description is cut to 100 characters and each name to 40/);
+    expect(agents).toMatch(/last line says how many are not shown/);
+    expect(agents).toMatch(/Claude Code rebuilds the text at every tool listing/);
+    expect(agents).toMatch(/pi rebuilds it at the start of a session and after an init write/);
+    expect(agents).toMatch(/The text reaches the parent's prompt/);
+  });
+
+  it('records that a long or spaced name is listed in altered form and is then not callable', () => {
+    expect(agents).toMatch(/Known limit: a long or spaced name is listed in altered form/);
+    expect(agents).toMatch(/runs the read-only `fallback` agent/);
+  });
+
+  it('no longer says that Claude does not see the agents, or that workspace is an unsupported agent field', () => {
+    expect(DOC).not.toMatch(/Claude does not see your agents/);
+    expect(DOC).not.toMatch(/not shown to Claude in this preview/);
+    const unsupported = flat(sectionOfDoc('Not supported yet'));
+    expect(unsupported).toMatch(/\*\*Agent fields\*\* `instructions`/);
+    expect(unsupported).not.toMatch(/`workspace`/);
+  });
+
+  it('records the change in the changelog', () => {
+    expect(CHANGELOG).toMatch(/The parent sees your agents/);
+  });
+});
+
+describe('settle event and priority documentation', () => {
+  const limits = flat(sectionOfDoc('`models.parallel`: limits per model'));
+  const event = flat(sectionOfDoc('The settle event (pi)'));
+
+  it('says how priority orders the queue, and what it never does', () => {
+    expect(limits).toContain('### Priority: which waiting task starts first');
+    expect(limits).toMatch(/optional `priority` of `low`, `normal` or `high`/);
+    expect(limits).toMatch(/highest priority starts first, and tasks of equal priority start in the order they queued/);
+    expect(limits).toMatch(/never stops, pauses or replaces a child that is already running/);
+    expect(limits).toMatch(/`low` task can wait without bound/);
+    expect(limits).toMatch(/refused with an error that names them/);
+  });
+
+  it('no longer calls the queue only first come first served', () => {
+    expect(limits).not.toMatch(/waits as queued, first come first served/);
+    expect(flat(read('docs/design.md'))).not.toMatch(/released first come first served/);
+  });
+
+  it('names the channel, every field and the version', () => {
+    expect(event).toContain('pi.events.on(\'subzero:turn-settled\'');
+    for (const field of ['version', 'sessionId', 'taskId', 'turn', 'agent', 'status', 'failureKind', 'message', 'durationMs', 'usage', 'workspace', 'meta']) {
+      expect(event).toContain(`\`${field}\``);
+    }
+    expect(event).toMatch(/\| `version` \| `1` \|/);
+  });
+
+  it('says when it fires and when it does not, and that Claude Code has none', () => {
+    expect(event).toMatch(/Claude Code has no structured event/);
+    expect(event).toMatch(/including a turn that a `subzero_await` call collected/);
+    expect(event).toMatch(/abandoned across a reload/);
+    expect(event).toMatch(/holds none of the child's own text/);
+    expect(event).toMatch(/never absent/);
+  });
+
+  it('states the metadata bounds and that the child never sees it', () => {
+    expect(event).toMatch(/at most 8 keys, keys of 1 to 40 letters, digits, `_`, `\.` or `-`, and values of at most 200 characters/);
+    expect(event).toMatch(/never given to the child/);
+    expect(event).toMatch(/`delegate` on Claude Code takes no `meta`/);
+  });
+
+  it('records both changes in the changelog and the status page', () => {
+    expect(CHANGELOG).toMatch(/A structured event for each ended turn \(pi\)/);
+    expect(CHANGELOG).toMatch(/Priority for waiting tasks/);
+    expect(flat(read('docs/status.md'))).toMatch(/Settle event and queue priority/);
   });
 });

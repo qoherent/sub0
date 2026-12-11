@@ -5,7 +5,7 @@
 //   subzero config models|show|check|preview|apply
 //                                    guided setup through the setup service, one JSON
 //                                    document on stdout per command
-//   subzero run [--agent A] <brief...>  delegate, wait and print the result (no --agent: general)
+//   subzero run [--agent A] <brief...>  delegate, wait and print the result (no --agent: general, unless the project sets require_agent)
 //   subzero tasks                    list every task
 //   subzero attach <task id>         reopen the child session in the pi terminal interface
 //   subzero show <task id> [-o file] export the child session as HTML
@@ -24,16 +24,19 @@ import {
   StarterHostConflictError,
   THINKING_LEVELS,
   TierError,
+  AgentRequiredError,
   UnknownAgentError,
   UnresolvedRootError,
 } from '../config/agent-config.js';
 import type { Change, SetupScope } from '../config/agent-setup.js';
 import { isTaskId } from '../core/ids.js';
 import { UnsupportedHostError } from '../kernel/kernel.js';
-import { DelegationService, EmptyBriefError, type DelegationServiceOptions } from '../service/delegation-service.js';
+import { attachDirectoryProblem, DelegationService, EmptyBriefError, type DelegationServiceOptions } from '../service/delegation-service.js';
 import { isSetupError, parseStarterOptions, SetupService, setupRefusalBody, type ModelCheckInput } from '../service/setup-service.js';
 import {
+  describeDiscardReply,
   describeEvent,
+  formatAttachInvocation,
   formatResult,
   formatStarterResult,
   formatStatusLine,
@@ -56,9 +59,10 @@ const USAGE = `usage:
   subzero config check [--host <host>] <model>:<thinking>...
   subzero config preview [--host <host>] [--scope global|project] ${CHANGE_FLAGS}
   subzero config apply --expect <fingerprint> [--host <host>] [--scope global|project] ${CHANGE_FLAGS}
-  subzero run [--agent <agent>] <brief...>
+  subzero run [--agent <agent>] <brief...>  (--agent is required when the project sets require_agent)
   subzero tasks
   subzero attach <task id>
+  subzero discard <task id> [--force]
   subzero show <task id> [-o <file.html>]
 thinking levels: ${THINKING_LEVELS.join(', ')}; a model and its level split at the last colon`;
 
@@ -69,6 +73,7 @@ const INIT_NEEDS_MODEL =
 
 function knownError(err: unknown): boolean {
   return (
+    err instanceof AgentRequiredError ||
     err instanceof UnknownAgentError ||
     err instanceof TierError ||
     err instanceof StarterHostConflictError ||
@@ -99,6 +104,8 @@ export async function runCli(argv: string[], io: CliIo, options: CliOptions): Pr
         return await tasks(service, io);
       case 'attach':
         return await attach(service, rest, io, options);
+      case 'discard':
+        return await discard(service, rest, io);
       case 'show':
         return await show(service, rest, io, options);
       default:
@@ -391,6 +398,20 @@ function taskArg(args: string[], io: CliIo): string | null {
   return id;
 }
 
+/** Remove the worktree and branch of a settled worktree task; --force loses unmerged commits and uncommitted changes. */
+async function discard(service: DelegationService, args: string[], io: CliIo): Promise<number> {
+  const force = args.includes('--force');
+  const id = taskArg(args.filter((arg) => arg !== '--force'), io);
+  if (id === null) return 2;
+  const reply = await service.discard({ taskId: id, ...(force ? { force: true } : {}) });
+  if (reply.kind === 'refused') {
+    io.err(`subzero: ${reply.reason}`);
+    return 1;
+  }
+  io.out(describeDiscardReply(reply));
+  return 0;
+}
+
 async function attach(
   service: DelegationService,
   args: string[],
@@ -416,19 +437,25 @@ async function attach(
     io.err(`subzero: no launch spec was recorded for task ${id}, so it cannot be attached`);
     return 1;
   }
+  const missing = attachDirectoryProblem(id, record.task?.workspace, spec.cwd);
+  if (missing !== undefined) {
+    io.err(`subzero: ${missing}`);
+    return 1;
+  }
   const host = recordedHost(record.task?.agent);
   const attachCommand = options.kernel.attachCommand(host);
   if (attachCommand === undefined) {
     io.err(`subzero: the child driver of the host ${host} offers no attach command, so task ${id} cannot be attached`);
     return 1;
   }
-  const [program, ...rest] = attachCommand(spec);
+  const invocation = attachCommand(spec, { taskId: id, agent: record.task!.agent, projectRoot: service.projectRoot! });
+  const [program, ...rest] = invocation.command;
   if (options.interactive === false) {
-    io.out([program, ...rest].join(' '));
+    io.out(formatAttachInvocation(invocation));
     return 0;
   }
   return new Promise((resolve) => {
-    const child = spawn(program!, rest, { cwd: spec.cwd, stdio: 'inherit' });
+    const child = spawn(program!, rest, { cwd: spec.cwd, stdio: 'inherit', env: { ...process.env, ...invocation.env } });
     child.once('error', (err) => {
       io.err(`subzero: could not start ${program}: ${err.message}`);
       resolve(1);
@@ -450,13 +477,16 @@ async function show(
 ): Promise<number> {
   const id = taskArg(args, io);
   if (id === null) return 2;
-  await service.list(); // runs the sweep again before reading the status
+  const listed = await service.list(); // runs the sweep again before reading the status
   const record = service.store.readTask(id);
   if (record === null) {
     io.err(`subzero: no task ${id}`);
     return 1;
   }
-  if (record.status === 'abandoned') io.out(`task ${id} was abandoned: its owner process died, so it has no result.`);
+  if (record.status === 'abandoned') {
+    const workspace = listed.find((task) => task.taskId === id)?.workspace;
+    io.out(`task ${id} was abandoned: its owner process died, so it has no result${workspace !== undefined ? `; ${workspace}` : ''}.`);
+  }
 
   const sessionFile = record.sessionFile;
   if (sessionFile === undefined) {

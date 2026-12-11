@@ -1,6 +1,6 @@
 {
   "name": "subzero",
-  "version": "0.1.0-preview.1",
+  "version": "0.2.0-preview.2",
   "description": "Delegate a skill's work to an isolated pi child on another model, through one MCP tool.",
   "license": "Apache-2.0",
   "author": {

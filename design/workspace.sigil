@@ -1,0 +1,121 @@
+@design/task-core.sigil from TaskCore import {
+  task id, workspace, workspace port, workspace facts, working directory,
+  result, child run,
+}
+@design/agent-config.sigil from AgentConfig import { project root }
+@design/task-store.sigil from TaskStore import { store folder }
+
+component Workspace {
+  goal {
+    Let several children write the same project at once without overwriting one
+    another, by giving each worktree task its own git worktree on its own
+    branch, committing what its child left when the child run ends, and
+    removing both when asked, so that a parent can inspect, merge and discard
+    each result with plain git.
+  }
+
+  state {
+    A *worktree* is a git worktree of the repository that holds the project
+    root, in the directory worktrees/<task id> of the store folder, on a
+    *task branch* named subzero/<task id>. It is cut from the head of the
+    project root when it is created, or from its *base*, a commit that the
+    caller named, and that commit is its *start commit*, which is recorded
+    once and kept when the worktree is reused. When
+    the project root is a folder inside the repository, the working directory
+    of the child is the same folder inside the worktree. A worktree is locked
+    while a child run uses it.
+
+    The workspace facts of a worktree are its path, its task branch, its
+    start commit, the *capture commit* that capture made, whether anything changed
+    and a
+    note. Something changed when the branch tip differs from the start commit
+    or the tree held uncommitted changes before capture.
+
+  }
+
+  logic {
+    Prepare a worktree workspace for a task: read the head and uncommitted state of
+    the project root, create the worktree and its branch, from the base when
+    the task has one, or reuse the one that exists, and return the working
+    directory and the facts. A worktree whose
+    directory is gone is created again on its branch, or on a new branch from
+    its base, else from the head, when the branch is gone too, and one that is
+    still locked after a
+    crash keeps its lock. If preparation fails or is cancelled, remove what
+    the attempt created and report the reason and any cleanup failure.
+
+    Capture a worktree when a child run ends: when its head is the task branch,
+    stage everything that is not ignored and commit it as subzero, with signing
+    and every hook off. When its head is detached or on another branch, commit
+    nothing, keep the worktree and report its head. When the head is the task
+    branch and nothing changed, remove the worktree and its branch. When the
+    commit fails, keep the worktree and report it.
+
+    Discard a worktree: check the task branch, the worktree HEAD and its
+    uncommitted changes. Refuse unmerged commits, unreadable safety state or
+    uncommitted changes unless forced. When the start commit of the task came
+    from a base that the head cannot reach, the refusal gives the commits new
+    since the start and the commits inherited from the base separately.
+    Report each completed removal step and
+    any failure or possible loss, including when removal may be partial. Keep
+    the task branch if removal or pruning fails.
+
+  }
+
+  constraints {
+    Workspace must run git for a worktree as the git program, never through a
+    shell, with the variables that repoint git removed, no prompt and every
+    hook disabled for a call that can run one. It must retry a call that fails on a
+    *git lock* up to
+    three times, 200 milliseconds apart, and then report it as retryable, and
+    must not retry any other failure.
+
+    Workspace must refuse a project root that is not inside a *git repository*, a
+    bare repository and a repository with no commit, with a reason, and must
+    never fall back to the project root. It must not touch the project root or
+    its *project root index*. A commit that Workspace makes must be only the
+    capture commit,
+    and Workspace must never merge, rebase or push.
+
+    Workspace must treat a task branch as merged only when the head of the project
+    root reaches its tip, and must say that a squash or rebase merge is not
+    seen as merged.
+
+    Workspace must not reuse, capture or discard a directory that is not the
+    registered worktree of the repository, even when discard is forced.
+
+  }
+
+  cases {
+    Two worktree tasks that edit the same file each end with their own branch
+    and commit and the project root file is unchanged. A task that changed
+    nothing leaves no worktree and no branch, and a task whose first turn
+    committed and whose second turn changed nothing keeps both. A project root
+    that holds an uncommitted edit starts the child from the head without it
+    and reports that. A worktree whose directory a person deleted is created
+    again on continue, and a discard of it still finishes. A task cut from a
+    base starts from that commit and not from the head, also when it changed
+    nothing and is continued after its worktree was removed. A task whose
+    branch adds nothing to its base is removed at settle, and the branch of its
+    base is left alone. A discard of a branch with 2 new and 3 inherited
+    commits is refused with both counts, and force still discards it.
+
+  }
+
+  interface {
+    Provide prepare, capture and discard for the workspace port that TaskCore
+    holds, each taking the project root and the store folder, and nothing else
+    of the process.
+
+  }
+
+  decisions {
+    Git lives here and not in a child driver, so that a second child host needs
+    no copy of it, and not in TaskCore, which must not compute what a child
+    changed. The worktrees live in the store folder, which ignores itself, so
+    that a crashed run keeps its uncommitted files and the project root shows
+    nothing in git status. The capture commit skips hooks because a repository
+    hook must not decide whether a child result is recorded.
+
+  }
+}

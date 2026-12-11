@@ -2,7 +2,7 @@
   task, task id, brief, child run, result, domain event, child port,
   child run state, enqueue time, start time, child driver, transcript, attach command,
   launch spec, model listing, model check, prerequisites check, starter tools,
-  follow-up message, delivery outcome, turn, turn number,
+  follow-up message, delivery outcome, turn, turn number, task meta,
 }
 @design/cli.sigil from Cli import { subzero init }
 @design/agent-config.sigil from AgentConfig import {
@@ -13,7 +13,7 @@
   preview fingerprint, change set error, stale preview error, write error,
   refused change, setup scope, merged configuration, off error, global file,
   enabled switch, built-in agent, child host options, endpoints entry,
-  agent entry,
+  agent entry, requested agent name,
 }
 @design/task-store.sigil from TaskStore import {
   task record, task status, parent session id, start-up sweep, task index,
@@ -34,14 +34,29 @@ component DelegationService {
   }
 
   state {
-    A *delegation* is the request of a front end. It holds an optional agent
-    name, an optional model tier, a *brief text*, optional files, an optional
+    A *delegation* is the request of a front end. It holds an optional
+    requested agent name, an optional model tier, a *brief text*, optional files,
+    an optional
     expected output, an optional *reply budget* and an optional
     parent session id.
     The reply budget is the number of characters that the child's final reply
     should stay under. Only a front end that knows how its parent host receives
     a
     result gives one, and DelegationService holds no size of its own.
+    A delegation also holds an optional priority and an optional task meta,
+    and a continuation holds an optional priority.
+
+    A delegation also holds an optional *workspace*, shared or worktree, which
+    overrides the workspace of its agent definition in either direction. The
+    workspace of a task is the delegation, else the agent definition, else
+    shared, decided once when the task is made. A delegation also holds an
+    optional *base*, the id of an earlier task or any git ref or commit, which
+    starts the worktree of the task from that commit, and implies a worktree. A
+    delegation also holds an optional *key*, kept in memory with the task that
+    it starts and never written to the task record.
+    A *discard* is the request of a
+    front end to remove the worktree and the task branch of a task, with a task
+    id, an optional *force* and the optional parent session id of its caller.
 
     The *live task registry* holds the tasks that this process has started or
     continued, by their task id and by the parent session id of their
@@ -59,6 +74,27 @@ component DelegationService {
     notice of a turn that no call of that front end opened: a turn opened
     for held follow-up messages, for unread steering messages or for a
     replay.
+
+    A *settle listener* is an entry that a front end registers with
+    DelegationService. DelegationService offers each settle listener a
+    *settle report* for every turn of a task that has a parent session id,
+    whatever opened that turn: a delegation, a continuation, held follow-up
+    messages, unread steering messages, or a continuation that a session
+    cancel stopped while it was claiming its turn. A settle report holds
+    the task id, the turn number, the agent name, the parent session id,
+    the task meta and the result of the turn.
+
+    The task meta that a delegation carries is bounded: at most 8 keys, each
+    key 1 to 40 characters from letters, digits, underscore, dot and hyphen,
+    and each value at most 200 characters. DelegationService returns it
+    unchanged in every settle report of the task, and it reaches no child
+    run: not the brief, not the launch environment and not the child run
+    request.
+
+    A *priority* is low, normal or high, and it is normal when a delegation or
+    a continuation gives none. It orders the Pending child runs of one model
+    in one process, and it never stops or pauses a child run that is
+    Starting or Live.
 
     A *wait handle* is what a front end holds while a delegation, a
     continuation or a wait up to a bound is waited for. It takes an *until signal*,
@@ -113,12 +149,15 @@ component DelegationService {
 
     A *status line* reports a task whose latest turn has no result yet. For a
     queued task of
-    this process it gives the model, the queue place and the time
-    waited since the enqueue time, and for a queued task of another process it
-    gives the model and the time waited with no queue place:
+    this process it gives the model and the queue place, and for a queued task
+    of another process it gives the model with no queue place. It gives no time
+    waited, so that the text of a queued task does not change while the task
+    waits:
     ```text
     queued, not launched yet: no child is running; it starts when model <m>
-    has room (place <n> in this session's queue, waiting <elapsed>)
+    has room (place <n> in this session's queue)
+    queued, not launched yet: no child is running; it starts when model <m>
+    has room (in another session's queue)
     ```
     For a task whose child run has a start time the status line gives that
     start time and how long ago it was:
@@ -189,7 +228,11 @@ component DelegationService {
     tools of the child driver of the child host of the medium tier, which
     fill each built-in agent. When the load fails, return the load error to
     the caller, or the off error when the project is off, and end the flow
-    with no task made. First choose the agent. When the delegation names no agent
+    with no task made. First choose the agent. When the agent file holds a require-agent switch
+    that is true, refuse the delegation with the agent required error when it
+    names no agent, or names an agent that the agent file does not define, a
+    built-in agent that the load filled in not counting, and end the flow with
+    no task made. Otherwise, when the delegation names no agent
     or
     names the agent
     general, take the general agent. When it names another agent, look up that
@@ -228,14 +271,33 @@ component DelegationService {
     the
     driver registry is asked, and no task is made.
     Otherwise render the files, the expected output and the reply budget after
-    the brief text into one brief, start the task in TaskCore with that
-    agent definition, that brief, that child port, those child host options
-    and the parent session id,
+    the brief text into one brief. Then, when the delegation has a non-empty
+    parent session id, look among the tasks of that parent session whose latest
+    turn is Pending or Live for an *active match*, after the base of the
+    delegation is resolved and with no wait between this lookup and the start of
+    the task, so that two calls made together match each other. When the
+    delegation holds a key, the match is the earliest started such task that
+    was started with the same key, and nothing else is compared. Otherwise it is
+    the earliest started such task whose agent name, model, workspace, base
+    commit and rendered brief are all the same. A task with a result never
+    matches, and a settled task that a continuation reopened matches while its
+    new turn runs. On a match start nothing and return the reply of the existing
+    task, or wait for its result when the caller waits, with a notice that
+    names the task and says that it is queued or running, how it matched, that
+    the brief, files, priority and task meta of this call were not used and that
+    cancelling the task first replaces it. That call adds no cancel on abort, no
+    event offer and no queue admission, and reports no task to its caller.
+    Otherwise start the task in TaskCore with that
+    agent definition, that brief, that child port, a source of the child host
+    options for that child host, which reads the global file each time a child
+    run of the task starts, and the parent session id,
     and add the task to the live task registry, which a later collect or
     cancel reads. When the child runs of its model in this process
     that are Starting or Live have reached its parallel limit, keep the
-    child run Pending at the next queue place and release it, first come first
-    served, when one of them ends, and otherwise release it at once. When the
+    child run Pending at the queue place that its priority gives it, after
+    every Pending child run of its model with the same or a higher priority
+    and before every one with a lower priority, release the first queue place
+    when one of them ends, and otherwise release it at once. When the
     caller waits, offer each domain event to the caller and return the result
     when the child run settles, which ends the flow. When the caller does not
     wait, return the task id at once with the start time of a released
@@ -284,7 +346,8 @@ component DelegationService {
     not delivered from TaskCore, return it with a message that the child host
     of the task cannot take a follow-up message, which ends the flow. A new turn
     that TaskCore opens for held follow-up messages is released under the
-    parallel limit of its model in the same way, and its result reaches the
+    parallel limit of its model in the same way, at the priority of the turn
+    before it, or normal when none is known, and its result reaches the
     front end through the completion notice, which ends that flow. Only a
     continuation that opens a new turn, whether as a new turn or as a release,
     loads the merged configuration, before it claims the turn and just before its
@@ -307,9 +370,33 @@ component DelegationService {
     A waited delegation, a waited continuation and a wait up to a bound each
     end when their turn settles, when their bound passes or when their until
     signal fires, which returns the current state of the task and cancels
-    nothing, and only the abort of the wait handle cancels. A forced wait
+    nothing, and only the abort of the wait handle cancels. The bound of a wait
+    is optional: a wait that a front end gives no bound has no time limit and
+    ends only when the turn settles or the until signal fires. A forced wait
     also waits for each turn that the held follow-up messages of the awaited
     turn open, and returns each result in order, which ends that flow.
+
+    A wait for any of several tasks, which a front end asks for when it must
+    return at the first result, drops each repeated task id and reads each task
+    without marking, so that a task with a result that was not collected before
+    counts as having one and a task in the live task registry that has not
+    settled counts as live. It returns at once, and does not wait, when no task
+    has a result and none is live, because each was collected, belongs to
+    another process, was abandoned or is not in the task record, and says so
+    through an idle flag. Otherwise, when no task has a result, it waits until
+    one live task settles or the until signal fires, with no bound. It then
+    collects each task again, which marks exactly the turns that it returns, so
+    that a task that settled in the same moment is returned too and a task that
+    did not settle loses no result. A completion notice builds text and does not
+    mark a turn as collected, so a collect after the notice returns the result
+    once.
+
+    The wording of the error for a malformed task id and for a task id that no
+    task has is owned by the status text, and it never repeats the value that
+    was sent, names the argument and its position, and lists the task ids of the
+    parent session id, newest first, at most 20 and then a count of the rest. A
+    check of task ids reads the task record for the ids that it does not find,
+    marks no turn, and counts an id of another parent session id as found.
 
     Before a collect, a cancel or a listing, run the start-up sweep again, so
     that a task whose owner process died after start-up is not shown as
@@ -348,7 +435,8 @@ component DelegationService {
 
     On a session cancel for a parent session id, cancel each Pending and live
     task of that parent session id in the live task registry the way a cancel
-    does, and return their task ids and count, which ends the flow. A
+    does, and return their task ids, count and any cancellation messages
+    alongside their task ids, which ends the flow. A
     session cancel with no parent session id cancels nothing and returns that
     the session is unknown, which ends the flow.
 
@@ -363,6 +451,16 @@ component DelegationService {
     messages or for a replay, through its notice sink, which ends that
     flow. A task that a
     session cancel or a cancel ended gets the stop notice instead.
+
+    When the result of a turn of a task that has a parent session id has been
+    written to the task record and the turn is in an end state, offer its
+    settle report to every settle listener, once, for every status including
+    cancelled, whether or not a caller waited for it and whether or not it was
+    collected. A continuation that a session cancel stops while it claims its
+    turn still makes its settle report, with the status cancelled. A turn
+    cancelled while Pending has a result with no usage, and the settle listener
+    reads that as unavailable. A settle listener that fails is reported as a
+    warning and never stops another sink or the turn, which ends that flow.
 
     On a listing of the models in the guided setup, run the
     prerequisites check of the child driver of its child host when it offers
@@ -395,6 +493,19 @@ component DelegationService {
   }
 
   constraints {
+    A discard must refuse a task that is running, in this process or in another
+    process, and a task with no worktree, with the reason. It must refuse a
+    task whose branch holds commits that the head of the project root cannot
+    reach, and a worktree with uncommitted changes, unless the discard carries
+    force, and in both cases it must name what would be lost, and for a task
+    with a base the new and the inherited commits separately. A discard with a
+    parent session id must reach only a task of that parent session, and one
+    without reaches any task. A discard must run on the same queue as the
+    continuations of its task, so that a discard and a continuation of one task
+    never run at once, and it must be idempotent: a directory that a person
+    deleted, a branch already gone or a stale registration each end with every
+    step reported.
+
     DelegationService must create no task or task record when no child driver
     is
     registered for the child host of the agent definition, when AgentConfig
@@ -414,8 +525,9 @@ component DelegationService {
 
     The brief that the service renders must start with the brief text
     unchanged,
-    followed by a Files section, an Expected output section and a Reply size
-    section, each only when it is present. The Reply size section asks the
+    followed by a *Files section*, an *Expected output section* and a
+    *Reply size section*, each only when it is present. The Reply size section asks
+    the
     child
     to keep its final reply under the reply budget and says that the reply is
     returned to the parent model whole and never cut. A delegation with an
@@ -480,6 +592,10 @@ component DelegationService {
     enqueue time and never with a start time, and the time it waits must not
     count toward its timeout.
 
+    A call that matched an active task must own nothing: aborting its signal
+    must not cancel the existing task. A delegation with no parent session id
+    must never be matched.
+
     Continuations of one task must run one at a time through its
     continuation queue, so that two continuations of a settled task open
     exactly one turn and the second steers or holds into it. An until signal
@@ -512,14 +628,15 @@ component DelegationService {
   }
 
   cases {
-    A delegation with an unknown agent name runs the fallback agent, records
+    A delegation with an unknown requested agent name runs the fallback agent,
+    records
     its
     agent as fallback, and its reply says that the named agent is not
     configured. A
     delegation that names the agent general runs the general agent on the
     medium tier and records its agent as general.
 
-    A delegation with an unknown agent name, in a project with a fallback
+    A delegation with an unknown requested agent name, in a project with a fallback
     agent, a built-in one included, runs the fallback agent with its own tool list,
     records its
     agent as fallback, and its reply says that the named agent is not
@@ -535,6 +652,25 @@ component DelegationService {
     A delegation while the agent file is malformed returns the load error and
     writes no task record.
 
+    With a require-agent switch that is true and the named agents builder,
+    explorer and critic, a delegation with no agent, one that names general or
+    fallback that the agent file does not define, and one that names buidler are
+    each refused with the agent required error that lists the three, and make no
+    task. A delegation that names builder runs it. With the switch absent the
+    delegation with no agent runs the general agent with no notice.
+
+    Two delegations of one session with the key a4, the second with another
+    brief, made while the first runs, start one task, and the reply of the second
+    names it and says that it was matched on the key. Two delegations of one
+    session with the same agent, model, workspace, base and brief and no key
+    start one task, and a different model starts a second. Two with the same
+    brief and different keys start two tasks. After the first task settles,
+    fails or is cancelled the same delegation starts a new task, and two
+    delegations with no parent session id start two tasks. Two identical
+    delegations started together by one Promise.all start one task and both
+    replies name it. Aborting the signal of a waited delegation that matched
+    leaves the existing task running.
+
     Two delegations to agents on one model whose parallel limit is 1, through
     two model tiers that both name it, start two child runs. The second stays
     Pending until the first ends,
@@ -545,6 +681,24 @@ component DelegationService {
     parallel limit is 1, return the first with its start time and the second
     and third Pending at queue place 1 and 2. Cancelling the second moves the
     third to queue place 1.
+
+    On a model whose parallel limit is 1, with one child run Live and three
+    normal delegations Pending, a delegation with the priority high is queue
+    place 1 and the three normal ones are places 2 to 4 in their order. The
+    Live child run is not stopped. When it ends the high one starts, and the
+    normal ones follow in their order. With a free slot a low delegation
+    starts at once. Two high delegations start in the order they queued, and a
+    low one queued before a normal one starts after it.
+
+    A delegation with the task meta goal_id g7 whose child run times out
+    makes one settle report with the status failed, the failure kind
+    timeout, the usage, the duration and the task meta. The same report is
+    made when the caller waited for the result, and for a turn that a session
+    cancel or a cancel ended, with the status cancelled. A continuation that
+    opens turn 2 makes a second settle report for turn 2 with the same task
+    meta, also when the process that continues the task is not the one that
+    started it. No settle report names a task meta in a child brief or
+    environment.
 
     A delegation with the model tier medium starts the general agent on the
     child host,
@@ -595,6 +749,13 @@ component DelegationService {
     session cancel with no parent session id cancels nothing and says that the
     session is unknown.
 
+    With three live tasks, a wait for any of them returns the result of the first
+    to settle and the other two as running, and a later collect of each of the
+    other two still finds it uncollected. A wait for any of three tasks that
+    were all collected returns at once, with the idle flag, and marks nothing. A
+    task id that no task has is reported missing, and a task id of another parent
+    session id is not.
+
     With three tasks of one parent session id that the caller did not wait for,
     the first to settle gives a completion notice that names it and its status,
     says how to
@@ -605,10 +766,10 @@ component DelegationService {
     A delegation in a project with no agent file and a global file that holds
     a medium tier runs the general agent as a built-in agent on the medium
     tier, with the starter tools of the child driver. A delegation in a project
-    with no agent file and no medium tier in the global file returns the off
-    error and makes no task, and says to run subzero init. A delegation in a
-    project whose agent file holds an enabled switch of false returns the off
-    error and makes no task, whatever the global file holds.
+    with no agent file and no medium tier in the global file returns the
+    off error and makes no task, and says to run subzero init. A delegation in
+    a project whose agent file holds an enabled switch of false returns the
+    off error and makes no task, whatever the global file holds.
 
     A shutdown while a child run ignores its cancel past the deadline records
     that task as cancelled, and its task record does not stay running.
@@ -648,7 +809,31 @@ component DelegationService {
   }
 
   interface {
-    Accept a delegation with an optional agent name, an optional model tier and
+    Accept a discard and return a report of each step it took, and refuse a
+    continuation for a task whose worktree was discarded with that reason. Show
+    the path and branch of the worktree of a task in its status and listing
+    while it exists, and say when it was removed or its directory is missing. A
+    delegate reply for a worktree task says that the child starts from the head
+    of the project root without its uncommitted changes, and for a task with a
+    base says which ref and commit it starts from instead.
+
+    Resolve a base once, when the delegation is made, and before any task
+    exists: a task id names the branch subzero/<task id> of any task in the
+    store, and any other value is a git ref or commit in the project root. A
+    delegation with a base and an explicit shared workspace is refused, and an
+    agent whose own workspace is shared runs in a worktree with a notice that
+    says so. Refuse, with a reason of its own, a base that names a task that
+    does not exist, has no worktree, was discarded, is queued or running, made
+    no changes or never made a worktree, or whose work was not fully recorded
+    (its last result carries a note or no workspace facts, or it was
+    abandoned), a branch that is gone, and a value that names no commit. A
+    refusal repeats no value that is not a well-formed task id. The running
+    check is by task branch name only, so a raw commit id is not checked. The
+    brief of a task with a base ends with one line that names the ref and the
+    short commit that the workspace starts from.
+
+    Accept a delegation with an optional requested agent name, an optional
+    model tier and
     an optional reply budget, which the brief tells the child, refuse it when
     its brief text is empty, and return the result with the task id first once
     the child run settles, or return the task id at once when the caller does
@@ -664,7 +849,8 @@ component DelegationService {
     when the caller waits for it, and for not delivered the status line or the
     first line of the result text and no result.
 
-    Let each front end register one notice sink for the completion notice of
+    Let each front end register a settle listener for the settle report of
+    every turn, and one notice sink for the completion notice of
     a turn that no call of it opened, and give each waited delegation,
     continuation and wait up to a bound a wait handle whose until signal
     ends the wait without cancelling. Let a collect of a task by task id
@@ -703,12 +889,14 @@ component DelegationService {
     it can describe each routable tier without being given a child driver.
 
     Give a front end the attach command of a settled task from its task record
-    and the child driver registered for its child host. Refuse the attach
+    and the child driver registered for its child host, with the environment
+    assignments it gives. Refuse the attach
     command while the task is running or when its task record has no launch spec.
 
     Keep a delegation, or a new turn of a continuation, Pending while its
-    model has reached its parallel limit, and release it first come first
-    served.
+    model has reached its parallel limit, and release the Pending turns of
+    one model by priority, highest first, and in the order they queued among
+    equal priorities.
 
     List the tasks of one parent session id, or of every parent session id,
     each with its task id, its agent, its task status, the time it was

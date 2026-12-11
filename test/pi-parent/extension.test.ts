@@ -1,26 +1,195 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { validateToolArguments, type ToolCall } from '@earendil-works/pi-ai';
+import { describe, expect, it, vi } from 'vitest';
 import { registerPiExtension } from '../../src/pi-parent/extension.js';
+import { invalidTaskIdText } from '../../src/service/status-text.js';
 import { DelegationService } from '../../src/service/delegation-service.js';
+import { unavailableUsage, type ChildPort } from '../../src/core/types.js';
+import { commitAll, git } from '../workspace/helpers.js';
 import { fakePi } from './fake-pi-api.js';
 import { FAKE_PI_COMMAND, fakePiEnv, kernelWithPort, GLOBAL_MEDIUM_YAML, makeProject, manualPort, piKernel, tempDir, TIERED_YAML, until, useGlobalConfig } from '../helpers.js';
 
+/** The tiered project plus a `builder` agent whose default workspace is a worktree. */
+const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
+
 describe('pi extension', () => {
+  it('shows session cancellation cleanup warnings to the caller', async () => {
+    const root = makeProject(TIERED_YAML);
+    const fake = fakePi(root);
+    const svc = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(manualPort().port), warn: () => {} });
+    registerPiExtension(fake.api, () => svc);
+    await fake.emit('session_start');
+    vi.spyOn(svc, 'cancelSession').mockResolvedValue({ kind: 'cancelled', count: 1, taskIds: ['sz-aaaaaa'], warnings: [{ taskId: 'sz-aaaaaa', message: 'cleanup failed: worktree remains' }] });
+    const reply = await fake.tools.get('subzero_cancel')!.execute('cancel', {}, undefined, undefined, fake.context as any);
+    expect(reply.content[0]).toMatchObject({ text: expect.stringContaining('task sz-aaaaaa: cleanup failed: worktree remains') });
+    expect(fake.notifications).toContainEqual(expect.stringContaining('cleanup failed: worktree remains'));
+  });
+
+  it('shows a cleanup warning when cancelling one task from the pi command', async () => {
+    const root = makeProject(TIERED_YAML);
+    let finish!: (value: any) => void;
+    const port: ChildPort = { start: () => ({
+      outcome: new Promise((resolve) => { finish = resolve; }),
+      cancel: () => finish({ lastAssistantText: null, status: 'cancelled', message: 'cleanup failed: worktree remains', usage: unavailableUsage('cancelled') }),
+    }) };
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const started = await fake.tools.get('subagent')!.execute('call', { task: 'work' }, undefined, undefined, fake.context as any);
+    const id = /sz-[a-z2-7]{6}/.exec((started.content[0] as { text: string }).text)![0];
+    await until(() => typeof finish === 'function');
+    await fake.command('subzero', `cancel ${id}`);
+    expect(fake.notifications).toContainEqual(expect.stringContaining('cleanup failed: worktree remains'));
+  });
   it('registers subagent and starts a background child on the requested tier', async () => {
     const root = makeProject(TIERED_YAML);
     const { port, started } = manualPort();
     const fake = fakePi(root);
     registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
     await fake.emit('session_start');
-    expect([...fake.tools.keys()].sort()).toEqual(['subagent', 'subzero_await', 'subzero_cancel', 'subzero_continue', 'subzero_tasks']);
+    expect([...fake.tools.keys()].sort()).toEqual(['subagent', 'subzero_await', 'subzero_cancel', 'subzero_continue', 'subzero_discard', 'subzero_tasks']);
     const subagent = fake.tools.get('subagent')!;
     expect(subagent.executionMode).toBe('parallel');
     expect(subagent.prepareLoadout?.({} as any)?.descriptions?.subagent).toMatch(/cheapest capable \(small\).*model: "small"/);
+    const fields = (subagent.parameters as any).properties;
+    expect(fields.task.description).toMatch(/child cannot see this conversation/);
+    expect(fields.async.description).toMatch(/background by default.*false to wait/);
+    expect(fields.worktree.description).toMatch(/HEAD without uncommitted changes.*false uses the shared project root/);
+    const awaitTool = fake.tools.get('subzero_await')!;
+    expect(Object.keys((awaitTool.parameters as any).properties)).toEqual(['tasks', 'wait_for']);
+    expect(awaitTool.description).not.toMatch(/\d+ seconds|timeout/);
+    expect(awaitTool.description).toMatch(/"all".*"any"/);
+    const validateAwait = (args: any) => validateToolArguments(awaitTool, { type: 'toolCall', id: 'await', name: awaitTool.name, arguments: args });
+    expect(() => validateAwait({ tasks: ['sz-aaaaaa'] })).not.toThrow();
+    expect(() => validateAwait({ tasks: ['sz-aaaaaa'], wait_for: 'any' })).not.toThrow();
+    // A parent that still sends the old argument is not refused.
+    expect(() => validateAwait({ tasks: ['sz-aaaaaa'], timeout_s: 0 })).not.toThrow();
+    expect(() => validateAwait({ tasks: ['sz-aaaaaa'], wait_for: 'sometimes' })).toThrow();
+    expect(() => validateAwait({})).toThrow(/tasks/);
     const reply = await subagent.execute('call', { task: 'review', model: 'cheapest capable' }, undefined, undefined, fake.context as any);
     expect(reply.content[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/task: sz-/) });
     expect(started).toHaveLength(1);
     started[0]!.settle();
+  });
+});
+
+describe('pi extension worktrees', () => {
+  const YAML = WITH_BUILDER;
+
+  async function setup() {
+    const root = makeProject(YAML);
+    commitAll(root);
+    const { port, started } = manualPort({ resume: true });
+    const fake = fakePi(root);
+    const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => service);
+    await fake.emit('session_start');
+    return { root, started, fake, service };
+  }
+
+  /** A worktree task whose child wrote a file, settled, with its id. */
+  async function builtTask(h: Awaited<ReturnType<typeof setup>>): Promise<string> {
+    const reply = await h.fake.tools.get('subagent')!.execute('call', { task: 'build', agent: 'builder', async: true }, undefined, undefined, h.fake.context as any);
+    const taskId = /sz-[a-z2-7]{6}/.exec((reply.content[0] as { text: string }).text)![0];
+    await until(() => h.started.length === 1);
+    const run = h.started[0]!;
+    run.emit({ kind: 'run_started', launchSpec: { command: ['pi'], cwd: run.request.workingDirectory!, envNames: [], version: '1', skillFolders: [], thinkingLevel: 'low' } });
+    run.emit({ kind: 'prompt_sent' });
+    writeFileSync(path.join(run.request.workingDirectory!, 'out.txt'), 'built\n');
+    run.settle();
+    await h.service.waitFor(taskId, 5000);
+    return taskId;
+  }
+
+  it('carries the branch and the commit of a worktree task in its settle event', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    await until(() => h.fake.events.length === 1);
+    expect(h.fake.events[0]!.data).toMatchObject({ taskId, status: 'completed', workspace: { kind: 'worktree', branch: `subzero/${taskId}`, commit: expect.any(String), changed: true } });
+  });
+
+  it('AE1: base starts a worktree on a settled task, the brief says where, and a refused base comes back as error text with no task made', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    const execute = h.fake.tools.get('subagent')!.execute;
+    const tip = git(h.root, 'rev-parse', `subzero/${taskId}`);
+    await execute('call', { task: 'next', agent: 'builder', base: taskId, async: true }, undefined, undefined, h.fake.context as any);
+    await until(() => h.started.length === 2);
+    expect(h.started[1]!.request.brief.endsWith(`Workspace starts from subzero/${taskId} at commit ${tip.slice(0, 7)}`)).toBe(true);
+    expect(git(h.started[1]!.request.workingDirectory!, 'rev-parse', 'HEAD')).toBe(tip);
+    const stackedId = h.started[1]!.taskId;
+    const before = (await h.service.list()).length;
+    const running = await execute('call', { task: 'third', agent: 'builder', base: stackedId, async: true }, undefined, undefined, h.fake.context as any);
+    expect(running).toMatchObject({ isError: true });
+    expect((running.content[0] as { text: string }).text).toBe(`base names task ${stackedId}, which has not finished (it is queued or running); wait for it to end, then try again`);
+    const shared = await execute('call', { task: 'x', agent: 'builder', base: 'main', worktree: false, async: true }, undefined, undefined, h.fake.context as any);
+    expect(shared).toMatchObject({ isError: true });
+    expect((await h.service.list()).length).toBe(before);
+    h.started[1]!.settle();
+    await h.service.shutdown(50);
+  });
+
+  it('AE1: the settle event of a stacked task carries the base ref in its worktree facts', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    const execute = h.fake.tools.get('subagent')!.execute;
+    await execute('call', { task: 'next', agent: 'builder', base: taskId, async: true }, undefined, undefined, h.fake.context as any);
+    await until(() => h.started.length === 2);
+    writeFileSync(path.join(h.started[1]!.request.workingDirectory!, 'more.txt'), 'more\n');
+    h.started[1]!.settle();
+    await until(() => h.fake.events.length === 2);
+    expect(h.fake.events[1]!.data).toMatchObject({ workspace: { kind: 'worktree', base: `subzero/${taskId}` } });
+    expect(h.fake.events[0]!.data.workspace).not.toHaveProperty('base');
+  });
+
+  it('AE1: the worktree field starts the child in a worktree, and false keeps an agent that defaults to one in the project root', async () => {
+    const h = await setup();
+    const execute = h.fake.tools.get('subagent')!.execute;
+    await execute('call', { task: 'a', agent: 'builder', async: true }, undefined, undefined, h.fake.context as any);
+    await until(() => h.started.length === 1);
+    expect(h.started[0]!.request.workingDirectory).toBeDefined();
+    h.started[0]!.settle();
+    await h.service.waitFor(h.started[0]!.taskId, 5000);
+    await execute('call', { task: 'b', agent: 'builder', worktree: false, async: true }, undefined, undefined, h.fake.context as any);
+    await until(() => h.started.length === 2);
+    expect(h.started[1]!.request.workingDirectory).toBeUndefined();
+    h.started[1]!.settle();
+    await h.service.shutdown(50);
+  });
+
+  it('AE8: subzero_discard refuses an unmerged task without force and removes it with force, and never reaches another session', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    const discard = h.fake.tools.get('subzero_discard')!;
+    const refused = await discard.execute('d', { task: taskId }, undefined, undefined, h.fake.context as any);
+    expect(refused).toMatchObject({ isError: true });
+    expect((refused.content[0] as { text: string }).text).toMatch(/1 commit.*force/);
+    const forced = await discard.execute('d', { task: taskId, force: true }, undefined, undefined, h.fake.context as any);
+    expect((forced.content[0] as { text: string }).text).toMatch(/discarded/);
+    expect(git(h.root, 'branch', '--list', `subzero/${taskId}`)).toBe('');
+  });
+
+  it('AE7: /subzero discard refuses unmerged work, takes --force, and is listed in the usage', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    await h.fake.command('subzero', `discard ${taskId}`);
+    expect(h.fake.notifications.at(-1)).toMatch(/not discarded.*1 commit.*force/);
+    await h.fake.command('subzero', `discard ${taskId} --force`);
+    expect(h.fake.notifications.at(-1)).toMatch(/discarded/);
+    await h.fake.command('subzero', 'discard');
+    expect(h.fake.notifications.at(-1)).toMatch(/Usage: \/subzero discard <id> \[--force\]/);
+    await h.fake.command('subzero', 'nonsense one two');
+    expect(h.fake.notifications.at(-1)).toMatch(/discard <id> \[--force\]/);
+  });
+
+  it('AE12: /subzero attach for a task whose worktree directory is gone prints the refusal with the path', async () => {
+    const h = await setup();
+    const taskId = await builtTask(h);
+    const dir = path.join(h.root, '.agents', 'subzero', 'worktrees', taskId);
+    rmSync(dir, { recursive: true, force: true });
+    await h.fake.command('subzero', `attach ${taskId}`);
+    expect(h.fake.notifications.at(-1)).toContain(dir);
   });
 });
 
@@ -50,7 +219,7 @@ describe('pi extension with a global file', () => {
     registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port, STARTER), warn: () => {} }));
     await fake.emit('session_start');
     const subagent = fake.tools.get('subagent')!;
-    expect(subagent.prepareLoadout?.({} as any)?.descriptions?.subagent).toMatch(/^Delegate an isolated task\. Await background tasks with subzero_await before using their results\. When the user gives information/);
+    expect(subagent.prepareLoadout?.({} as any)?.descriptions?.subagent).toMatch(/^Delegate a task to a child agent\. Await background tasks with subzero_await before using their results\. When the user gives information/);
     expect(await subagent.execute('call', { task: 'x' }, undefined, undefined, fake.context as any)).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/enabled: false/) }] });
     expect(started).toHaveLength(0);
   });
@@ -69,7 +238,7 @@ describe('pi extension requests', () => {
     if (!content || content.type !== 'text') throw new Error('expected text');
     const taskId = /sz-[a-z2-7]{6}/.exec(content.text)?.[0];
     expect(taskId).toBeDefined();
-    const collected = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId], timeout_s: 10 }, undefined, undefined, fake.context as any);
+    const collected = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId] }, undefined, undefined, fake.context as any);
     expect(collected.content[0]).toMatchObject({ text: expect.stringMatching(/status: completed/) });
     const argv = child.log()[0].argv as string[];
     expect(argv[argv.indexOf('--model') + 1]).toBe('local/qwen');
@@ -83,7 +252,7 @@ describe('pi extension requests', () => {
     registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
     await fake.emit('session_start');
     const execute = fake.tools.get('subagent')!.execute;
-    for (const args of [{ task: 'x', worktree: true }, { task: 'x', isolation: 'worktree' }, { task: 'x', context: 'fork' }, { task: 'x', action: 'status' }]) {
+    for (const args of [{ task: 'x', isolation: 'worktree' }, { task: 'x', context: 'fork' }, { task: 'x', action: 'status' }]) {
       expect(await execute('call', args, undefined, undefined, fake.context as any)).toMatchObject({ isError: true });
     }
     expect(started).toHaveLength(0);
@@ -184,6 +353,29 @@ describe('pi extension requests', () => {
     expect(reply.content[0]).toMatchObject({ text: expect.stringMatching(/status: cancelled/) });
   });
 
+  it('rejects malformed cancellation scopes through the Pi validator without cancelling the session', async () => {
+    const root = makeProject(TIERED_YAML);
+    const { port, started } = manualPort();
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    await fake.tools.get('subagent')!.execute('call', { task: 'keep running' }, undefined, undefined, fake.context as any);
+    await until(() => started.length === 1);
+    const cancel = fake.tools.get('subzero_cancel')!;
+    const validate = (args: ToolCall['arguments']) => validateToolArguments(cancel, {
+      type: 'toolCall', id: 'cancel', name: cancel.name, arguments: args,
+    });
+    for (const task of ['', null]) {
+      const reply = await cancel.execute('cancel', validate({ task }), undefined, undefined, fake.context as any);
+      expect(reply).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/task id/i) }] });
+    }
+    expect(() => validate({ task_id: 'sz-aaaaaa' })).toThrow(/task_id/);
+    const listing = await fake.tools.get('subzero_tasks')!.execute('tasks', {}, undefined, undefined, fake.context as any);
+    expect(listing.content[0]).toMatchObject({ text: expect.stringMatching(/running|starting/i) });
+    const cancelled = await cancel.execute('cancel', validate({}), undefined, undefined, fake.context as any);
+    expect(cancelled.content[0]).toMatchObject({ text: '1 tasks cancelled' });
+  });
+
   it('queues simultaneous calls at the model limit', async () => {
     const root = makeProject(TIERED_YAML.replace('  parallel:\n', '  parallel:\n    r9700/Qwen3.8: 2\n'));
     const { port, started } = manualPort();
@@ -212,7 +404,7 @@ describe('pi extension requests', () => {
       if (!content || content.type !== 'text') throw new Error('expected text');
       return /sz-[a-z2-7]{6}/.exec(content.text)![0];
     });
-    const awaited = fake.tools.get('subzero_await')!.execute('await', { tasks, timeout_s: 10 }, undefined, undefined, fake.context as any);
+    const awaited = fake.tools.get('subzero_await')!.execute('await', { tasks }, undefined, undefined, fake.context as any);
     started[0]!.settle({ lastAssistantText: 'first result' });
     started[1]!.settle({ lastAssistantText: 'second result' });
     const reply = await awaited;
@@ -230,9 +422,9 @@ describe('pi await of a collected turn', () => {
     const reply = await fake.tools.get('subagent')!.execute('call', { task: 'one' }, undefined, undefined, fake.context as any);
     const taskId = /sz-[a-z2-7]{6}/.exec(JSON.stringify(reply))![0];
     started[0]!.settle({ lastAssistantText: 'first result' });
-    const first = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId], timeout_s: 10 }, undefined, undefined, fake.context as any);
+    const first = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId] }, undefined, undefined, fake.context as any);
     expect(first.content[0]).toMatchObject({ text: expect.stringContaining('first result') });
-    const again = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId], timeout_s: 10 }, undefined, undefined, fake.context as any);
+    const again = await fake.tools.get('subzero_await')!.execute('await', { tasks: [taskId] }, undefined, undefined, fake.context as any);
     expect(again.content[0]).toMatchObject({ text: expect.stringMatching(/already reached you.*read it again with subzero_tasks/) });
   });
 });
@@ -302,7 +494,7 @@ describe('pi subzero_continue and early end of a wait', () => {
     const { runs, fake, run } = await session();
     const ids = (await Promise.all(['one', 'two'].map((task) => run('subagent', { task })))).map((reply) => idOf(textOf(reply)));
     await until(() => runs.length === 2);
-    const pending = run('subzero_await', { tasks: ids, timeout_s: 600 });
+    const pending = run('subzero_await', { tasks: ids });
     await new Promise((resolve) => setTimeout(resolve, 50));
     await fake.emit('input', STEER);
     const text = textOf(await pending);
@@ -335,7 +527,7 @@ describe('pi subzero_continue and early end of a wait', () => {
     const { runs, fake, run } = await session();
     const ids = (await Promise.all(['one', 'two'].map((task) => run('subagent', { task })))).map((reply) => idOf(textOf(reply)));
     await until(() => runs.length === 2);
-    const pending = run('subzero_await', { tasks: ids, timeout_s: 600 });
+    const pending = run('subzero_await', { tasks: ids });
     await new Promise((resolve) => setTimeout(resolve, 50));
     await fake.emit('input', STEER);
     await pending;
@@ -351,11 +543,11 @@ describe('pi subzero_continue and early end of a wait', () => {
     const { runs, fake, run } = await session();
     const id = idOf(textOf(await run('subagent', { task: 'long job' })));
     await until(() => runs.length === 1);
-    const first = run('subzero_await', { tasks: [id], timeout_s: 600 });
+    const first = run('subzero_await', { tasks: [id] });
     await new Promise((resolve) => setTimeout(resolve, 50));
     await fake.emit('input', STEER);
     expect(textOf(await first)).toMatch(/running/);
-    const second = run('subzero_await', { tasks: [id], timeout_s: 600 });
+    const second = run('subzero_await', { tasks: [id] });
     await new Promise((resolve) => setTimeout(resolve, 50));
     runs[0]!.settle({ lastAssistantText: 'the answer' });
     expect(textOf(await second)).toContain('the answer');
@@ -364,13 +556,208 @@ describe('pi subzero_continue and early end of a wait', () => {
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 
-  it('still sends the completion notice when a subzero_await timed out before the turn settled', async () => {
+  it('covers AE1: a subzero_await waits for the result with no time limit, and ignores a stale timeout_s', async () => {
     const { runs, fake, run } = await session();
     const id = idOf(textOf(await run('subagent', { task: 'long job' })));
     await until(() => runs.length === 1);
-    expect(textOf(await run('subzero_await', { tasks: [id], timeout_s: 0 }))).toMatch(/running/);
-    runs[0]!.settle();
+    let returned = false;
+    // timeout_s: 0 ended the wait at once before; now it is not read.
+    const pending = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(returned).toBe(false);
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    runs[0]!.settle({ lastAssistantText: 'late result' });
+    const text = textOf(await pending);
+    expect(text).toMatch(/status: completed/);
+    expect(text).toMatch(/late result/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  async function three() {
+    const { runs, fake, run } = await session();
+    const ids = (await Promise.all(['one', 'two', 'three'].map((task) => run('subagent', { task })))).map((reply) => idOf(textOf(reply)));
+    await until(() => runs.length === 3);
+    for (const r of runs) r.emit({ kind: 'prompt_sent' });
+    return { runs, fake, run, ids };
+  }
+
+  it('covers AE1: wait_for any returns the first result at once, lists the others by status and cancels nothing', async () => {
+    const { runs, fake, run, ids } = await three();
+    let returned = false;
+    const pending = run('subzero_await', { tasks: ids, wait_for: 'any' }).then((reply) => { returned = true; return reply; });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(returned).toBe(false);
+    runs[1]!.settle({ lastAssistantText: 'quick one' });
+    const text = textOf(await pending);
+    expect(text).toMatch(/^any: 1 of 3 named tasks have a result; 2 still running and will report by completion notice/);
+    expect(text).toContain('quick one');
+    expect(text.match(/status: running|running/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(runs.map((r) => r.cancelled)).toEqual([false, false, false]);
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE2: wait_for any returns every settled uncollected result at once', async () => {
+    const { runs, fake, run, ids } = await three();
+    runs[0]!.settle({ lastAssistantText: 'zero done' });
+    runs[2]!.settle({ lastAssistantText: 'two done' });
+    await until(() => completions(fake).length === 2);
+    const text = textOf(await run('subzero_await', { tasks: ids, wait_for: 'any' }));
+    expect(text).toMatch(/^any: 2 of 3 named tasks have a result/);
+    expect(text).toContain('zero done');
+    expect(text).toContain('two done');
+    runs[1]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE3: wait_for any over tasks that were all collected returns their status lines at once, not as an error', async () => {
+    const { runs, fake, run, ids } = await three();
+    for (const r of runs) r.settle({ lastAssistantText: 'finished' });
+    const first = await run('subzero_await', { tasks: ids });
+    expect(textOf(first)).toContain('finished');
+    const reply = await run('subzero_await', { tasks: ids, wait_for: 'any' });
+    expect(reply).not.toHaveProperty('isError');
+    expect(textOf(reply)).toMatch(/^note: no named task can produce a new result/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE10: wait_for all, and no wait_for, wait until every task settles', async () => {
+    for (const extra of [{ wait_for: 'all' }, {}]) {
+      const { runs, fake, run, ids } = await three();
+      let returned = false;
+      const pending = run('subzero_await', { tasks: ids, ...extra }).then((reply) => { returned = true; return reply; });
+      runs[0]!.settle({ lastAssistantText: 'a' });
+      runs[1]!.settle({ lastAssistantText: 'b' });
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect(returned).toBe(false);
+      runs[2]!.settle({ lastAssistantText: 'c' });
+      const text = textOf(await pending);
+      expect(text).not.toMatch(/^any:/);
+      expect(text).toMatch(/a[\s\S]*b[\s\S]*c/);
+      await fake.emit('session_shutdown', { reason: 'quit' });
+    }
+  });
+
+  it('covers AE5: a typed message ends a wait_for any wait, cancels nothing, and each loser later sends one notice', async () => {
+    const { runs, fake, run, ids } = await three();
+    const pending = run('subzero_await', { tasks: ids, wait_for: 'any' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await fake.emit('input', STEER);
+    const text = textOf(await pending);
+    expect(text).toMatch(/running/);
+    expect(text).toMatch(/you sent a message, so this call stopped waiting/);
+    expect(runs.map((r) => r.cancelled)).toEqual([false, false, false]);
+    for (const r of runs) r.settle();
+    await until(() => completions(fake).length >= 3);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    for (const id of ids) expect(completions(fake).filter((notice) => notice.startsWith(`task ${id} `))).toHaveLength(1);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE4: a loser of a wait_for any wait sends one notice when it settles, and a later await returns its result once', async () => {
+    const { runs, fake, run, ids } = await three();
+    const pending = run('subzero_await', { tasks: ids, wait_for: 'any' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    runs[0]!.settle({ lastAssistantText: 'winner' });
+    await pending;
+    runs[1]!.settle({ lastAssistantText: 'loser' });
     await until(() => completions(fake).length === 1);
+    expect(completions(fake)[0]).toContain(ids[1]);
+    const later = textOf(await run('subzero_await', { tasks: [ids[1]!] }));
+    expect(later).toContain('loser');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(completions(fake).filter((notice) => notice.startsWith(`task ${ids[1]} `))).toHaveLength(1);
+    runs[2]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('rejects a wait_for that is neither all nor any, and waits for nothing', async () => {
+    const { runs, fake, run, ids } = await three();
+    expect(await run('subzero_await', { tasks: ids, wait_for: 'sometimes' })).toMatchObject({ isError: true });
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE6 and AE7: a malformed id fails the whole call, names its position, repeats nothing and leaves tasks uncollected', async () => {
+    const { runs, fake, run, ids } = await three();
+    const garbage = 'Status: timeout while waiting for the child. '.repeat(6);
+    const alone = await run('subzero_await', { tasks: [garbage] });
+    expect(alone).toMatchObject({ isError: true });
+    expect(textOf(alone)).toContain('invalid task id at tasks[0]');
+    expect(textOf(alone)).not.toContain('Status');
+    for (const id of ids) expect(textOf(alone)).toContain(id);
+    const mixed = await run('subzero_await', { tasks: [ids[0], 'garbage'], wait_for: 'any' });
+    expect(mixed).toMatchObject({ isError: true });
+    expect(textOf(mixed)).toContain('invalid task id at tasks[1]');
+    expect(textOf(mixed)).not.toContain('garbage');
+    runs[0]!.settle({ lastAssistantText: 'zero' });
+    await until(() => completions(fake).length === 1);
+    expect(await run('subzero_await', { tasks: [ids[0]] })).toMatchObject({ content: [{ text: expect.stringContaining('zero') }] });
+    runs[1]!.settle(); runs[2]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE8: an id that no task has fails with the session list, and a task of another session is still returned', async () => {
+    const root = makeProject(TIERED_YAML);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    const svc = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => svc);
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    const mine = idOf(textOf(await run('subagent', { task: 'mine' })));
+    const theirs = await svc.delegate({ briefText: 'theirs', parentSessionId: 'an-earlier-session' }, { wait: false });
+    if (theirs.kind === 'result') throw new Error('expected live task');
+    await until(() => runs.length === 2);
+    const unknown = await run('subzero_await', { tasks: ['sz-aaaaaa'] });
+    expect(unknown).toMatchObject({ isError: true });
+    expect(textOf(unknown)).toContain('unknown task id at tasks[0]; no task has that id');
+    expect(textOf(unknown)).toContain(mine);
+    expect(textOf(unknown)).not.toContain(theirs.taskId);
+    runs[1]!.settle({ lastAssistantText: 'from before' });
+    expect(textOf(await run('subzero_await', { tasks: [theirs.taskId] }))).toContain('from before');
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('subzero_continue, subzero_discard and subzero_tasks check the id before they act, and an empty task still lists', async () => {
+    const { runs, fake, run, ids } = await three();
+    for (const name of ['subzero_continue', 'subzero_discard', 'subzero_tasks']) {
+      for (const [bad, expected] of [['nonsense value', /invalid task id at task;/], ['sz-aaaaaa', /unknown task id at task;/]] as const) {
+        const reply = await run(name, { task: bad, message: 'more' });
+        expect(reply).toMatchObject({ isError: true });
+        expect(textOf(reply)).toMatch(expected);
+        expect(textOf(reply)).not.toContain(bad);
+        expect(textOf(reply)).toContain(ids[0]!);
+      }
+    }
+    expect(runs).toHaveLength(3);
+    expect(runs.every((r) => r.steers.length === 0)).toBe(true);
+    const listing = await run('subzero_tasks', { task: '' });
+    expect(listing).not.toHaveProperty('isError');
+    for (const id of ids) expect(textOf(listing)).toContain(id);
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('subzero_cancel reports a malformed id in the shared words, without the value and without a list', async () => {
+    const { runs, fake, run } = await three();
+    for (const bad of ['', null, 'x']) {
+      const reply = await run('subzero_cancel', { task: bad });
+      expect(reply).toMatchObject({ isError: true });
+      expect(textOf(reply)).toBe(invalidTaskIdText('task'));
+    }
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('shows at most 20 session ids in an id error and counts the rest', async () => {
+    const { runs, fake, run } = await session(undefined, TIERED_YAML.replace(/^  parallel:\n(?:    .*\n)+/m, ''));
+    for (let i = 0; i < 22; i++) await run('subagent', { task: `t${i}` });
+    await until(() => runs.length === 22);
+    const reply = await run('subzero_await', { tasks: ['sz-aaaaaa'] });
+    expect(textOf(reply)).toMatch(/, and 2 more$/);
+    for (const r of runs) r.settle();
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 
@@ -478,5 +865,241 @@ describe('pi subzero_continue and early end of a wait', () => {
     expect(description).toMatch(/subzero_await/);
     expect(description).toMatch(/when the user gives information that a running or finished task needs, subzero_continue sends that task a follow-up message, written self-contained/i);
     await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+});
+
+describe('pi extension agent list', () => {
+
+  async function start(yaml: string) {
+    const root = makeProject(yaml);
+    const { port } = manualPort();
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const subagent = fake.tools.get('subagent')!;
+    return { root, fake, subagent, text: () => subagent.prepareLoadout?.({} as any)?.descriptions?.subagent as string };
+  }
+
+  it('covers AE1: lists each defined agent after the tier phrases, marks the worktree one and leaves out general and fallback', async () => {
+    const { text } = await start(WITH_BUILDER);
+    const description = text();
+    expect(description).toMatch(/cheapest capable \(small\).*model: "small"/);
+    expect(description).toContain('Agents you can pass as agent:');
+    expect(description).toContain('- builder (worktree): builds in a worktree');
+    expect(description).toContain('- reviewer: A reviewer with its own model for large');
+    expect(description).toContain('(worktree) means the agent runs in its own git worktree unless the call sets worktree.');
+    expect(description).not.toMatch(/^- (general|fallback)\b/m);
+    expect(description.indexOf('model: "small"')).toBeLessThan(description.indexOf('Agents you can pass as agent:'));
+  });
+
+  it('covers AE4: lists no agents for a file with only the starter entries, and keeps the base text for a switched-off project', async () => {
+    const starterOnly = TIERED_YAML.slice(0, TIERED_YAML.indexOf('  helper:\n'));
+    expect((await start(starterOnly)).text()).not.toMatch(/Agents you can pass/);
+    const off = (await start('enabled: false\n')).text();
+    expect(off).toMatch(/^Delegate a task to a child agent\./);
+    expect(off).not.toMatch(/Agents you can pass|model: "/);
+  });
+
+  it('covers AE5: shows an agent added to the file from the next session start', async () => {
+    const { root, fake, text } = await start(WITH_BUILDER);
+    expect(text()).not.toContain('- scout:');
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), WITH_BUILDER.replace(/^agents:\n/m, 'agents:\n  scout:\n    description: Scouts the repository\n    tools: [read]\n    timeout: 30\n'));
+    // A hand edit shows in the description when the session starts again, as the tiers do.
+    expect(text()).not.toContain('- scout:');
+    await fake.emit('session_start');
+    expect(text()).toContain('- scout: Scouts the repository');
+  });
+
+  it('covers AE6: under require_agent the description leaves out the default agent, and without it says so', async () => {
+    const required = (await start(`require_agent: true\n${WITH_BUILDER}`)).text();
+    expect(required).not.toMatch(/general agent/);
+    expect(required).toContain('- builder (worktree): builds in a worktree');
+    expect((await start(WITH_BUILDER)).text()).toContain('With no agent it runs the general agent.');
+  });
+
+  it('covers AE1 and AE2: under require_agent a subagent call with no agent, delegate or a typo is an error result that lists the named agents', async () => {
+    const { subagent, fake } = await start(`require_agent: true\n${WITH_BUILDER}`);
+    for (const args of [{ task: 'go' }, { task: 'go', agent: 'delegate' }, { task: 'go', agent: 'buidler' }]) {
+      const reply = await subagent.execute('call', args, undefined, undefined, fake.context as any);
+      expect(reply, JSON.stringify(args)).toMatchObject({ isError: true });
+      expect((reply.content[0] as { text: string }).text).toMatch(/requires a named agent.*builder/);
+    }
+  });
+
+  it('points the agent field at the list', async () => {
+    const { subagent } = await start(WITH_BUILDER);
+    const agent = (subagent.parameters as any).properties.agent;
+    expect(agent.description).toMatch(/listed in the description of this tool/);
+  });
+});
+
+describe('pi extension settle event and priority', () => {
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+  const LIMITED = TIERED_YAML.replace('  parallel:\n', '  parallel:\n    r9700/Qwen3.8: 1\n');
+  const completions = (fake: ReturnType<typeof fakePi>) =>
+    (fake.messages as [{ customType: string }, unknown][]).filter(([message]) => message.customType === 'subzero-completion');
+
+  async function setup(yaml = TIERED_YAML) {
+    const root = makeProject(yaml);
+    const { port, started } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => service);
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    const settled = (run_: (typeof started)[number], extra: Record<string, unknown> = {}) => {
+      run_.emit({ kind: 'prompt_sent' });
+      run_.settle(extra);
+    };
+    return { root, started, fake, service, run, settled };
+  }
+
+  it('covers AE1: publishes one event for a timed-out turn, with its metadata, and still sends the completion notice', async () => {
+    const h = await setup();
+    const id = idOf(textOf(await h.run('subagent', { task: 'build', async: true, meta: { goal_id: 'g7' } })));
+    await until(() => h.started.length === 1);
+    h.settled(h.started[0]!, { status: 'failed', failureKind: 'timeout', message: 'timed out after 30s' });
+    await until(() => h.fake.events.length === 1);
+    expect(h.fake.events[0]).toMatchObject({
+      channel: 'subzero:turn-settled',
+      data: { version: 1, sessionId: 'pi-session', taskId: id, turn: 1, agent: 'general', status: 'failed', failureKind: 'timeout', meta: { goal_id: 'g7' } },
+    });
+    expect(h.fake.events[0]!.data.usage).toBeDefined();
+    await until(() => completions(h.fake).length === 1);
+  });
+
+  it('covers AE2: publishes the event for a turn a subzero_await call collected, which gets no completion notice', async () => {
+    const h = await setup();
+    const id = idOf(textOf(await h.run('subagent', { task: 'build', async: true })));
+    await until(() => h.started.length === 1);
+    const awaiting = h.run('subzero_await', { tasks: [id] });
+    h.settled(h.started[0]!);
+    await awaiting;
+    await until(() => h.fake.events.length === 1);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(h.fake.events).toHaveLength(1);
+    expect(completions(h.fake)).toHaveLength(0);
+  });
+
+  it('covers AE3: publishes a cancelled event for a task the parent cancelled', async () => {
+    const h = await setup();
+    const id = idOf(textOf(await h.run('subagent', { task: 'build', async: true })));
+    await until(() => h.started.length === 1);
+    await h.run('subzero_cancel', { task: id });
+    await until(() => h.fake.events.length === 1);
+    expect(h.fake.events[0]!.data).toMatchObject({ taskId: id, status: 'cancelled' });
+  });
+
+  it('gives a task cancelled while it waited an all-unavailable usage and no duration', async () => {
+    const h = await setup(LIMITED);
+    await h.run('subagent', { task: 'one', async: true });
+    const waiting = idOf(textOf(await h.run('subagent', { task: 'two', async: true })));
+    await h.run('subzero_cancel', { task: waiting });
+    await until(() => h.fake.events.length === 1);
+    const data = h.fake.events[0]!.data;
+    expect(data).toMatchObject({ taskId: waiting, status: 'cancelled' });
+    expect(data).not.toHaveProperty('durationMs');
+    expect(Object.values(data.usage).every((m: any) => typeof m === 'object' && 'unavailable' in m)).toBe(true);
+  });
+
+  it('publishes turn 2 of a continued task with the same metadata', async () => {
+    const h = await setup();
+    const id = idOf(textOf(await h.run('subagent', { task: 'build', async: true, meta: { goal_id: 'g7' } })));
+    await until(() => h.started.length === 1);
+    h.settled(h.started[0]!);
+    await until(() => h.fake.events.length === 1);
+    await h.run('subzero_continue', { task: id, message: 'again' });
+    await until(() => h.started.length === 2);
+    h.settled(h.started[1]!);
+    await until(() => h.fake.events.length === 2);
+    expect(h.fake.events[1]!.data).toMatchObject({ taskId: id, turn: 2, meta: { goal_id: 'g7' } });
+  });
+
+  it('publishes nothing for a task of another parent session id', async () => {
+    const h = await setup();
+    await h.service.delegate({ briefText: 'other', parentSessionId: 'someone-else' }, { wait: false });
+    await until(() => h.started.length === 1);
+    h.settled(h.started[0]!);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.fake.events).toEqual([]);
+  });
+
+  it('publishes nothing for a turn that ends after the session closed', async () => {
+    const h = await setup();
+    await h.run('subagent', { task: 'mine', async: true });
+    await until(() => h.started.length === 1);
+    await h.fake.emit('session_shutdown', { reason: 'quit' });
+    h.started[0]!.settle();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.fake.events).toEqual([]);
+  });
+
+  it('keeps the session and the completion notice going when a subscriber throws', async () => {
+    const h = await setup();
+    h.fake.bus.failing = true;
+    await h.run('subagent', { task: 'build', async: true });
+    await until(() => h.started.length === 1);
+    h.settled(h.started[0]!);
+    await until(() => completions(h.fake).length === 1);
+    expect(h.fake.events).toEqual([]);
+  });
+
+  it('covers AE7: refuses a priority outside the three levels and metadata over a bound, and starts no task', async () => {
+    const h = await setup();
+    const bad = await h.run('subagent', { task: 'x', async: true, priority: 'urgent' });
+    expect(textOf(bad)).toMatch(/low, normal, high/);
+    expect((bad as { isError?: boolean }).isError).toBe(true);
+    const nine = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`k${i}`, 'v']));
+    const tooMany = await h.run('subagent', { task: 'x', async: true, meta: nine });
+    expect(textOf(tooMany)).toMatch(/at most 8 keys/);
+    expect(h.started).toHaveLength(0);
+  });
+
+  it('covers AE8 and AE13: a second call with the same key while the first runs returns the first task with the notice, and a bad key starts no task', async () => {
+    const h = await setup();
+    const first = textOf(await h.run('subagent', { task: 'build a4', async: true, key: 'a4' }));
+    const second = textOf(await h.run('subagent', { task: 'build a4 final', async: true, key: 'a4' }));
+    expect(idOf(second)).toBe(idOf(first));
+    expect(second).toMatch(/no new task started: sz-[a-z2-7]{6} is already running \(matched on key "a4"\)/);
+    await until(() => h.started.length === 1);
+    expect(h.started).toHaveLength(1);
+    const bad = await h.run('subagent', { task: 'x', async: true, key: 'has space' });
+    expect((bad as { isError?: boolean }).isError).toBe(true);
+    expect(textOf(bad)).toMatch(/1 to 64 characters/);
+    expect(h.started).toHaveLength(1);
+    // Distinct keys start distinct tasks.
+    expect(idOf(textOf(await h.run('subagent', { task: 'build a4', async: true, key: 'a5' })))).not.toBe(idOf(first));
+  });
+
+  it('holds key as an optional string in the subagent schema', async () => {
+    const h = await setup();
+    const properties = (h.fake.tools.get('subagent')!.parameters as any).properties;
+    expect(properties.key).toMatchObject({ type: 'string', description: expect.stringMatching(/same key/) });
+    expect((h.fake.tools.get('subagent')!.parameters as any).required ?? []).not.toContain('key');
+  });
+
+  it('queues a high subagent task ahead of a waiting normal task', async () => {
+    const h = await setup(LIMITED);
+    await h.run('subagent', { task: 'running', async: true });
+    const normal = idOf(textOf(await h.run('subagent', { task: 'normal', async: true })));
+    const high = textOf(await h.run('subagent', { task: 'high', async: true, priority: 'high' }));
+    expect(high).toMatch(/place 1/);
+    expect(textOf(await h.run('subzero_tasks', {}))).toMatch(new RegExp(`${normal}[^\\n]*place 2`));
+    const badContinue = await h.run('subzero_continue', { task: normal, message: 'm', priority: 'soon' });
+    expect(textOf(badContinue)).toMatch(/low, normal, high/);
+  });
+
+  it('queues a high-priority continuation ahead of a waiting normal task', async () => {
+    const h = await setup(LIMITED);
+    const completed = idOf(textOf(await h.run('subagent', { task: 'completed', async: true })));
+    await until(() => h.started.length === 1);
+    h.settled(h.started[0]!);
+    await until(() => h.fake.events.length === 1);
+    await h.run('subagent', { task: 'running', async: true });
+    const normal = idOf(textOf(await h.run('subagent', { task: 'normal', async: true })));
+    const reply = textOf(await h.run('subzero_continue', { task: completed, message: 'again', priority: 'high' }));
+    expect(reply).toMatch(/place 1/);
+    expect(textOf(await h.run('subzero_tasks', {}))).toMatch(new RegExp(`${normal}[^\\n]*place 2`));
   });
 });

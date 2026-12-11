@@ -1,6 +1,6 @@
 // @sigil implements design/pi-driver.sigil PiDriver (launch spec, attach command)
-import type { AgentDefinition } from '../config/agent-config.js';
-import { existsSync, statSync } from 'node:fs';
+import { entryNameOf, type AgentDefinition } from '../config/agent-config.js';
+import { realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChildHostOptions, LaunchSpec } from '../core/types.js';
@@ -8,53 +8,160 @@ import type { ChildHostOptions, LaunchSpec } from '../core/types.js';
 /** Environment variables the driver sets for every child run. Names only are recorded. */
 export const CHILD_ENV: Readonly<Record<string, string>> = { PI_OFFLINE: '1', PI_TELEMETRY: '0' };
 
+/**
+ * The identity variables of a child run of a task. Their names and meanings are a contract for the authors of a
+ * pi extension. Subzero never reads them as input.
+ */
+export const IDENTITY_ENV = ['SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT'] as const;
+
+/** The three variables with their values; the type keeps this in step with `IDENTITY_ENV`. */
+function identityVariables(identity: ChildIdentity): Record<(typeof IDENTITY_ENV)[number], string> {
+  return { SUBZERO_AGENT_NAME: identity.agentName, SUBZERO_TASK_ID: identity.taskId, SUBZERO_PROJECT_ROOT: identity.projectRoot };
+}
+
+/** Who a child run is: the values of the three identity variables. */
+export interface ChildIdentity {
+  /** The agent entry's name, never with a model tier. */
+  agentName: string;
+  taskId: string;
+  projectRoot: string;
+}
+
+/** The identity of a child run of a task. */
+export function identityOf(agent: Pick<AgentDefinition, 'name' | 'entryName'>, taskId: string, projectRoot: string): ChildIdentity {
+  return { agentName: entryNameOf(agent), taskId, projectRoot };
+}
+
+export interface PiEnvironmentOptions {
+  /** Present only for a child run of a task, or an attach to one. */
+  identity?: ChildIdentity;
+  /** Add `CHILD_ENV`; true unless a process never had it. */
+  childEnv?: boolean;
+}
+
+/**
+ * The environment of every pi process of the driver: the inherited one without any identity variable, the child
+ * variables, and the identity when given. A process that belongs to no task never inherits another task's identity.
+ */
+export function piEnvironment(inherited: NodeJS.ProcessEnv, options: PiEnvironmentOptions = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...inherited };
+  for (const name of IDENTITY_ENV) delete env[name];
+  if (options.childEnv !== false) Object.assign(env, CHILD_ENV);
+  if (options.identity !== undefined) Object.assign(env, identityVariables(options.identity));
+  return env;
+}
+
+/** The variables a child run of a task sets and an attach sets too, so that whoever attaches acts as that agent. */
+export function attachAssignments(identity: ChildIdentity): Record<string, string> {
+  return { ...CHILD_ENV, ...identityVariables(identity) };
+}
+
+/** The names of the variables a child run of a task sets, for its launch spec: names only, never values. */
+export function childEnvNames(): string[] {
+  return [...Object.keys(CHILD_ENV), ...IDENTITY_ENV];
+}
+
 export interface LaunchInputs {
   taskId: string;
   agent: AgentDefinition;
   overlaySkills: string[];
   sessionsFolder: string;
-  /** Extension files named in the global file; each loads with -e. */
+  /** Extension files from the global file, always-on first and then the agent's named ones; each loads with -e. */
   piExtensions?: readonly string[];
 }
 
 export interface PiExtensions {
-  /** The extension files, absolute, in file order, without duplicates. */
+  /** The extension files, absolute, always-on first and then the named ones, without duplicates. */
   files: string[];
-  /** Why pi must not start, or undefined: a bad shape, or a path that names no file. */
+  /** Why pi must not start, or undefined: a bad shape, a name no entry defines, or a path that names no file. */
   problem?: string;
 }
 
 const WHERE = 'hosts.pi.extensions in the global file';
+const NAMED_WHERE = 'hosts.pi.named_extensions in the global file';
+const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+
+function isFile(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function realPathOf(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
+/** An absolute path, or one starting with `~/` expanded from the home folder; undefined for anything else. */
+function absolutePathOf(entry: string): string | undefined {
+  const resolved = entry === '~' ? '' : entry.startsWith('~/') ? path.join(os.homedir(), entry.slice(2)) : entry;
+  return resolved === '' || !path.isAbsolute(resolved) ? undefined : path.normalize(resolved);
+}
 
 /**
- * The extension files in the child host options for pi: the list `extensions`, each path absolute
- * or starting with `~/`. pi gives no warning for a missing -e path, so the models of that extension
- * would only show as unknown; a path that names no file is a problem here, before pi starts.
+ * The extension files in the child host options for pi: the always-on list `extensions` and the map
+ * `named_extensions`, each path absolute or starting with `~/`, and the names an agent lists. pi gives no
+ * warning for a missing -e path, so the models of that extension would only show as unknown; a path that names
+ * no file, or a name no entry defines, is a problem here, before pi starts. A path that two entries reach loads
+ * once, at its first place.
  */
-export function piExtensionsOf(options: ChildHostOptions | undefined): PiExtensions {
-  if (options === undefined) return { files: [] };
-  for (const key of Object.keys(options)) {
-    if (key !== 'extensions') return { files: [], problem: `hosts.pi in the global file holds "${key}", but only extensions is known` };
+export function piExtensionsOf(options: ChildHostOptions | undefined, names: readonly string[] = [], globalFilePath?: string): PiExtensions {
+  const whereIn = (where: string) => (globalFilePath === undefined ? where : `${where} (${globalFilePath})`);
+  const fail = (problem: string): PiExtensions => ({ files: [], problem });
+  if (options !== undefined) {
+    for (const key of Object.keys(options)) {
+      if (key !== 'extensions' && key !== 'named_extensions') {
+        return fail(`hosts.pi in the global file holds "${key}", but only extensions and named_extensions are known`);
+      }
+    }
   }
-  if (options.extensions === undefined || options.extensions === null) return { files: [] };
-  const list = options.extensions;
-  if (!Array.isArray(list)) return { files: [], problem: `${WHERE} must be a list of paths` };
   const files: string[] = [];
-  for (const [i, entry] of list.entries()) {
-    if (typeof entry !== 'string' || entry.trim() === '') return { files: [], problem: `${WHERE}: item ${i + 1} must be a non-empty path` };
-    const resolved = entry === '~' ? '' : entry.startsWith('~/') ? path.join(os.homedir(), entry.slice(2)) : entry;
-    if (resolved === '' || !path.isAbsolute(resolved)) {
-      return { files: [], problem: `${WHERE}: "${entry}" must be an absolute path or start with ~/` };
+  const seen = new Set<string>();
+  const add = (file: string): void => {
+    const real = realPathOf(file);
+    if (seen.has(real)) return;
+    seen.add(real);
+    files.push(file);
+  };
+
+  const always = options?.extensions;
+  if (always !== undefined && always !== null) {
+    if (!Array.isArray(always)) return fail(`${WHERE} must be a list of paths`);
+    for (const [i, entry] of always.entries()) {
+      if (typeof entry !== 'string' || entry.trim() === '') return fail(`${WHERE}: item ${i + 1} must be a non-empty path`);
+      const file = absolutePathOf(entry);
+      if (file === undefined) return fail(`${WHERE}: "${entry}" must be an absolute path or start with ~/`);
+      if (!isFile(file)) return fail(`pi extension not found: ${file} (named under ${WHERE})`);
+      add(file);
     }
-    const file = path.normalize(resolved);
-    let isFile = false;
-    try {
-      isFile = existsSync(file) && statSync(file).isFile();
-    } catch {
-      isFile = false;
+  }
+
+  const map = options?.named_extensions;
+  const namedFiles = new Map<string, string>();
+  if (map !== undefined && map !== null) {
+    if (typeof map !== 'object' || Array.isArray(map)) return fail(`${NAMED_WHERE} must be a map from a name to a path`);
+    for (const [name, entry] of Object.entries(map as Record<string, unknown>)) {
+      if (!NAME_PATTERN.test(name)) return fail(`${NAMED_WHERE}: "${name}" is not a valid name (lowercase letters, digits, dots, dashes and underscores)`);
+      if (typeof entry !== 'string' || entry.trim() === '') return fail(`${NAMED_WHERE}: "${name}" must be a non-empty path`);
+      const file = absolutePathOf(entry);
+      if (file === undefined) return fail(`${NAMED_WHERE}: "${name}": "${entry}" must be an absolute path or start with ~/`);
+      namedFiles.set(name, file);
     }
-    if (!isFile) return { files: [], problem: `pi extension not found: ${file} (named under ${WHERE})` };
-    if (!files.includes(file)) files.push(file);
+  }
+
+  for (const name of names) {
+    const file = namedFiles.get(name);
+    if (file === undefined) {
+      const looksLikePath = name.includes('/') || name.startsWith('.') || name.startsWith('~');
+      return fail(`pi extension "${name}" is not defined in ${whereIn(NAMED_WHERE)}${looksLikePath ? '; extensions are named, not given as paths' : ''}`);
+    }
+    if (!isFile(file)) return fail(`pi extension "${name}" names no file: ${file} (${whereIn(NAMED_WHERE)})`);
+    add(file);
   }
   return { files };
 }

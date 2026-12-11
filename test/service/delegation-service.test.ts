@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LoadError, MissingAgentFileError, ProjectDisabledError, TierError, UnknownAgentError, UnresolvedRootError } from '../../src/config/agent-config.js';
+import { AgentRequiredError, LoadError, MissingAgentFileError, ProjectDisabledError, TierError, UnknownAgentError, UnresolvedRootError } from '../../src/config/agent-config.js';
 import { unavailableUsage, type ChildPort, type StarterTools } from '../../src/core/types.js';
 import { DelegationService, EmptyBriefError, renderBrief, type DelegateReply } from '../../src/service/delegation-service.js';
 import { describeTaskReply } from '../../src/service/status-text.js';
@@ -26,6 +26,219 @@ const indexLines = (root: string) => {
 };
 
 describe('DelegationService', () => {
+  it('returns task-specific warnings from a session cancellation', async () => {
+    let finish!: (value: any) => void;
+    const port: ChildPort = { start: () => ({
+      outcome: new Promise((resolve) => { finish = resolve; }),
+      cancel: () => finish({ lastAssistantText: null, status: 'cancelled', message: 'cleanup failed: worktree remains', usage: unavailableUsage('cancelled') }),
+    }) };
+    const svc = service(makeProject(), port);
+    const task = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    if (task.kind === 'result') throw new Error('expected live task');
+    await until(() => typeof finish === 'function');
+    expect(await svc.cancelSession('A')).toMatchObject({ warnings: [{ taskId: task.taskId, message: 'cleanup failed: worktree remains' }] });
+  });
+  it('missing names the well-formed ids that no task has, counts another session\'s task as found, and marks nothing', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const mine = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    const other = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'B' }, { wait: false });
+    if (mine.kind === 'result' || other.kind === 'result') throw new Error('expected live tasks');
+    await until(() => started.length === 1);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle({ lastAssistantText: 'done' });
+    await until(() => svc.store.readTurns(mine.taskId).some((t) => t.result !== undefined));
+    expect(svc.store.isCollected(mine.taskId, 1)).toBe(false);
+    expect(await svc.missing(['sz-aaaaaa', mine.taskId, other.taskId])).toEqual(['sz-aaaaaa']);
+    expect(svc.store.isCollected(mine.taskId, 1)).toBe(false);
+  });
+  it('sessionTaskIds lists the ids of one parent session, newest first', async () => {
+    const { port } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const second = await svc.delegate({ agent: 'helper', briefText: 'more work', parentSessionId: 'A' }, { wait: false });
+    const other = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'B' }, { wait: false });
+    if (first.kind === 'result' || second.kind === 'result' || other.kind === 'result') throw new Error('expected live tasks');
+    expect(await svc.sessionTaskIds('A')).toEqual([second.taskId, first.taskId]);
+    expect(await svc.sessionTaskIds('B')).toEqual([other.taskId]);
+    expect(await svc.sessionTaskIds('C')).toEqual([]);
+  });
+  describe('waitAny', () => {
+    async function three() {
+      const { port, started } = manualPort();
+      const svc = service(makeProject(), port);
+      const ids: string[] = [];
+      for (const brief of ['one', 'two', 'three']) {
+        const reply = await svc.delegate({ agent: 'free', briefText: brief, parentSessionId: 'A' }, { wait: false });
+        if (reply.kind === 'result') throw new Error('expected live task');
+        ids.push(reply.taskId);
+      }
+      await until(() => started.length === 3);
+      for (const run of started) run.emit({ kind: 'prompt_sent' });
+      return { svc, started, ids };
+    }
+
+    it('AE1: returns the first result, lists the others as running, and loses no result of theirs', async () => {
+      const { svc, started, ids } = await three();
+      const waiting = svc.waitAny(ids);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      started[1]!.settle({ lastAssistantText: 'second is first' });
+      const { replies, idle } = await waiting;
+      expect(idle).toBe(false);
+      expect(replies.map((r) => r.kind)).toEqual(['running', 'result', 'running']);
+      expect(replies[1]).toMatchObject({ result: { taskId: ids[1], summary: 'second is first' } });
+      expect(svc.store.isCollected(ids[1]!, 1)).toBe(true);
+      expect(svc.store.isCollected(ids[0]!, 1)).toBe(false);
+      started[0]!.settle({ lastAssistantText: 'late' });
+      await until(() => svc.store.readTurns(ids[0]!).some((t) => t.result !== undefined));
+      expect(await svc.collect(ids[0]!, { onlyNew: true })).toMatchObject({ kind: 'result', result: { summary: 'late' } });
+      expect(await svc.collect(ids[0]!, { onlyNew: true })).toMatchObject({ kind: 'delivered' });
+      started[2]!.settle();
+    });
+
+    it('AE2: returns every settled uncollected result at once', async () => {
+      const { svc, started, ids } = await three();
+      started[0]!.settle({ lastAssistantText: 'a' });
+      started[2]!.settle({ lastAssistantText: 'c' });
+      await until(() => [ids[0]!, ids[2]!].every((id) => svc.store.readTurns(id).some((t) => t.result !== undefined)));
+      const { replies, idle } = await svc.waitAny(ids);
+      expect(idle).toBe(false);
+      expect(replies.map((r) => r.kind)).toEqual(['result', 'running', 'result']);
+      started[1]!.settle();
+    });
+
+    it('two tasks that settle in the same tick are both returned', async () => {
+      const { svc, started, ids } = await three();
+      const waiting = svc.waitAny(ids);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      started[0]!.settle({ lastAssistantText: 'a' });
+      started[1]!.settle({ lastAssistantText: 'b' });
+      const { replies } = await waiting;
+      expect(replies.filter((r) => r.kind === 'result')).toHaveLength(2);
+      started[2]!.settle();
+    });
+
+    it('AE3: returns at once, idle and marking nothing, when every task was collected', async () => {
+      const { svc, started, ids } = await three();
+      for (const run of started) run.settle();
+      await until(() => ids.every((id) => svc.store.readTurns(id).some((t) => t.result !== undefined)));
+      for (const id of ids) await svc.collect(id);
+      const { replies, idle } = await svc.waitAny(ids);
+      expect(idle).toBe(true);
+      expect(replies.map((r) => r.kind)).toEqual(['delivered', 'delivered', 'delivered']);
+    });
+
+    it('never waits on a task of another process, an abandoned task or an id with no task', async () => {
+      const root = makeProject();
+      const svc = service(root, manualPort().port);
+      await svc.start();
+      new TaskStore(root, { owner: { pid: 999_999, startTime: 'then' } }).createTaskRecord({ taskId: 'sz-deadaa', agent: { name: 'helper' } as never, brief: 'b', createdAt: new Date().toISOString() });
+      const other = service(root, manualPort().port);
+      const away = await other.delegate({ agent: 'helper', briefText: 'elsewhere' }, { wait: false });
+      if (away.kind === 'result') throw new Error('expected live task');
+      const { replies, idle } = await svc.waitAny(['sz-deadaa', away.taskId, 'sz-nobody']);
+      expect(idle).toBe(true);
+      expect(replies.map((r) => r.kind)).toEqual(['abandoned', 'other_process', 'not_found']);
+    });
+
+    it('a task that settles between the peek and the wait is returned, never reported idle', async () => {
+      const { port, started } = manualPort();
+      const svc = service(makeProject(), port);
+      const reply = await svc.delegate({ agent: 'free', briefText: 'one', parentSessionId: 'A' }, { wait: false });
+      if (reply.kind === 'result') throw new Error('expected live task');
+      await until(() => started.length === 1);
+      started[0]!.emit({ kind: 'prompt_sent' });
+      const registry = (svc as unknown as { registry: Map<string, { settledResult?: unknown }> }).registry;
+      const realCollect = svc.collect.bind(svc);
+      let peeked = false;
+      // The peek reads the task as running, and the task settles before the peek returns.
+      svc.collect = async (id, options) => {
+        const answer = await realCollect(id, options);
+        if (!peeked && options?.mark === false) {
+          peeked = true;
+          started[0]!.settle({ lastAssistantText: 'just done' });
+          await until(() => registry.get(id)?.settledResult !== undefined);
+        }
+        return answer;
+      };
+      const { replies, idle } = await svc.waitAny([reply.taskId]);
+      expect(peeked).toBe(true);
+      expect(idle).toBe(false);
+      expect(replies[0]).toMatchObject({ kind: 'result', result: { taskId: reply.taskId, summary: 'just done' } });
+    });
+
+    it('lists a repeated id once', async () => {
+      const { svc, started, ids } = await three();
+      started[0]!.settle();
+      const { replies } = await svc.waitAny([ids[0]!, ids[0]!, ids[1]!]);
+      expect(replies).toHaveLength(2);
+      started[1]!.settle();
+      started[2]!.settle();
+    });
+
+    it('AE5: the until signal ends the wait with running statuses, marks nothing and cancels nothing', async () => {
+      const { svc, started, ids } = await three();
+      const typing = new AbortController();
+      const waiting = svc.waitAny(ids, { until: typing.signal });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      typing.abort();
+      const { replies, idle } = await waiting;
+      expect(idle).toBe(false);
+      expect(replies.map((r) => r.kind)).toEqual(['running', 'running', 'running']);
+      expect(started.map((r) => r.cancelled)).toEqual([false, false, false]);
+      for (const run of started) run.settle();
+    });
+
+    it('a completion notice does not mark a turn collected, so a collect after it returns the result once', async () => {
+      const { svc, started, ids } = await three();
+      started[0]!.settle({ lastAssistantText: 'done' });
+      await until(() => svc.store.readTurns(ids[0]!).some((t) => t.result !== undefined));
+      await svc.notice(ids[0]!, 'completed', 'A', 'subzero_await');
+      expect(svc.store.isCollected(ids[0]!, 1)).toBe(false);
+      expect(await svc.collect(ids[0]!, { onlyNew: true })).toMatchObject({ kind: 'result', result: { summary: 'done' } });
+      expect(svc.store.isCollected(ids[0]!, 1)).toBe(true);
+      started[1]!.settle();
+      started[2]!.settle();
+    });
+  });
+  it('leaves a no-timeout task running when a result wait expires, then cancels it', async () => {
+    const root = makeProject(DEFAULT_YAML.replace(/  general:\n    tools: \[read, bash, write, edit\]\n    timeout: 9\n/, ''));
+    const { port } = manualPort();
+    const svc = service(root, port, () => STARTER);
+    const reply = await svc.delegate({ briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected live task');
+    expect(await svc.waitFor(reply.taskId, 1)).toMatchObject({ kind: 'running' });
+    expect(await svc.cancel(reply.taskId)).toMatchObject({ kind: 'result', result: { status: 'cancelled' } });
+  });
+  it('waits without a bound until the task settles', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected live task');
+    await until(() => started.length === 1);
+    let returned = false;
+    const waiting = svc.waitFor(reply.taskId, undefined).then((answer) => { returned = true; return answer; });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(returned).toBe(false);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle({ lastAssistantText: 'done at last' });
+    expect(await waiting).toMatchObject({ kind: 'result', result: { status: 'completed', summary: 'done at last' } });
+  });
+  it('ends a wait without a bound with the until signal, and the child keeps running', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected live task');
+    await until(() => started.length === 1);
+    const typing = new AbortController();
+    const waiting = svc.waitFor(reply.taskId, undefined, { until: typing.signal });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    typing.abort();
+    expect(await waiting).toMatchObject({ kind: 'running' });
+    expect(started[0]!.cancelled).toBe(false);
+    started[0]!.settle();
+  });
   it('records cancellation when a child does not stop before shutdown expires', async () => {
     const root = makeProject();
     const svc = service(root, { start: () => ({ outcome: new Promise(() => {}), cancel: () => {} }) });
@@ -113,6 +326,16 @@ describe('DelegationService', () => {
       'Do X.\n\n## Reply size\n\nKeep your final reply under 1,000 characters. It is returned to the parent whole, never cut.',
     );
     expect(renderBrief({ briefText: 'Do X.', files: ['a.ts'] })).not.toMatch(/Reply size/);
+  });
+
+  it('renders the start of the workspace last, after the reply size, only when a base is given', () => {
+    const base = { ref: 'subzero/sz-aaaaaa', commit: 'abcdef0123456789' };
+    expect(renderBrief({ briefText: 'Do X.', replyBudgetChars: 1000 }, base)).toBe(
+      'Do X.\n\n## Reply size\n\nKeep your final reply under 1,000 characters. It is returned to the parent whole, never cut.\n\n' +
+        '## Workspace\n\nWorkspace starts from subzero/sz-aaaaaa at commit abcdef0',
+    );
+    expect(renderBrief({ briefText: 'Do X.' }, { ref: 'abcdef0', commit: 'abcdef0123456789' })).toBe('Do X.\n\n## Workspace\n\nWorkspace starts from commit abcdef0');
+    expect(renderBrief({ briefText: 'Do X.' })).toBe('Do X.');
   });
 
   it('covers R17: tiers that name one model share its limit, and a model on the same endpoint with no entry does not', async () => {
@@ -365,6 +588,241 @@ describe('DelegationService', () => {
 
 });
 
+describe('DelegationService require_agent', () => {
+  const REQUIRED = `require_agent: true\n${DEFAULT_YAML}`;
+  /** general and fallback are not declared, so the loader fills them in from the starter tools. */
+  const NO_STARTERS = REQUIRED.replace(/  general:\n    tools: \[read, bash, write, edit\]\n    timeout: 9\n  fallback:\n    tools: \[read, grep\]\n    timeout: 8\n/, '');
+  const named = (err: unknown) => (err as AgentRequiredError).named;
+
+  it('refuses an omitted agent, lists the named agents and makes no task, and runs general without the key (AE1)', async () => {
+    const root = makeProject(NO_STARTERS);
+    const { port, started } = manualPort();
+    const svc = service(root, port, () => STARTER);
+    const err = await svc.delegate({ briefText: 'go' }, { wait: false }).catch((e) => e);
+    expect(err).toBeInstanceOf(AgentRequiredError);
+    expect(err.message).toMatch(/^this project requires a named agent; pass agent as one of: helper, other, free$/);
+    expect(named(err)).toEqual(['helper', 'other', 'free']);
+    expect(indexLines(root)).toEqual([]);
+    expect(started).toEqual([]);
+
+    const plain = service(makeProject(DEFAULT_YAML), manualPort().port);
+    expect(await plain.delegate({ briefText: 'go' }, { wait: false })).toMatchObject({ kind: 'started' });
+  });
+
+  it('refuses general and fallback that the file does not declare, a typo and an empty name, and does not run fallback for a typo (AE2)', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(NO_STARTERS), port, () => STARTER);
+    for (const agent of ['general', 'fallback', 'buidler']) {
+      const err = await svc.delegate({ agent, briefText: 'go' }, { wait: false }).catch((e) => e);
+      expect(err, agent).toBeInstanceOf(AgentRequiredError);
+      expect(err.message).toContain(`agent "${agent}" is not an agent this project defines`);
+    }
+    const empty = await svc.delegate({ agent: '', briefText: 'go' }, { wait: false }).catch((e) => e);
+    expect(empty.message).toMatch(/^this project requires a named agent; pass agent as one of/);
+    expect(started).toEqual([]);
+    expect(await svc.delegate({ agent: 'helper', briefText: 'go' }, { wait: false })).toMatchObject({ kind: 'started' });
+  });
+
+  it('allows a declared general and fallback when named, and refuses an omitted agent even then', async () => {
+    const svc = service(makeProject(REQUIRED), manualPort().port);
+    for (const agent of ['general', 'fallback']) {
+      expect(await svc.delegate({ agent, briefText: 'go' }, { wait: false }), agent).toMatchObject({ kind: expect.stringMatching(/started|queued/) });
+    }
+    const err = await svc.delegate({ briefText: 'go' }, { wait: false }).catch((e) => e);
+    expect(err).toBeInstanceOf(AgentRequiredError);
+    expect(named(err)).toEqual(['general', 'fallback', 'helper', 'other', 'free']);
+  });
+
+  it('flattens and cuts a long or control-character name and a long entry name, and shows at most ten names and a count', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `  agent${i}:\n    description: d\n    tools: [read]\n`).join('');
+    const long = `  ${'x'.repeat(60)}:\n    description: d\n    tools: [read]\n`;
+    const svc = service(makeProject(NO_STARTERS.replace('agents:\n', `agents:\n${long}${many}`)), manualPort().port, () => STARTER);
+    const err = await svc.delegate({ agent: `bad\nname ${'y'.repeat(60)}`, briefText: 'go' }, { wait: false }).catch((e) => e);
+    expect(err.message).not.toContain('\n');
+    expect(err.message).toContain(`agent "bad name ${'y'.repeat(30)}…"`);
+    expect(err.message).toContain(`${'x'.repeat(39)}…`);
+    expect(err.message).toMatch(/and 6 more$/);
+  });
+});
+
+describe('DelegationService duplicate suppression', () => {
+  const S = 'session-A';
+  const call = (svc: DelegationService, extra: Partial<Parameters<DelegationService['delegate']>[0]> = {}, wait = false) =>
+    svc.delegate({ agent: 'free', briefText: 'build a4', parentSessionId: S, ...extra }, { wait });
+  const idOf = (reply: DelegateReply) => (reply as { taskId: string }).taskId;
+  const noticeOf = (reply: DelegateReply) => (reply as { notice?: string }).notice;
+  const storedIds = (svc: DelegationService) => svc.store.list().map((t) => t.taskId);
+
+  it('covers AE8: a second call with the same key and another brief returns the first task with the notice and starts nothing', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = await call(svc, { key: 'a4' });
+    const second = await call(svc, { key: 'a4', briefText: 'build a4 final', files: ['x'], priority: 'high', meta: { goal: 'g' } });
+    expect(idOf(second)).toBe(idOf(first));
+    expect(second.kind).toBe('started');
+    expect(noticeOf(second)).toBe(`no new task started: ${idOf(first)} is already running (matched on key "a4"); this call's brief, files, priority and meta were not used; cancel ${idOf(first)} first to replace it`);
+    expect(started).toHaveLength(1);
+    expect(storedIds(svc)).toEqual([idOf(first)]);
+    expect(noticeOf(first)).toBeUndefined();
+  });
+
+  it('covers AE9: the same agent, model, workspace, base and brief returns the first task; another model, files or workspace starts a second', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = await call(svc);
+    const same = await call(svc);
+    expect(idOf(same)).toBe(idOf(first));
+    expect(noticeOf(same)).toContain('matched as an identical call');
+    const second = await call(svc, { tier: 'small' });
+    const third = await call(svc, { files: ['a.txt'] });
+    const fourth = await call(svc, { workspace: 'worktree' }).catch((e) => e);
+    expect(new Set([idOf(first), idOf(second), idOf(third)]).size).toBe(3);
+    expect(started.length).toBeGreaterThanOrEqual(3);
+    expect(fourth).not.toMatchObject({ taskId: idOf(first) });
+  });
+
+  it('covers AE10: the same brief with different keys starts two tasks; a keyed call does not match an unkeyed task; an unkeyed call matches the earliest keyed one', async () => {
+    const { port } = manualPort();
+    const svc = service(makeProject(), port);
+    const a = await call(svc, { key: 'one' });
+    const b = await call(svc, { key: 'two' });
+    expect(idOf(a)).not.toBe(idOf(b));
+    const svc2 = service(makeProject(), manualPort().port);
+    const unkeyed = await call(svc2);
+    const keyed = await call(svc2, { key: 'k' });
+    expect(idOf(keyed)).not.toBe(idOf(unkeyed));
+    const svc3 = service(makeProject(), manualPort().port);
+    const k1 = await call(svc3, { key: 'k1' });
+    await call(svc3, { key: 'k2' });
+    expect(idOf(await call(svc3))).toBe(idOf(k1));
+  });
+
+  it('covers AE11: a settled task never suppresses, failed, uncollected or cancelled', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = await call(svc, { key: 'a4' });
+    started[0]!.settle({ status: 'failed', message: 'boom', lastAssistantText: null });
+    await until(() => svc.store.readTurns(idOf(first)).some((t) => t.result !== undefined));
+    const again = await call(svc, { key: 'a4' });
+    expect(idOf(again)).not.toBe(idOf(first));
+    expect(noticeOf(again)).toBeUndefined();
+    await svc.cancel(idOf(again));
+    const third = await call(svc, { key: 'a4' });
+    expect(idOf(third)).not.toBe(idOf(again));
+    const identical = await call(svc);
+    await svc.cancel(idOf(identical));
+    expect(idOf(await call(svc))).not.toBe(idOf(identical));
+  });
+
+  it('a settled task that a continuation reopened suppresses while its new turn runs', async () => {
+    const { port, started } = manualPort({ steers: true, resume: true });
+    const svc = service(makeProject(), port);
+    const first = await call(svc, { key: 'a4' });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => svc.store.readTask(idOf(first))?.status === 'completed');
+    expect(await svc.continue({ taskId: idOf(first), message: 'go on', parentSessionId: S }, { wait: false })).toMatchObject({ kind: 'new_turn' });
+    expect(idOf(await call(svc, { key: 'a4' }))).toBe(idOf(first));
+    started[1]!.emit({ kind: 'prompt_sent' });
+    started[1]!.settle();
+    await until(() => svc.runningTurn(idOf(first)) === undefined);
+    expect(idOf(await call(svc, { key: 'a4' }))).not.toBe(idOf(first));
+  });
+
+  it('a task a restarted service continued suppresses an identical unkeyed call while its new turn runs', async () => {
+    const root = makeProject();
+    const first = manualPort();
+    const before = service(root, first.port);
+    const made = await call(before);
+    first.started[0]!.emit({ kind: 'prompt_sent' });
+    first.started[0]!.settle();
+    await until(() => before.store.readTask(idOf(made))?.status === 'completed');
+    // A new service has no match data for the task: it loads the task from its record to continue it.
+    const second = manualPort({ steers: true, resume: true });
+    const after = service(root, second.port);
+    expect(await after.continue({ taskId: idOf(made), message: 'go on', parentSessionId: S }, { wait: false })).toMatchObject({ kind: 'new_turn' });
+    const same = await call(after);
+    expect(idOf(same)).toBe(idOf(made));
+    expect(noticeOf(same)).toContain('matched as an identical call');
+    expect(second.started).toHaveLength(1);
+    expect(storedIds(after)).toEqual([idOf(made)]);
+    // A different brief still starts its own task.
+    expect(idOf(await call(after, { briefText: 'something else' }))).not.toBe(idOf(made));
+    second.started[0]!.emit({ kind: 'prompt_sent' });
+    second.started[0]!.settle();
+    await until(() => after.runningTurn(idOf(made)) === undefined);
+    expect(idOf(await call(after))).not.toBe(idOf(made));
+  });
+
+  it('a queued task suppresses a matching call, and the reply is queued with its place', async () => {
+    const { port } = manualPort();
+    const svc = service(makeProject(), port);
+    await svc.delegate({ agent: 'helper', briefText: 'one', parentSessionId: S }, { wait: false });
+    const queued = await svc.delegate({ agent: 'helper', briefText: 'two', parentSessionId: S }, { wait: false });
+    const dup = await svc.delegate({ agent: 'helper', briefText: 'two', parentSessionId: S }, { wait: false });
+    expect(queued.kind).toBe('queued');
+    expect(dup).toMatchObject({ kind: 'queued', taskId: idOf(queued), place: 1 });
+    expect(noticeOf(dup)).toContain('is already queued');
+  });
+
+  it('covers AE12: aborting a suppressed waited call leaves the existing task running, reports no task, and a waited duplicate returns the existing result and marks it collected', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = await call(svc, { key: 'a4' });
+    const controller = new AbortController();
+    const seen: string[] = [];
+    const waited = svc.delegate({ agent: 'free', briefText: 'other', key: 'a4', parentSessionId: S }, { wait: true, signal: controller.signal, onTask: (id) => seen.push(id), onEvent: () => seen.push('event') });
+    controller.abort();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(started[0]!.cancelled).toBe(false);
+    expect(seen).toEqual([]);
+    started[0]!.settle({ lastAssistantText: 'the result' });
+    const reply = await waited;
+    expect(reply).toMatchObject({ kind: 'result', result: { taskId: idOf(first), status: 'completed' } });
+    expect(noticeOf(reply)).toContain('matched on key "a4"');
+    expect(svc.store.isCollected(idOf(first), 1)).toBe(true);
+  });
+
+  it('covers AE14: a call with no session or an empty session id is never suppressed, and another session starts its own task', async () => {
+    const { port } = manualPort();
+    const svc = service(makeProject(), port);
+    const none = [await call(svc, { parentSessionId: undefined }), await call(svc, { parentSessionId: undefined })];
+    expect(idOf(none[0]!)).not.toBe(idOf(none[1]!));
+    const empty = [await call(svc, { parentSessionId: '' }), await call(svc, { parentSessionId: '' })];
+    expect(idOf(empty[0]!)).not.toBe(idOf(empty[1]!));
+    const mine = await call(svc, { key: 'k' });
+    const other = await call(svc, { key: 'k', parentSessionId: 'session-B' });
+    expect(idOf(other)).not.toBe(idOf(mine));
+  });
+
+  it('covers AE15: two identical calls issued together start one task and both replies name it', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const [a, b] = await Promise.all([call(svc), call(svc)]);
+    expect(idOf(a)).toBe(idOf(b));
+    expect(started).toHaveLength(1);
+    expect([noticeOf(a), noticeOf(b)].filter((n) => n !== undefined)).toHaveLength(1);
+    const [k1, k2] = await Promise.all([call(svc, { key: 'z', briefText: 'x' }), call(svc, { key: 'z', briefText: 'y' })]);
+    expect(idOf(k1)).toBe(idOf(k2));
+    expect(storedIds(svc)).toHaveLength(2);
+  });
+
+  it('a suppressed reply has no worktree or agent notice and writes nothing to the store', async () => {
+    const { port } = manualPort();
+    const root = makeProject();
+    const svc = service(root, port);
+    const first = await call(svc, { agent: 'reviewr', key: 'k9x' });
+    const before = readFileSync(path.join(root, '.agents', 'subzero', 'tasks', idOf(first), 'task.json'), 'utf8');
+    const lines = indexLines(root);
+    const second = await call(svc, { agent: 'reviewr', key: 'k9x' });
+    expect(noticeOf(first)).toMatch(/not configured/);
+    expect(noticeOf(second)).not.toMatch(/not configured|worktree/);
+    expect(readFileSync(path.join(root, '.agents', 'subzero', 'tasks', idOf(first), 'task.json'), 'utf8')).toBe(before);
+    expect(indexLines(root)).toEqual(lines);
+    expect(readFileSync(path.join(root, '.agents', 'subzero', 'tasks', idOf(first), 'task.json'), 'utf8')).not.toContain('k9x');
+  });
+});
+
 describe('DelegationService queued and started status', () => {
   const idOf = (reply: { taskId?: string }) => reply.taskId!;
   const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -548,7 +1006,7 @@ describe('DelegationService tiers, general and fallback', () => {
     const { port } = manualPort();
     const svc = service(root, { start: (request, onEvent) => (frozen.push(request.agent), port.start(request, onEvent)) }, () => STARTER);
     const reply: any = await svc.delegate({ agent: 'reviewr', briefText: 'go' }, { wait: false });
-    expect(frozen[0]).toMatchObject({ name: 'fallback', tools: ['read'], timeout: 1200 });
+    expect(frozen[0]).toMatchObject({ name: 'fallback', tools: ['read'] });
     expect(reply.notice).toMatch(/the agent "reviewr" is not configured, so the fallback agent ran instead/);
   });
 
@@ -570,9 +1028,9 @@ describe('DelegationService tiers, general and fallback', () => {
       await svc.delegate(delegation, { wait: false });
     }
     expect(frozen.map((f) => [f.name, f.tools, f.timeout])).toEqual([
-      ['general', ['read', 'bash'], 1200],
-      ['general', ['read', 'bash'], 1200],
-      ['general:small', ['read', 'bash'], 1200],
+      ['general', ['read', 'bash'], undefined],
+      ['general', ['read', 'bash'], undefined],
+      ['general:small', ['read', 'bash'], undefined],
     ]);
   });
 
@@ -583,7 +1041,7 @@ describe('DelegationService tiers, general and fallback', () => {
     const { port } = manualPort();
     const svc = service(root, { start: (request, onEvent) => (frozen.push(request.agent), port.start(request, onEvent)) }, () => STARTER);
     await svc.delegate({ briefText: 'go' }, { wait: false });
-    expect(frozen[0]).toMatchObject({ name: 'general', host: 'pi', model: 'local/global-medium', thinking: 'low', tools: ['read', 'bash'], timeout: 1200 });
+    expect(frozen[0]).toMatchObject({ name: 'general', host: 'pi', model: 'local/global-medium', thinking: 'low', tools: ['read', 'bash'] });
   });
 
   it('fails with the host-naming error for a global-only project whose child driver has no starter tools', async () => {
@@ -728,7 +1186,7 @@ describe('DelegationService continue', () => {
       store: { probe: { startTime: (pid) => (pid === process.pid ? 'now' : pid === 4242 ? 'other' : null) }, owner: { pid: process.pid, startTime: 'now' } },
     });
     const refused = await svc.continue({ taskId: 'sz-runnng', message: 'no', parentSessionId: 'A' }, { wait: false });
-    expect(refused).toMatchObject({ kind: 'not_delivered', status: expect.stringMatching(/^queued, not launched yet: .*waiting/) });
+    expect(refused).toMatchObject({ kind: 'not_delivered', status: expect.stringMatching(/^queued, not launched yet: .*model .* has room \(in another session's queue\)$/) });
   });
 
   it('covers R4: takes over a settled task whose owner process is alive elsewhere, and refuses a running turn in a live other owner', async () => {
@@ -1045,5 +1503,465 @@ describe('DelegationService continue', () => {
     expect(reply).toMatchObject({ kind: 'new_turn', turn: 2 });
     expect(started[0]).toMatchObject({ kind: 'resume', prompt: 'pick this up' });
     expect(svc.store.readTask('sz-abandn')!.owner!.pid).toBe(process.pid);
+  });
+});
+
+describe('DelegationService child host options at every run start', () => {
+  const live = () => manualPort({ steers: true, resume: true });
+  const ids = (reply: DelegateReply) => (reply.kind === 'result' ? reply.result.taskId : reply.taskId);
+  const extension = (name: string) => {
+    const file = path.join(tempDir(), name);
+    writeFileSync(file, '');
+    return file;
+  };
+  const globalWith = (file: string) => `hosts:\n  pi:\n    named_extensions:\n      egg-memory: ${file}\n${GLOBAL_MEDIUM_YAML}`;
+
+  it('reads the global file when a queued turn starts, not when it was delegated', async () => {
+    const [e1, e2] = [extension('e1.ts'), extension('e2.ts')];
+    const { file } = useDefaultGlobalConfig(globalWith(e1));
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    await svc.delegate({ agent: 'helper', briefText: 'a', parentSessionId: 'A' }, { wait: false });
+    await svc.delegate({ agent: 'helper', briefText: 'b', parentSessionId: 'A' }, { wait: false });
+    expect(started).toHaveLength(1);
+    expect(started[0]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e1 } });
+    writeFileSync(file, globalWith(e2));
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    expect(started[1]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e2 } });
+  });
+
+  it('starts a queued turn from the global file alone when the project file stopped loading meanwhile', async () => {
+    const e1 = extension('e1.ts');
+    useDefaultGlobalConfig(globalWith(e1));
+    const root = makeProject();
+    const { port, started } = live();
+    const svc = service(root, port);
+    await svc.delegate({ agent: 'helper', briefText: 'a', parentSessionId: 'A' }, { wait: false });
+    const queued = await svc.delegate({ agent: 'helper', briefText: 'b', parentSessionId: 'A' }, { wait: false });
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'agents: [broken');
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    expect(started[1]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e1 } });
+    expect(svc.store.readTask(ids(queued))?.status).not.toBe('failed');
+  });
+
+  it('fails a queued turn with the load error, and frees its slot, when the global file stopped loading', async () => {
+    const e1 = extension('e1.ts');
+    const { file } = useDefaultGlobalConfig(globalWith(e1));
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    await svc.delegate({ agent: 'helper', briefText: 'a', parentSessionId: 'A' }, { wait: false });
+    const queued = await svc.delegate({ agent: 'helper', briefText: 'b', parentSessionId: 'A' }, { wait: false });
+    const behind = await svc.delegate({ agent: 'helper', briefText: 'c', parentSessionId: 'A' }, { wait: false });
+    writeFileSync(file, 'hosts: [broken');
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    // Each queued turn reads the file at its own start: both fail with the load error and start no child.
+    await until(() => svc.store.readTask(ids(queued))?.status === 'failed' && svc.store.readTask(ids(behind))?.status === 'failed');
+    expect(JSON.stringify(await svc.collect(ids(queued)))).toMatch(/global file/);
+    expect(started).toHaveLength(1);
+    // Neither kept the slot: a delegation after the file is repaired starts at once.
+    writeFileSync(file, globalWith(e1));
+    await svc.delegate({ agent: 'helper', briefText: 'd', parentSessionId: 'A' }, { wait: false });
+    expect(started).toHaveLength(2);
+    expect(started[1]!.brief).toBe('d');
+  });
+
+  it('gives a continued turn the global file as it is at that turn', async () => {
+    const [e1, e2] = [extension('e1.ts'), extension('e2.ts')];
+    const { file } = useDefaultGlobalConfig(globalWith(e1));
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const first = await svc.delegate({ agent: 'helper', briefText: 'a', parentSessionId: 'A' }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => svc.store.readTask(ids(first))?.status === 'completed');
+    writeFileSync(file, globalWith(e2));
+    expect(await svc.continue({ taskId: ids(first), message: 'again', parentSessionId: 'A' }, { wait: false })).toMatchObject({ kind: 'new_turn' });
+    expect(started[1]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e2 } });
+  });
+
+  it('gives a task loaded from its record the global file as it is at its next turn, also for a turn that opens on its own', async () => {
+    const [e1, e2] = [extension('e1.ts'), extension('e2.ts')];
+    const { file } = useDefaultGlobalConfig(globalWith(e1));
+    const root = makeProject();
+    const { port, started } = live();
+    const svc = service(root, port);
+    const first = await svc.delegate({ agent: 'helper', briefText: 'a', parentSessionId: 'A' }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => svc.store.readTask(ids(first))?.status === 'completed');
+    const { port: port2, started: started2 } = live();
+    const fresh = service(root, port2);
+    writeFileSync(file, globalWith(e2));
+    expect(await fresh.continue({ taskId: ids(first), message: 'again', parentSessionId: 'A' }, { wait: false })).toMatchObject({ kind: 'new_turn' });
+    expect(started2[0]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e2 } });
+    // A message held for the turn and unread at its settle opens another turn on its own.
+    started2[0]!.emit({ kind: 'prompt_sent' });
+    const e3 = extension('e3.ts');
+    started2[0]!.steerAnswer = () => {
+      writeFileSync(file, globalWith(e3));
+      return 'delivered' as const;
+    };
+    await fresh.continue({ taskId: ids(first), message: 'late', parentSessionId: 'A' }, { wait: false });
+    started2[0]!.settle({ unreadSteers: ['late'] });
+    await until(() => started2.length === 2);
+    expect(started2[1]!.request.childHostOptions).toEqual({ named_extensions: { 'egg-memory': e3 } });
+  });
+  it('fails the next turn with the extension error, and spawns nothing, when the named extension left the global file, then loads the new file', async () => {
+    const [e1, e2] = [extension('e1.ts'), extension('e2.ts')];
+    const { file } = useDefaultGlobalConfig(globalWith(e1));
+    const yaml = DEFAULT_YAML.replace('    tools: [read, write]\n    timeout: 30\n  other:', '    tools: [read, write]\n    extensions: [egg-memory]\n    timeout: 30\n  other:');
+    expect(yaml).not.toBe(DEFAULT_YAML);
+    const fake = fakePiEnv();
+    const svc = new DelegationService({
+      env: { SUBZERO_PROJECT_DIR: makeProject(yaml) },
+      warn: () => {},
+      kernel: piKernel({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir() }).kernel,
+    });
+    const first = await svc.delegate({ agent: 'helper', briefText: 'go', parentSessionId: 'A' }, { wait: true });
+    if (first.kind !== 'result') throw new Error('expected a result');
+    expect(first.result.status).toBe('completed');
+    const launches = () => fake.log().filter((l) => l.argv);
+    expect(launches()[0].argv).toContain(e1);
+    expect(launches()[0].env.SUBZERO_AGENT_NAME).toBe('helper');
+
+    writeFileSync(file, GLOBAL_MEDIUM_YAML);
+    const second = await svc.continue({ taskId: first.result.taskId, message: 'again', parentSessionId: 'A' }, { wait: true });
+    expect(JSON.stringify(second)).toContain('egg-memory');
+    expect(JSON.stringify(second)).toMatch(/failed/);
+    expect(launches()).toHaveLength(1);
+
+    writeFileSync(file, globalWith(e2));
+    await svc.continue({ taskId: first.result.taskId, message: 'once more', parentSessionId: 'A' }, { wait: true });
+    expect(launches()).toHaveLength(2);
+    expect(launches()[1].argv).toContain(e2);
+    expect(launches()[1].env).toMatchObject({ SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: first.result.taskId });
+  });
+  it('fails the first turn with the extension error, and spawns nothing, when the agent lists a name no entry defines', async () => {
+    useDefaultGlobalConfig(GLOBAL_MEDIUM_YAML);
+    const yaml = DEFAULT_YAML.replace('    tools: [read, write]\n    timeout: 30\n  other:', '    tools: [read, write]\n    extensions: [egg-memory]\n    timeout: 30\n  other:');
+    const fake = fakePiEnv();
+    const svc = new DelegationService({
+      env: { SUBZERO_PROJECT_DIR: makeProject(yaml) },
+      warn: () => {},
+      kernel: piKernel({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir() }).kernel,
+    });
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'go', parentSessionId: 'A' }, { wait: true });
+    if (reply.kind !== 'result') throw new Error('expected a result');
+    expect(reply.result).toMatchObject({ status: 'failed', failureKind: 'error' });
+    expect(JSON.stringify(reply.result)).toContain('egg-memory');
+    expect(fake.log().filter((l) => l.argv)).toHaveLength(0);
+  });
+
+  it('gives a run at a model tier the bare agent name as its identity, while the task keeps the tiered name', async () => {
+    useDefaultGlobalConfig(GLOBAL_MEDIUM_YAML);
+    const fake = fakePiEnv();
+    const svc = new DelegationService({
+      env: { SUBZERO_PROJECT_DIR: makeProject(TIERED_YAML) },
+      warn: () => {},
+      kernel: piKernel({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir() }).kernel,
+    });
+    const reply = await svc.delegate({ agent: 'helper', tier: 'large', briefText: 'go', parentSessionId: 'A' }, { wait: true });
+    if (reply.kind !== 'result') throw new Error('expected a result');
+    expect(svc.store.readTask(reply.result.taskId)!.task!.agent).toMatchObject({ name: 'helper:large', entryName: 'helper' });
+    expect(fake.log().find((l) => l.argv).env.SUBZERO_AGENT_NAME).toBe('helper');
+  });
+});
+
+describe('DelegationService priority', () => {
+  const live = () => manualPort({ steers: true, resume: true });
+  const ids = (reply: DelegateReply) => (reply.kind === 'result' ? reply.result.taskId : reply.taskId);
+  const start = (svc: DelegationService, briefText: string, priority?: 'low' | 'normal' | 'high', agent = 'other') =>
+    svc.delegate({ agent, briefText, parentSessionId: 'A', ...(priority !== undefined ? { priority } : {}) }, { wait: false });
+
+  it('covers AE4: a high task queues ahead of waiting normal tasks, the running one is not stopped, and the rest keep their order', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    await start(svc, 'running', undefined, 'helper');
+    const b2 = await start(svc, 'b2');
+    const b3 = await start(svc, 'b3');
+    const b4 = await start(svc, 'b4');
+    const critic = await start(svc, 'critic', 'high');
+    expect(critic).toMatchObject({ kind: 'queued', place: 1 });
+    expect(await svc.collect(ids(b2))).toMatchObject({ kind: 'queued', place: 2 });
+    expect(await svc.collect(ids(b3))).toMatchObject({ kind: 'queued', place: 3 });
+    expect(await svc.collect(ids(b4))).toMatchObject({ kind: 'queued', place: 4 });
+    // Covers AE5: queueing a high task never touches the running one.
+    expect(started[0]!.cancelled).toBe(false);
+    const order: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      started[i]!.settle();
+      await until(() => started.length === i + 2);
+      order.push(started[i + 1]!.request.taskId);
+    }
+    expect(order).toEqual([ids(critic), ids(b2), ids(b3), ids(b4)]);
+  });
+
+  it('covers AE6: a low task starts at once when a slot is free', async () => {
+    const svc = service(makeProject(), manualPort().port);
+    expect(await start(svc, 'low', 'low')).toMatchObject({ kind: 'started' });
+  });
+
+  it('keeps equal priorities in arrival order and starts a low task queued first after a normal one', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    await start(svc, 'running', undefined, 'helper');
+    const low = await start(svc, 'low', 'low');
+    const normal = await start(svc, 'normal');
+    const high1 = await start(svc, 'h1', 'high');
+    const high2 = await start(svc, 'h2', 'high');
+    const places = [];
+    for (const task of [high1, high2, normal, low]) places.push(((await svc.collect(ids(task))) as { place: number }).place);
+    expect(places).toEqual([1, 2, 3, 4]);
+    const order: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      started[i]!.settle();
+      await until(() => started.length === i + 2);
+      order.push(started[i + 1]!.request.taskId);
+    }
+    expect(order).toEqual([ids(high1), ids(high2), ids(normal), ids(low)]);
+  });
+
+  it('moves the places behind a high task that is cancelled while it waits', async () => {
+    const { port } = manualPort();
+    const svc = service(makeProject(), port);
+    await start(svc, 'running', undefined, 'helper');
+    const normal = await start(svc, 'normal');
+    const high = await start(svc, 'high', 'high');
+    expect(await svc.collect(ids(normal))).toMatchObject({ kind: 'queued', place: 2 });
+    expect(await svc.cancel(ids(high))).toMatchObject({ kind: 'result', result: { status: 'cancelled' } });
+    expect(await svc.collect(ids(normal))).toMatchObject({ kind: 'queued', place: 1 });
+  });
+
+  it('shows the new order in the task listing', async () => {
+    const svc = service(makeProject(), manualPort().port);
+    await start(svc, 'running', undefined, 'helper');
+    const normal = await start(svc, 'normal');
+    const high = await start(svc, 'high', 'high');
+    const places = new Map((await svc.list('A')).map((v) => [v.taskId, v.queuePlace]));
+    expect(places.get(ids(high))).toBe(1);
+    expect(places.get(ids(normal))).toBe(2);
+  });
+
+  it('takes the priority of a continuation that opens a new turn', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const done = await start(svc, 'finished first', undefined, 'other');
+    started[0]!.settle();
+    await until(() => svc.store.readTask(ids(done))?.status === 'completed');
+    await start(svc, 'running', undefined, 'helper');
+    const waiting = await start(svc, 'waiting');
+    expect(await svc.collect(ids(waiting))).toMatchObject({ kind: 'queued', place: 1 });
+    const reply = await svc.continue({ taskId: ids(done), message: 'urgent', parentSessionId: 'A', priority: 'high' }, { wait: false });
+    expect(reply).toMatchObject({ kind: 'new_turn', status: { kind: 'queued', place: 1 } });
+    expect(await svc.collect(ids(waiting))).toMatchObject({ kind: 'queued', place: 2 });
+  });
+
+  it('queues a turn that held messages opened at the priority of the turn before it', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const first = await start(svc, 'first', 'high', 'helper');
+    const waiting = await start(svc, 'waiting');
+    await svc.continue({ taskId: ids(first), message: 'held', parentSessionId: 'A' }, { wait: false });
+    started[0]!.steerAnswer = 'settled';
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    expect(started[1]!.request.taskId).toBe(ids(first));
+    expect(started[1]!.kind).toBe('resume');
+    expect(await svc.collect(ids(waiting))).toMatchObject({ kind: 'queued', place: 1 });
+  });
+
+  it('queues a turn that held messages opened at normal when its task had no priority', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const first = await start(svc, 'first', undefined, 'helper');
+    const waiting = await start(svc, 'waiting');
+    await svc.continue({ taskId: ids(first), message: 'held', parentSessionId: 'A' }, { wait: false });
+    started[0]!.steerAnswer = 'settled';
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    // Equal priority keeps arrival order, so the task that queued first starts first.
+    expect(started[1]!.request.taskId).toBe(ids(waiting));
+  });
+
+  it('leaves the place of a waiting turn alone when a continue only holds a message for it', async () => {
+    const { port } = live();
+    const svc = service(makeProject(), port);
+    await start(svc, 'running', undefined, 'helper');
+    const waiting = await start(svc, 'waiting');
+    const reply = await svc.continue({ taskId: ids(waiting), message: 'held', parentSessionId: 'A', priority: 'high' }, { wait: false });
+    expect(reply).toMatchObject({ kind: 'queued' });
+    expect(await svc.collect(ids(waiting))).toMatchObject({ kind: 'queued', place: 1 });
+  });
+});
+
+describe('DelegationService task meta', () => {
+  it('keeps the metadata of a delegation in its record and hands none of it to the child', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'work', meta: { secret_goal: 'zebra-value' }, parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected a live task');
+    expect(svc.store.readTask(reply.taskId)!.task!.meta).toEqual({ secret_goal: 'zebra-value' });
+    const seen = JSON.stringify({ brief: started[0]!.brief, request: started[0]!.request });
+    expect(seen).not.toContain('secret_goal');
+    expect(seen).not.toContain('zebra-value');
+  });
+});
+
+describe('DelegationService settle listener', () => {
+  const live = () => manualPort({ steers: true, resume: true });
+  const ids = (reply: DelegateReply) => (reply.kind === 'result' ? reply.result.taskId : reply.taskId);
+  const heard = (svc: DelegationService) => {
+    const reports: Parameters<Parameters<DelegationService['onSettle']>[0]>[0][] = [];
+    svc.onSettle((report) => reports.push(report));
+    return reports;
+  };
+
+  it('covers AE1: reports a timed-out turn once, with its usage, duration and metadata', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'w', parentSessionId: 'A', meta: { goal_id: 'g7' } }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle({ status: 'failed', failureKind: 'timeout', message: 'timed out after 30s' });
+    await until(() => reports.length === 1);
+    expect(reports[0]).toMatchObject({
+      taskId: ids(reply),
+      turn: 1,
+      agent: 'helper',
+      parentSessionId: 'A',
+      meta: { goal_id: 'g7' },
+      result: { status: 'failed', failureKind: 'timeout', usage: expect.any(Object), durationMs: expect.any(Number) },
+    });
+    expect(reports).toHaveLength(1);
+  });
+
+  it('covers AE2: reports a turn whose result a waited call returned, once', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    const waiting = svc.delegate({ agent: 'helper', briefText: 'w', parentSessionId: 'A' }, { wait: true });
+    await until(() => started.length === 1);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    expect(await waiting).toMatchObject({ kind: 'result' });
+    expect(reports).toHaveLength(1);
+  });
+
+  it('covers AE3: reports a running task that was cancelled, and one cancelled while it waited in the queue', async () => {
+    const { port } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    const running = await svc.delegate({ agent: 'helper', briefText: 'r', parentSessionId: 'A' }, { wait: false });
+    const waiting = await svc.delegate({ agent: 'other', briefText: 'w', parentSessionId: 'A' }, { wait: false });
+    await svc.cancel(ids(waiting));
+    await svc.cancel(ids(running));
+    await until(() => reports.length === 2);
+    expect(reports.map((r) => [r.taskId, r.result.status]).sort()).toEqual([[ids(running), 'cancelled'], [ids(waiting), 'cancelled']].sort());
+  });
+
+  it('reports a continuation that opens turn 2 and a turn that held messages opened, each with the right turn number and the same metadata', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    const first = await svc.delegate({ agent: 'helper', briefText: 'first', parentSessionId: 'A', meta: { goal_id: 'g7' } }, { wait: false });
+    await svc.continue({ taskId: ids(first), message: 'held', parentSessionId: 'A' }, { wait: false });
+    started[0]!.steerAnswer = 'settled';
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    started[1]!.emit({ kind: 'prompt_sent' });
+    started[1]!.settle();
+    await until(() => reports.length === 2);
+    await svc.continue({ taskId: ids(first), message: 'again', parentSessionId: 'A' }, { wait: false });
+    await until(() => started.length === 3);
+    started[2]!.emit({ kind: 'prompt_sent' });
+    started[2]!.settle();
+    await until(() => reports.length === 3);
+    expect(reports.map((r) => r.turn)).toEqual([1, 2, 3]);
+    expect(reports.every((r) => r.meta?.goal_id === 'g7')).toBe(true);
+  });
+
+  it('echoes the metadata of a task that a later process continues', async () => {
+    const root = makeProject();
+    const first = live();
+    const svc1 = service(root, first.port);
+    const reply = await svc1.delegate({ agent: 'helper', briefText: 'first', parentSessionId: 'A', meta: { goal_id: 'g7' } }, { wait: false });
+    first.started[0]!.emit({ kind: 'prompt_sent' });
+    first.started[0]!.settle();
+    await until(() => svc1.store.readTask(ids(reply))?.status === 'completed');
+    const second = live();
+    const svc2 = service(root, second.port);
+    const reports = heard(svc2);
+    await svc2.continue({ taskId: ids(reply), message: 'more', parentSessionId: 'A' }, { wait: false });
+    await until(() => second.started.length === 1);
+    second.started[0]!.emit({ kind: 'prompt_sent' });
+    second.started[0]!.settle();
+    await until(() => reports.length === 1);
+    expect(reports[0]).toMatchObject({ turn: 2, meta: { goal_id: 'g7' } });
+  });
+
+  it('reports no settle for a delegation with no parent session id', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    await svc.delegate({ agent: 'helper', briefText: 'w' }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(reports).toHaveLength(0);
+  });
+
+  it('warns about a listener that throws and still tells the others', async () => {
+    const { port, started } = live();
+    const warnings: string[] = [];
+    const svc = new DelegationService({ env: { SUBZERO_PROJECT_DIR: makeProject() }, warn: (m) => warnings.push(m), kernel: kernelWithPort(port) });
+    svc.onSettle(() => {
+      throw new Error('boom');
+    });
+    const reports = heard(svc);
+    await svc.delegate({ agent: 'helper', briefText: 'w', parentSessionId: 'A' }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => reports.length === 1);
+    expect(warnings.join('\n')).toMatch(/settle listener failed: boom/);
+  });
+
+  it('runs the listener after the result is in the task record and the turn is in an end state', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const seen: { stored?: string; status?: string }[] = [];
+    svc.onSettle((report) => {
+      const record = svc.store.readTask(report.taskId)!;
+      seen.push({ stored: record.result?.status, status: record.status });
+    });
+    await svc.delegate({ agent: 'helper', briefText: 'w', parentSessionId: 'A' }, { wait: false });
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await until(() => seen.length === 1);
+    expect(seen[0]).toEqual({ stored: 'completed', status: 'completed' });
+  });
+
+  it('covers AE3: reports the turn a session cancel stopped while a continuation was claiming it, once', async () => {
+    const { port, started } = live();
+    const svc = service(makeProject(), port);
+    const reports = heard(svc);
+    const first = await svc.delegate({ agent: 'helper', briefText: 'first', parentSessionId: 'A' }, { wait: false });
+    const taskId = ids(first);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.steerAnswer = async (): Promise<'settled'> => {
+      await svc.cancelSession('A');
+      return 'settled';
+    };
+    await svc.continue({ taskId, message: 'racing', parentSessionId: 'A' }, { wait: false });
+    await until(() => reports.some((r) => r.turn === 2));
+    expect(reports.filter((r) => r.turn === 2)).toHaveLength(1);
+    expect(reports.find((r) => r.turn === 2)).toMatchObject({ taskId, result: { status: 'cancelled' } });
   });
 });
