@@ -30644,6 +30644,55 @@ var TaskStore = class {
     if (task === null) throw new Error(`no task record for ${taskId}`);
     writeAtomic(file2, { ...task, workspace });
   }
+  // ---- discard marker ------------------------------------------------------
+  discardingPath(taskId) {
+    return path6.join(this.taskDir(taskId), "discarding.json");
+  }
+  /**
+   * Say that this process is about to remove the worktree of a task. A discard writes it and then reads the turns; a
+   * continuation claims its turn and then reads it, so each of the two sees the other and at least one backs off.
+   * Only one discard holds it: the marker is published whole and only if none exists, so a discard in another live
+   * process makes this call return false and a finished discard never clears the protection of one still running.
+   * The marker of a dead process, or a leftover of this one, is taken over.
+   */
+  markDiscarding(taskId) {
+    const file2 = this.discardingPath(taskId);
+    const tmp = `${file2}.${process.pid}.${randomBytes2(4).toString("hex")}.tmp`;
+    writeFileSync2(tmp, JSON.stringify({ owner: this.owner, at: (/* @__PURE__ */ new Date()).toISOString() }) + "\n", { mode: 384 });
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          linkSync(tmp, file2);
+          return true;
+        } catch (err) {
+          if (err.code !== "EEXIST") throw err;
+        }
+        const held = readJson(file2);
+        if (held !== null && !this.isOwner(held.owner) && this.ownerAlive(held.owner) !== false) return false;
+        if (readJson(file2)?.at === held?.at) this.removeDiscarding(taskId);
+      }
+      return false;
+    } finally {
+      unlinkSync(tmp);
+    }
+  }
+  /** Remove the marker, but only when this process wrote it. */
+  clearDiscarding(taskId) {
+    const held = readJson(this.discardingPath(taskId));
+    if (held !== null && this.isOwner(held.owner)) this.removeDiscarding(taskId);
+  }
+  removeDiscarding(taskId) {
+    try {
+      unlinkSync(this.discardingPath(taskId));
+    } catch (err) {
+      if (err.code !== "ENOENT") throw err;
+    }
+  }
+  /** True while a process that is not known to be dead holds the marker; the marker of a dead process is stale. */
+  isDiscarding(taskId) {
+    const marker = readJson(this.discardingPath(taskId));
+    return marker !== null && this.ownerAlive(marker.owner) !== false;
+  }
   appendEvent(taskId, event, turn) {
     const line = JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...event, ...turn !== void 0 && !("turn" in event) ? { turn } : {} }) + "\n";
     appendFileSync(path6.join(this.taskDir(taskId), "events.jsonl"), line, { mode: 384 });
@@ -31139,6 +31188,9 @@ Keep your final reply under ${size} characters. It is returned to the parent who
 Workspace starts from ${startsFrom(base)}`;
   return brief;
 }
+function delegationIdentity(agent, workspace, baseCommit, brief) {
+  return JSON.stringify([agent.name, agent.model, workspace, baseCommit ?? null, brief]);
+}
 function duplicateNotice(task, key) {
   const state = task.startedAt === null ? "queued" : "running";
   const how = key !== void 0 ? `matched on key "${key}"` : "matched as an identical call";
@@ -31369,7 +31421,7 @@ var DelegationService = class {
     const ownWorkspace = delegation.workspace ?? agent.workspace ?? "shared";
     const workspace = base !== void 0 ? "worktree" : ownWorkspace;
     const brief = renderBrief(delegation, base);
-    const identity = JSON.stringify([agent.name, agent.model, workspace, base?.commit ?? null, brief]);
+    const identity = delegationIdentity(agent, workspace, base?.commit, brief);
     const existing = this.activeMatch(delegation, identity);
     if (existing !== void 0) {
       const reply = options.wait ? await this.waitTurn(existing, existing.latest, options) : this.liveReply(existing);
@@ -31566,6 +31618,15 @@ var DelegationService = class {
     }
     return best?.task;
   }
+  /**
+   * Give a task adopted from its record the unkeyed identity its delegation had, so an identical delegation matches it
+   * while it runs. The key of the old delegation is not recorded and stays unavailable.
+   */
+  rememberIdentity(task, spec) {
+    if (this.matchData.has(task)) return;
+    const identity = delegationIdentity(spec.agent, spec.workspace?.kind ?? "shared", spec.workspace?.base?.commit, spec.brief);
+    this.matchData.set(task, { identity, order: this.startedCount++ });
+  }
   /** The reply of a live task that has no result: its start time, or its place in line while Pending. */
   liveReply(task) {
     if (task.startedAt === null) {
@@ -31639,6 +31700,7 @@ var DelegationService = class {
       }
       task = core.load(taskId, port, this.childHostOptionsSource(record2.task.agent.host)) ?? void 0;
       if (task === void 0) return refuse("its task record could not be loaded");
+      this.rememberIdentity(task, record2.task);
     }
     let catalog;
     const beforeNewTurn = () => {
@@ -31655,6 +31717,11 @@ var DelegationService = class {
       this.track(task, reply.turn, parentSessionId);
       await reply.turn.cancel();
       return refuse("the conversation was cancelled while the message was being delivered");
+    }
+    if (reply.outcome === "new_turn" && (store.isDiscarding(taskId) || store.readTaskJson(taskId)?.workspace?.discarded === true)) {
+      this.track(task, reply.turn, parentSessionId);
+      await reply.turn.cancel();
+      return refuse("its worktree is being discarded in another process, so the task takes no more turns", this.undeliveredStatus(store.readTask(taskId) ?? record2));
     }
     if (reply.taken === true && !retried) {
       this.registry.delete(taskId);
@@ -31784,7 +31851,7 @@ var DelegationService = class {
     const live = ids.flatMap((id, i) => {
       const kind = peeks[i].kind;
       const task = this.registry.get(id);
-      return (kind === "running" || kind === "queued") && task !== void 0 && task.settledResult === void 0 ? [task] : [];
+      return (kind === "running" || kind === "queued") && task !== void 0 ? [task] : [];
     });
     if (!fresh && live.length === 0) return { replies: peeks, idle: true };
     if (!fresh) await Promise.race([...live.map((task) => task.result), untilPromise(options.until)]);
@@ -31912,7 +31979,8 @@ var DelegationService = class {
   /**
    * Remove the worktree and branch of a settled worktree task. A running task, a task of another conversation
    * and, without force, unmerged commits or uncommitted changes are refused. It runs on the queue of its task,
-   * so it never overlaps a continuation.
+   * so it never overlaps a continuation of this process; a continuation of another process is kept out by a marker
+   * in the store, and a discard that sees such a continuation removes nothing.
    */
   async discard(request) {
     const { taskId, parentSessionId } = request;
@@ -31928,17 +31996,26 @@ var DelegationService = class {
         return refuse(`task ${taskId} is still running (queued, or running in this or another process); wait for it to end, or cancel it, first`);
       }
       const { base, startCommit } = record2.task.workspace;
-      const report = await worktrees.discard(taskId, {
-        ...request.force === true ? { force: true } : {},
-        // Only a task with a base gets the split counts, so a task cut from HEAD keeps its text when the root moves.
-        ...base !== void 0 && startCommit !== void 0 ? { startCommit } : {}
-      });
-      if (!report.ok) return refuse(report.refused ?? report.steps.join("; "));
-      const discarded = { kind: "worktree", discarded: true };
-      const live = this.registry.get(taskId);
-      if (live !== void 0) live.recordWorkspace(discarded);
-      else store.writeWorkspace(taskId, discarded);
-      return { kind: "discarded", taskId, steps: report.steps };
+      if (!store.markDiscarding(taskId)) return refuse(`task ${taskId} is already being discarded by another process`);
+      try {
+        const after = store.readTask(taskId);
+        if (after === null || after.status === "running" || after.turns.length !== record2.turns.length) {
+          return refuse(`task ${taskId} was continued in another process while it was being discarded; nothing was removed, so try again when it has ended`);
+        }
+        const report = await worktrees.discard(taskId, {
+          ...request.force === true ? { force: true } : {},
+          // Only a task with a base gets the split counts, so a task cut from HEAD keeps its text when the root moves.
+          ...base !== void 0 && startCommit !== void 0 ? { startCommit } : {}
+        });
+        if (!report.ok) return refuse(report.refused ?? report.steps.join("; "));
+        const discarded = { kind: "worktree", discarded: true };
+        const live = this.registry.get(taskId);
+        if (live !== void 0) live.recordWorkspace(discarded);
+        else store.writeWorkspace(taskId, discarded);
+        return { kind: "discarded", taskId, steps: report.steps };
+      } finally {
+        store.clearDiscarding(taskId);
+      }
     });
   }
   async notice(taskId, status, parentSessionId, collectTool, turn) {
