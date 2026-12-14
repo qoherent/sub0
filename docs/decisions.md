@@ -462,3 +462,282 @@ Checked on Claude Code 2.1.330 on 2026-11-23 (spike-results.md): a PreToolUse ho
 `tool_use_id`, and `agent_id` and `agent_type` only when a subagent made the call; the MCP server receives the same id
 as `params._meta["claudecode/toolUseId"]`. So the call marker of 59 is keyed by the tool-use id alone, and no
 input-hash fallback is needed.
+
+## Decisions for per-agent child launch settings (2026-11-25)
+
+These were decided one at a time with the user while planning `pi-egg-memory` (`egg_mind`) support; the plan is
+[plans/2026-11-25-1557-feat-per-agent-child-launch-settings-plan.md](plans/2026-11-25-1557-feat-per-agent-child-launch-settings-plan.md).
+They extend decision 14's "passed down via env" idea to identity, and relax the global-only rule for `hosts.pi.extensions`
+by name only.
+
+63. **Every pi child of a task knows who it is, and an agent opts into extensions by name.**
+    - **Identity.** Every pi child run of a task starts with `SUBZERO_AGENT_NAME`, `SUBZERO_TASK_ID` and
+      `SUBZERO_PROJECT_ROOT`, replacing any inherited value of the same name. `SUBZERO_AGENT_NAME` is the bare agent
+      entry name (`critic`, never `critic:large`; `fallback` when an unknown agent fell back), a key from the committed
+      project file, so it is repository-chosen free text. Runs that belong to no task (model listing and check,
+      prerequisites, version check, session export) have all three removed from their environment. Subzero never
+      reads the three as inputs. The names are a stable contract for extension authors, and a signed integrity token
+      can be added later without renaming them. Why: egg_mind's `critic != author` rule must not depend on a model
+      passing `actor: "critic"` itself. Chosen over a signed token or brokered state writes now: a child with bash can
+      still write the state file or run `subzero run --agent critic`, which is accepted and named in the docs.
+    - **Named extensions.** The global file may hold `named_extensions` under `hosts.pi`, a map from a name
+      (`[a-z0-9][a-z0-9._-]*`) to an absolute path, beside the unchanged always-on `extensions` list. An agent in the
+      project file may list `extensions: [name, …]`. The project file never holds a path, so a cloned repository can
+      only pick code the user already trusts, and a `hosts` key in the project file stays a load error. Chosen over
+      project-file paths behind the unbuilt trust step (P16) and over project-file paths with no gate.
+      Chosen over a per-entry `always` flag and over opt-in only: existing global files keep working.
+    - **Resolution.** The pi driver resolves the names at the start of every child run, before spawn: always-on files
+      first, then the agent's named files in its order, duplicates removed by real path. A name the map lacks, or a
+      file that does not exist, fails that run with the failure kind `error` and a message that names the extension
+      and the global file; a task id is returned, so Claude Code never passes the work back to its own Agent tool,
+      and other agents keep working. Chosen over refusing the `delegate` call itself. Child host options are read
+      fresh from the global file at each run start (first, queued, continued and auto-opened turns alike), so a
+      continued task keeps the extension names of the agent it started with and resolves them against the global file
+      as it is at each turn. This also fixes auto-opened and queued turns reading stale always-on options.
+    - **Models.** Named extensions take no part in the model listing or model check. An extension that registers a
+      model provider belongs in the always-on list.
+    - **Attach.** `subzero attach` and `/subzero attach` use the task's identity and the `CHILD_ENV` variables: the
+      attach capability returns the command with its environment assignments, which the CLI sets and prints in its
+      non-interactive mode and the pi parent prints. Chosen over stripping identity: whoever attaches acts inside that
+      agent's session.
+    - **Versions.** Older builds reject `named_extensions` under `hosts.pi` and the `extensions` agent field, and no
+      key placement exists that they would tolerate, so a Claude Code plugin and a pi package that share these files
+      must both run this version or later.
+    - **Network.** Children stay offline. pi's offline mode stops only package installs and updates, the model catalog
+      refresh, the version check and helper binary downloads; it does not stop network calls by extensions or bash,
+      so no per-agent network setting is added. `--tools` is an allowlist that also filters extension-registered
+      tools, so an agent lists each extension tool it should be offered.
+
+## Decisions for per-child worktree isolation (2026-11-25)
+
+These were decided one at a time with the user while planning parallel `pi-egg-memory` (`egg_mind`) builders; the plan is
+[plans/2026-11-25-1805-feat-per-child-git-worktree-isolation-plan.md](plans/2026-11-25-1805-feat-per-child-git-worktree-isolation-plan.md).
+They implement D8's `workspace: worktree` for parallel writers and narrow its "no snapshots" sentence.
+
+64. **A task can run in its own git worktree, and subzero commits what the child left onto a task branch.**
+    - **Opt-in.** An agent entry sets `workspace: worktree` (default `shared`), and a delegate call overrides it in either
+      direction (`workspace` on Claude Code's `delegate`, `worktree` on pi's `subagent`). The project file may set it
+      because it only narrows where a child writes. Chosen over agent-only and call-only. `fork` and `isolation`
+      requests stay refused on pi, and Claude's own `isolation: worktree` Agent spawns stay on Claude's Agent tool.
+    - **Layout and start.** The worktree is `<store folder>/worktrees/<task id>` on the branch `subzero/<task id>`, cut
+      from the project root's HEAD when the child starts and locked while a run uses it. Uncommitted edits in the
+      root are not carried over, and the reply and the Result say so. A root that is a folder inside the repository
+      maps to the same folder in the worktree. Chosen over the OS temp directory (it does not survive a reboot, so a
+      crashed run would lose its uncommitted files), over refusing a dirty root, and over snapshotting it.
+    - **Identity.** `SUBZERO_PROJECT_ROOT` keeps naming the shared project root, so a child in a worktree still writes
+      the one shared state file. The attach command takes that root from the task, not from the launch spec's working
+      directory.
+    - **Capture.** When a run ends in any end state except a forced cancel, subzero stages everything not ignored and
+      commits it as `subzero` with signing and hooks off, but only while the worktree is still on the task branch. The
+      Result names the branch, the commit, the start commit, the path and whether anything changed. This narrows D8:
+      subzero still keeps no copies or snapshots of workspace files; the settle commit is git's own record.
+    - **Removal.** A task that changed nothing (branch still at its start commit, tree clean) has its worktree and
+      branch removed at settle. Any other worktree stays until discarded. A crash, an abandoned task or a forced
+      shutdown commits nothing and leaves the worktree, and the task's status shows where it is. Continue recreates a
+      missing directory on the task branch, or a fresh one from HEAD when the branch is gone.
+    - **Discard.** A discard action on both parents removes a settled task's worktree and branch. It refuses a running
+      task, and refuses unmerged commits (not reachable from the root's HEAD) or uncommitted changes unless the caller
+      passes force. A parent's tools accept force, so an unattended parent can drop the builder it did not merge; the
+      output names the loss. Chosen over a person-only force, which would leave that parent unable to clean up. A squash
+      or rebase merge is not seen as merged and needs force.
+    - **Failure.** A worktree that cannot be created (not a git repository, a bare one, no commits, git missing) fails
+      that task with the reason, and never falls back to the shared root.
+    - **Limits.** A worktree holds tracked files only, so there is no `node_modules`, build output or `.env`; submodules,
+      LFS and sparse checkouts are not supported; `git add -A` commits whatever is not ignored; each parallel builder
+      costs a full checkout. Setting up untracked files is deferred until real swarms show what is needed.
+
+## Decisions for advertising named agents to the parent (2026-11-25)
+
+These were decided one at a time with the user while planning area D of the `pi-egg-memory` additions; the plan is
+[plans/2026-11-25-2342-feat-advertise-named-agents-to-parent-plan.md](plans/2026-11-25-2342-feat-advertise-named-agents-to-parent-plan.md).
+
+65. **Each parent's delegate tool description lists the agents the project's agent file defines.**
+    - **Where.** The list is appended to the existing description: the Claude `delegate` description, which is rebuilt at
+      every tool listing, and the pi `subagent` description, which is rebuilt at session start and after an init write.
+      Chosen over a separate listing tool (the parent would still have to know to call it) and over both surfaces (two
+      surfaces per parent cost more than they earn).
+    - **What.** Every agent except `general` and `fallback`, in the order the project file holds them (the global file
+      cannot define agents). Each line gives the name, a one-line description and a `(worktree)` marker for an agent
+      whose default workspace is worktree. Chosen over an `advertise: false` key: the description is already required
+      text the author wrote for the agent, and no config key is asked for. An agent that should not be offered is still
+      callable by name.
+    - **Bounds.** At most 10 agents are listed, each description is cut to 100 characters and each name to 40, with
+      every run of whitespace and control characters folded to one space. When more agents exist, the last line says how
+      many are not shown and that any defined agent can still be passed by name. The Claude `delegate` tool is always
+      loaded, so the list costs context every turn; the worst case is about 1.8 KB.
+    - **Trust.** Descriptions come from the project's agent file, which is already executable configuration, and now reach
+      the parent model's prompt. They are flattened to plain single-line text and nothing stricter: no escaping and no
+      allow-list gate. The docs say that the text reaches the prompt.
+    - **No filter.** An agent whose tier resolves to a host that has no child driver is still listed, and a call that
+      names it fails with the usual tier error. Chosen over hiding it, which needs a tier resolution per agent per
+      listing for a rare configuration.
+    - **Unchanged.** A name the agent file does not hold still runs the read-only fallback agent with a notice, and the
+      Claude routing hook text and the tier lists are as they were.
+
+## Decisions for structured settle events and queue priority (2026-11-26)
+
+These were decided one at a time with the user while planning area C of the `pi-egg-memory` additions; the plan is
+[plans/2026-11-26-1941-feat-structured-settle-events-and-queue-priority-plan.md](plans/2026-11-26-1941-feat-structured-settle-events-and-queue-priority-plan.md).
+
+66. **The pi parent publishes a structured event when a turn ends, and a waiting turn can carry a priority.**
+    - **Where.** One event per ended turn, on the pi extension event bus, channel `subzero:turn-settled`, next to the
+      prose completion notice, which is unchanged. Chosen over a Claude-readable record and over a tool both parents call
+      (a polling tool spends the tokens this exists to save, and the Claude parent has no consumer yet). The Claude
+      parent keeps its text notice and has no structured event.
+    - **When.** For every ended turn of a task of the session, whatever opened it: completed, truncated, failed and
+      cancelled, including a turn a waited call or `subzero_await` collected and a continuation a session cancel stopped
+      while it claimed its turn. Not for a task abandoned across a reload (its reload report stays prose), not for another
+      session, and not after the session closed. The event follows the write of the turn's result, so a listing shows the
+      same state.
+    - **Shape.** Version 1: session id, task id, turn, agent, status, failure kind and message when there are any,
+      duration when there is one, usage, the worktree facts when there are any, and the caller's metadata. A turn
+      cancelled before its child started has no usage, so its usage is all unavailable, never zero and never absent. The
+      child's summary is left out, because the event stays small.
+    - **Metadata.** The pi `subagent` tool takes an optional `meta` map of short text values (at most 8 keys, keys of 1 to
+      40 letters, digits, `_`, `.` and `-`, values of at most 200 characters; a call over a bound is refused with the
+      limit named). It is kept in the task record, so a task continued in another process echoes it, and it is never given
+      to the child. Chosen over a single label string and over free JSON (several ids need no packing format, and a
+      bounded map is hard to misuse as a side channel). The Claude parent takes no metadata.
+    - **Priority.** `low`, `normal` (the default) and `high` on the start and continue tools of both parents. A waiting
+      turn with the highest priority starts first, and equal priorities start in the order they queued. A running child is
+      never preempted, and a priority has no effect while a slot is free. The priority is fixed when the turn queues; a
+      turn opened by held messages or unread steering messages takes the priority of the turn before it, so a critic whose
+      follow-up opens a turn does not fall behind the builds. A steady stream of `high` turns can hold a `low` turn back
+      without bound; that is accepted. Chosen over slot counts (an ordering fixes the starvation, counts do not) and over
+      an integer range (a model picks a word reliably). The queue is still per process.
+
+67. **Optional execution timeout.** An agent may omit its timeout; built-in
+    agents and setup without a timeout have none. Existing numeric timeouts
+    and saved task definitions retain their behavior. This supersedes the
+    required timeout and 1200-second default in decisions 10 and 43.
+
+68. **The pi await has no cap, and a queued task shows its place and no clock.**
+    - **Await on pi.** `subzero_await` waits until every task it names has a result. It has no timeout and no
+      parameter to set one, so the pi tool call line shows none and the parent model cannot send one. It still ends
+      early when the user types (the children keep running) or presses Escape (which stops the session's tasks), as
+      decision 38 says. Chosen over keeping the 30-second default with the number hidden, and over a longer default: the
+      parent model sent a timeout of its own and treated the "still running" reply as trouble. A hung child with no
+      execution timeout (decision 67) now keeps the parent blocked until the user types or presses Escape; that is
+      accepted. A task another process owns is still answered at once with its status line.
+    - **Claude Code.** `await` there keeps its 30-second default and 600-second cap, because Claude Code ends a wait
+      through a hook (decision 57) and has call limits of its own. Chosen over removing the cap there too. The service
+      wait takes an optional bound, so the two front ends share it.
+    - **Queued status.** A queued task's status line names its model and its place, or the model and "another
+      session's queue", and gives no time waited. The wording belongs to the Delegation service, so it changes on pi,
+      Claude Code and the CLI together. Chosen over showing the wait once when the task starts, and over a clock
+      refreshed only when the place changes: a growing number reads as a stall while the task only waits for a slot.
+      A running task keeps its elapsed time from launch, and the Claude Code progress line keeps its own.
+    Plan: [plans/2026-12-04-1256-feat-pi-await-wait-and-queued-status-plan.md](plans/2026-12-04-1256-feat-pi-await-wait-and-queued-status-plan.md).
+
+69. **A worktree task can start from a base, an earlier task branch or any ref, instead of the project root's HEAD.**
+    This amends decision 64's "cut from the project root's HEAD" and "a fresh one from HEAD when the branch is gone".
+    Capture, removal, discard and the settle event (decisions 64 and 66) otherwise stand.
+    - **Where.** An optional `base` on pi's `subagent` and Claude Code's `delegate`; there is no new tool and no `fresh`
+      option on `subzero_continue`. A coordinator whose builder overflowed its context starts a new child with a fresh
+      context on top of the unverified branch, without merging it into `main` and without writing git steps into the
+      brief. Chosen over a `fresh` flag on `subzero_continue`: a second way to do one thing, and a rule would be needed
+      for what "the same agent" means once the agent file has changed. The command line takes no `base`.
+    - **What it names.** A well-formed task id means the branch `subzero/<id>` of any task in the store, also one of
+      another session; any other value is a git ref or commit in the project root. Chosen over task ids only and over refs
+      only: a swarm stacks tasks in one session, and a restarted session or a feature branch needs the ref form.
+    - **Resolved once.** The base is resolved to a commit when the call is made and stored in the task record, so a task
+      that waits in the queue, or is continued after its worktree was removed or its branch deleted, still starts from
+      that commit and never from HEAD. The branch is cut by commit, so a base branch that another worktree has checked out
+      is no obstacle. `base` implies a worktree: it is refused with `worktree: false` or `workspace: shared`, and an agent
+      whose default is shared runs in a worktree with a notice that says so.
+    - **Refused before any task is made.** A base naming a task that is queued or running, because a running task's branch
+      holds only its last commit and the base would be quietly stale; a base whose work was not fully recorded (a capture
+      note, no worktree facts after a forced cancel, or an abandoned task), because a child on a base with missing work is
+      hard for the coordinator to notice, with the advice to continue or discard that task; and each of an unknown task, a
+      shared task, a discarded task, a task that made no changes, a gone branch and a value that names no commit, with a
+      plain message that never repeats a value that is not a well-formed task id. Chosen over allowing a running or
+      incomplete base with a notice, and over ignoring it.
+    - **The running check is by branch name only.** `base: "subzero/<id>"` and the task id are checked; a raw commit id is
+      not. Chosen over comparing commits: a builder that just started has its start commit as its tip, often the same
+      commit as `main`, so a commit check would refuse `base: "main"`. The commit-id backdoor is accepted and documented.
+      A stacked task also needs its base commit to exist: if its only branch is discarded and git collects the commit, a
+      later worktree creation fails with the usual error.
+    - **Told to the child and the parent.** The stored brief ends with `Workspace starts from <ref> at commit <sha>`, the
+      reply notice names the ref and commit instead of "the HEAD of the project root", and the worktree facts, status text
+      and listing name the base ref next to the start commit.
+    - **Discard keeps its rule and adds counts.** When the start commit of a task with a base is not reachable from the
+      project root's HEAD, the refusal reports the commits new since the start and those inherited from the base
+      separately; `force` is unchanged. Chosen over treating the base's commits as owned by the base: that could delete
+      work nobody else holds once the base branch is discarded.
+    Plan: [plans/2026-12-04-1728-feat-branch-based-fresh-context-worktrees-plan.md](plans/2026-12-04-1728-feat-branch-based-fresh-context-worktrees-plan.md).
+
+70. **pi's `subzero_await` can return at the first result, and every tool that takes a task id checks it first.**
+    This extends decision 68 (pi's await waits with no cap and no timeout parameter) and does not reverse it; decision 38
+    (a typed message ends a wait, Escape stops the session) stands.
+    - **Where.** An optional `wait_for` of `all` or `any` on pi's `subzero_await` only. `all`, also the default, is the
+      wait of decision 68. `any` returns when at least one named task has a result that was not collected before. Claude
+      Code's `await` gets no `wait_for`: the 37-minute block in the `q-fleet-egg` swarm was a pi symptom, and Claude
+      Code's await is bounded by its 600-second cap and its hook. Chosen over both parents.
+    - **A dedicated wait, not a race.** `DelegationService.waitAny` peeks at every task without marking, waits for the
+      first live task to settle, and then collects again, which marks exactly the turns it returns. Chosen over a
+      `Promise.race` over `waitFor`: the single-task wait marks its task collected, so every losing task would be marked
+      collected without its result being read.
+    - **Settled and uncollected results end it at once, and all are returned.** Chosen over returning only the first: a
+      result that is already there should not cost another call. A collected result never ends an `any` wait. When no
+      named task can ever produce a result (all collected, in another process or abandoned) the call returns their status
+      lines at once with a note and never waits.
+    - **The reply starts with one line.** It says how many named tasks have a result and that the rest report by
+      completion notice, so a weak model does not await them again. Chosen over bare per-task blocks.
+    - **A completion notice does not mark a turn collected.** `notice()` only builds text; the result stays uncollected
+      until an await or collect returns it, once. So an await after a notice returns the result, and a loser of an `any`
+      wait gets its notice and loses no result.
+    - **A bad id rejects the whole call before any waiting.** Malformed ids and well-formed ids that no task in the store
+      has fail with `isError: true` on pi's `subzero_await`, `subzero_tasks`, `subzero_continue` and `subzero_discard`, and
+      on Claude Code's `await` and `continue`. The error names the argument and position (`tasks[0]`), never the value,
+      and lists this session's task ids, newest first, at most 20 and then a count. Chosen over rejecting only the bad id,
+      and over echoing a prefix: a long result hides a partial error from a weak model, and echoed hallucinated text kept
+      the loop going (a garbled 260-character string came back as a normal result and was answered with 269 calls).
+    - **Unknown means not in the store at all.** An id of another session's task still works, so a restarted session reads
+      its predecessor's tasks. Who may read what is a separate decision. Chosen over "not this session's task".
+    - **The other id tools change wording only.** pi's `subzero_cancel` and Claude Code's `tasks` and `cancel` use the same
+      shape wording, without the value; they get no list and no existence check. The slash commands keep their messages.
+    Plan: [plans/2026-12-04-1729-feat-pi-await-any-and-task-id-hardening-plan.md](plans/2026-12-04-1729-feat-pi-await-any-and-task-id-hardening-plan.md).
+
+71. **A project can require a named agent, and a repeated delegation does not start the same work twice.**
+    This narrows decision 16 (an omitted agent or `general` runs `general`) and decision 19 (`subzero run` may omit the
+    agent) for projects that opt in, and adds duplicate suppression. Decision 66 (`meta` stays opaque) stands, which is why
+    `key` is a separate field. Decisions 69 and 70 hold their numbers; this one is 71.
+    - **The guard is an opt-in project key, `require_agent: true`.** Chosen over on by default whenever a project has named
+      agents, and over a soft notice that still runs `general`: a default would change every existing project and the Claude
+      routing hook, which rely on an omitted agent running `general`. Only the project file can set it (the global file
+      refuses it like any key it does not hold), because the project file defines the agents and a requirement with no
+      agents to require means nothing. `require_agent: true` with no agent beyond `general` and `fallback` is a load error,
+      except in the lenient loads that guided setup uses to repair a file.
+    - **It covers omission, `general`, `fallback` and an unknown name.** Chosen over covering omission only: a typo that
+      silently runs a weaker read-only agent is the same failure. `general` and `fallback` count as defined only when the
+      project file declares them; the built-in ones the loader fills in do not. `delegate` and the empty string count as
+      omitted. The refusal makes no task and lists the named agents.
+    - **One rule everywhere, including `subzero run`.** Chosen over exempting the command line: a second code path for a
+      person who can pass `--agent`. The check sits in the agent chooser of the delegation service, before any base work.
+    - **Claude Code's generic routing is switched off under the guard, and says so.** The hook sends generic spawns with no
+      agent and passes them back to Claude when `delegate` is refused, so the guard would turn routing off with no signal.
+      Chosen over rejecting the combination at load time, and over exempting the hook's call, which would leave `general`
+      open to any model. The hook allows every spawn, the session-start text says routing is off because the project
+      requires a named agent, and a refusal carries no advice to pass the spawn back.
+    - **The agent parameter text becomes neutral for everyone.** The pi schema text is fixed when the tool is registered, so
+      "no agent runs the general agent" moves to the tool description, which is rebuilt per project and leaves it out under
+      the key. Chosen over a per-project parameter description.
+    - **Duplicates are suppressed by a key and by an identical call, with the key first.** A call matches an active task
+      (queued or running) of the same session. With a `key` only the key is compared. Without one, the resolved agent, the
+      model, the workspace, the base commit and the rendered brief must all be the same, and the earliest started task is
+      returned. Chosen over brief matching alone, which would have caught none of the three `a4` spawns of the
+      `q-fleet-egg` swarm (their briefs differed in a few words), and over a key alone, which a weak model omits.
+    - **`key` is a separate field on pi's `subagent` only.** 1 to 64 characters of letters, digits, `_`, `.`, `-` and `:`.
+      It is kept in memory with the task and never written to the task record. Chosen over reading a `meta` value, and over
+      giving Claude Code's `delegate` one: that tool still gets the identical-call match, which lives in the service.
+    - **A repeated key with a different brief returns the existing task.** Chosen over refusing: a retrying model gets a
+      usable answer and not an error it may retry again. The notice names the task, says the brief, files, priority and
+      metadata of the call were not used, and says that cancelling the task first replaces it.
+    - **A suppressed call owns nothing.** It attaches no abort cancel, no event, no queue admission and does not report a
+      task to its front end; a waited one waits on the existing task. A task with a result never suppresses a call, and a
+      settled task reopened by a continuation counts as active while its new turn runs. The lookup, the start and the
+      record are one run with no wait, so two calls made together match each other. A call with no session is never
+      suppressed, and the match looks only at this process.
+    - **Best-of-N needs distinct keys.** A caller that wants the same brief run several times on the same model gets
+      suppression unless it passes distinct keys; the notice says so and the key is the way out.
+    Plan: [plans/2026-12-04-1730-feat-require-agent-guard-and-active-task-dedup-plan.md](plans/2026-12-04-1730-feat-require-agent-guard-and-active-task-dedup-plan.md).

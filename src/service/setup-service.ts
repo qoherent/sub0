@@ -10,7 +10,6 @@ import { isThinkingLevel, LoadError, loadChildHostOptions, THINKING_LEVELS, type
 import {
   applyChanges,
   ChangeSetError,
-  DEFAULT_SETUP_TIMEOUT,
   previewChanges,
   readSetupState,
   SetupConflictError,
@@ -81,22 +80,22 @@ export function setupRefusalBody(err: Error): Record<string, unknown> {
 
 /**
  * The thinking level and timeout of `init <model>`, from its optional flags: thinking
- * defaults to medium, the timeout to DEFAULT_SETUP_TIMEOUT. An error is one line
+ * defaults to medium; the timeout is optional. An error is one line
  * without a prefix, for the caller to report.
  */
 export function parseStarterOptions(options: {
   thinking?: string | undefined;
   timeout?: string | undefined;
-}): { thinking: ThinkingLevel; timeout: number } | { error: string } {
+}): { thinking: ThinkingLevel; timeout?: number } | { error: string } {
   const { thinking = 'medium', timeout: timeoutOption } = options;
-  const timeout = timeoutOption === undefined ? DEFAULT_SETUP_TIMEOUT : Number(timeoutOption);
-  if (timeoutOption !== undefined && (timeoutOption.trim() === '' || !(timeout > 0))) {
+  const timeout = timeoutOption === undefined ? undefined : Number(timeoutOption);
+  if (timeoutOption !== undefined && (timeoutOption.trim() === '' || timeout === undefined || !(timeout > 0))) {
     return { error: `--timeout must be a positive number of seconds (got "${timeoutOption}")` };
   }
   if (!isThinkingLevel(thinking)) {
     return { error: `--thinking must be one of ${THINKING_LEVELS.join(', ')} (got "${thinking}")` };
   }
-  return { thinking, timeout };
+  return { thinking, ...(timeout !== undefined ? { timeout } : {}) };
 }
 
 export interface ModelsResult {

@@ -38,7 +38,19 @@ if (args.includes('--export')) {
 function log(entry) {
   if (logFile) appendFileSync(logFile, JSON.stringify(entry) + '\n');
 }
-log({ argv: args, env: { PI_OFFLINE: process.env.PI_OFFLINE, PI_TELEMETRY: process.env.PI_TELEMETRY }, pid: process.pid, cwd: process.cwd() });
+log({
+  argv: args,
+  // Names the driver sets; a variable that is not set drops out of the JSON.
+  env: {
+    PI_OFFLINE: process.env.PI_OFFLINE,
+    PI_TELEMETRY: process.env.PI_TELEMETRY,
+    SUBZERO_AGENT_NAME: process.env.SUBZERO_AGENT_NAME,
+    SUBZERO_TASK_ID: process.env.SUBZERO_TASK_ID,
+    SUBZERO_PROJECT_ROOT: process.env.SUBZERO_PROJECT_ROOT,
+  },
+  pid: process.pid,
+  cwd: process.cwd(),
+});
 
 // Like pi with a model on a provider it does not know: it says so and exits.
 const modelArg = args.includes('--model') ? args[args.indexOf('--model') + 1] : undefined;

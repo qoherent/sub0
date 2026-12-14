@@ -87,7 +87,8 @@ component Kernel {
     import
     from one. A core service reaches a child driver only through the child port
     that Kernel provides for a child host, and the turn steering, the
-    session resume, the attach command, the
+    session resume, the attach command, which gives the command of the
+    child program with the environment assignments it needs, the
     session export,
     the starter tools, the prerequisites check, the model listing and the
     model check that it offers.

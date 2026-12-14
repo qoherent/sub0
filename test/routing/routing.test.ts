@@ -116,6 +116,34 @@ describe('routing text', () => {
   });
 });
 
+describe('routingContext under require_agent', () => {
+  const NAMED = '  helper:\n    description: h\n    tools: [read]\n    timeout: 5\n';
+  const required = (...names: string[]) => `require_agent: true\n${config(...names)}${NAMED}`;
+
+  it('covers AE7: says routing is off because the project requires a named agent, instead of the routing text, with or without the lock utility', () => {
+    const root = project(required('medium'));
+    for (const lock of [() => true, () => false]) {
+      const text = routingContext(root, lock);
+      expect(text).toMatch(/^subzero routing is off: .*require_agent: true/);
+      expect(text).toMatch(/named agent/);
+      expect(text).not.toContain(DELEGATE_TOOL);
+      expect(text).not.toContain('tier: "medium"');
+      expect(text).not.toMatch(/lockf|flock/);
+    }
+    expect(routingContext(project(`${config('medium')}${NAMED}`))).toContain('tier: "medium"');
+  });
+
+  it('leaves the routable tiers alone: they are listed as they were', () => {
+    expect(routableTiers(project(required('medium', 'large'))).map((t) => t.tier)).toEqual(expect.arrayContaining(['medium', 'large']));
+  });
+
+  it('adds nothing for a project that would not route anyway, and warns for a file that does not load', () => {
+    expect(routingContext(project(`require_agent: true\nmodels:\n  tiers:\n${tier('medium', 'local/m')}${tier('cloud', 'local/c')}${GENERAL}${NAMED}`))).toMatch(/routing is off: .*require_agent/);
+    expect(routingContext(project(`require_agent: true\nagents: [oops\n`))).toMatch(/routing is off: the config file .* does not load/);
+    expect(routingContext(project(`require_agent: true\n${config('medium')}`))).toMatch(/does not load.*no named agent/);
+  });
+});
+
 describe('routingContext', () => {
   it('returns nothing with no project root', () => {
     expect(routingContext(undefined)).toBeUndefined();

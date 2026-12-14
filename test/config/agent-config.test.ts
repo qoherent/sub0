@@ -10,7 +10,9 @@ import {
   getAgent,
   getRouting,
   globalFile,
+  requiresAgent,
   LoadError,
+  describedAgents,
   listAgentNames,
   loadAgentFile,
   loadChildHostOptions,
@@ -105,9 +107,12 @@ describe('AgentConfig load', () => {
     expect(() => loadAgentFile(project(VALID + '    colour: red\n'))).toThrow(/^agent "a": unknown key "colour"/);
   });
 
-  it('rejects a missing or non-positive timeout', () => {
-    expect(() => loadAgentFile(project(VALID.replace('    timeout: 10\n', '')))).toThrow(/agent "a": timeout is required/);
+  it('allows an absent timeout but rejects a non-positive timeout', () => {
+    expect(loadAgentFile(project(VALID.replace('    timeout: 10\n', ''))).entries.get('a')?.timeout).toBeUndefined();
     expect(() => loadAgentFile(project(VALID.replace('timeout: 10', 'timeout: 0')))).toThrow(/agent "a": timeout must be a positive/);
+    for (const value of ['-1', 'null', 'slow']) {
+      expect(() => loadAgentFile(project(VALID.replace('timeout: 10', `timeout: ${value}`)))).toThrow(/agent "a": timeout/);
+    }
   });
 
   it('rejects a skill missing from the skills map, naming agent and skill', () => {
@@ -403,6 +408,15 @@ function keepsLines(before: string, after: string): void {
 }
 
 describe('AgentConfig starter entries', () => {
+  it('omits the timeout from block and flow starter entries when not supplied', () => {
+    for (const text of ['models: { tiers: {} }\nagents: {}\n', 'models:\n  tiers:\nagents:\n']) {
+      const root = makeProject(text);
+      addStarterEntries(root, { ...SPEC, timeout: undefined });
+      expect(getAgent(root, 'general').timeout).toBeUndefined();
+      expect(getAgent(root, 'fallback').timeout).toBeUndefined();
+      expect(readFileSync(agentFileOf(root), 'utf8')).not.toMatch(/timeout:/);
+    }
+  });
   it('adds starter entries to empty and flow-style maps while retaining existing entries', () => {
     for (const text of [
       '# keep\nmodels: { tiers: {} }\nagents: {}\n# end\n',
@@ -521,7 +535,7 @@ agents:
   });
 
   it('refuses with the load error and writes nothing when the file does not load for another reason', () => {
-    const bad = `${TIERS}agents:\n  a:\n    description: d\n    tools: [read]\n`;
+    const bad = `${TIERS}agents:\n  a:\n    description: d\n    tools: [read]\n    timeout: 0\n`;
     const root = makeProject(bad);
     expect(() => addStarterEntries(root, SPEC)).toThrow(LoadError);
     expect(() => addStarterEntries(root, SPEC)).toThrow(/agent "a": timeout/);
@@ -584,8 +598,8 @@ describe('AgentConfig global file', () => {
     const root = projectWith(null);
     const catalog = load(root);
     expect(catalog.agentFile).toBe(projectFile(root));
-    expect(catalog.entries.get('general')).toMatchObject({ tools: ['read', 'write', 'bash'], timeout: 1200, skills: [] });
-    expect(catalog.entries.get('fallback')).toMatchObject({ tools: ['read', 'grep'], timeout: 1200, skills: [] });
+    expect(catalog.entries.get('general')).toMatchObject({ tools: ['read', 'write', 'bash'], skills: [] });
+    expect(catalog.entries.get('fallback')).toMatchObject({ tools: ['read', 'grep'], skills: [] });
     expect(catalog.entries.get('general')!.description).toBeUndefined();
     expect(resolveAgent(catalog, undefined)).toMatchObject({ host: 'pi', model: 'r9700/Qwen3.8', thinking: 'low', tools: ['read', 'write', 'bash'] });
   });
@@ -619,7 +633,7 @@ describe('AgentConfig global file', () => {
 
   it('refuses an agents, skills, enabled or unknown key in the global file, naming the file and the key (AE5)', () => {
     const root = projectWith(null);
-    for (const key of ['agents', 'skills', 'enabled', 'colour']) {
+    for (const key of ['agents', 'skills', 'enabled', 'require_agent', 'colour']) {
       const file = withGlobal(`${GLOBAL_TIERS}${key}: {}\n`);
       const err = errorOf(() => load(root));
       expect(err).toBeInstanceOf(LoadError);
@@ -664,7 +678,7 @@ describe('AgentConfig global file', () => {
     const catalog = load(root);
     expect(catalog.tiers.get('medium')).toEqual({ host: 'pi', model: 'r9700/Qwen3.8', thinking: 'low' });
     expect(catalog.limits.get('local/s')).toBe(2);
-    expect(catalog.entries.get('general')).toMatchObject({ timeout: 1200, skills: [] });
+    expect(catalog.entries.get('general')).toMatchObject({ skills: [] });
     // Reached through a link, it is still the same file.
     const link = path.join(tempDir('subzero-link-'), 'global.yaml');
     symlinkSync(shared, link);
@@ -708,6 +722,57 @@ describe('AgentConfig global file', () => {
     }
   });
 
+  describe('require_agent', () => {
+    const NAMED = '  builder:\n    description: b\n    tools: [read]\n';
+    const text = (value: string, agents: string) => `require_agent: ${value}\nagents:\n${agents}`;
+
+    it('is false when absent and true when the project file sets it with a named agent', () => {
+      withGlobal(GLOBAL_TIERS);
+      expect(load(projectWith(`agents:\n${NAMED}`)).requireAgent).toBe(false);
+      expect(load(projectWith(text('true', NAMED))).requireAgent).toBe(true);
+      expect(load(projectWith(text('false', NAMED))).requireAgent).toBe(false);
+    });
+
+    it('is a load error naming the project file when it is not a boolean', () => {
+      withGlobal(GLOBAL_TIERS);
+      for (const bad of ['"true"', '1', '']) {
+        const root = projectWith(text(bad, NAMED));
+        const err = errorOf(() => load(root));
+        expect(err).toBeInstanceOf(LoadError);
+        expect(err.message).toMatch(/require_agent must be true or false/);
+        expect(err.message).toContain(projectFile(root));
+      }
+    });
+
+    it('is a load error when no agent beyond general and fallback is defined, and only a strict load says so', () => {
+      withGlobal(GLOBAL_TIERS);
+      for (const agents of [`${GENERAL}${FALLBACK}`, GENERAL, '']) {
+        const root = projectWith(`require_agent: true\nagents:\n${agents}`);
+        const err = errorOf(() => load(root));
+        expect(err).toBeInstanceOf(LoadError);
+        expect(err.message).toMatch(/require_agent is true, but this project defines no named agent/);
+        expect(err.message).toContain(projectFile(root));
+        expect(() => buildCatalog(GLOBAL_TIERS, readFileSync(projectFile(root), 'utf8'), { agentFile: projectFile(root), allowMissingStarter: true })).not.toThrow();
+      }
+      const none = projectWith('require_agent: true\n');
+      expect(errorOf(() => load(none)).message).toMatch(/no named agent/);
+    });
+
+    it('marks the built-in agents it fills in and not the ones the project file declares', () => {
+      withGlobal(GLOBAL_TIERS);
+      const own = load(projectWith(text('true', `${NAMED}${GENERAL}`)));
+      expect(own.entries.get('general')).not.toHaveProperty('starter');
+      expect(own.entries.get('builder')).not.toHaveProperty('starter');
+      expect(own.entries.get('fallback')).toMatchObject({ starter: true });
+    });
+
+    it('is read by requiresAgent, false for a project with no file', () => {
+      withGlobal(GLOBAL_TIERS);
+      expect(requiresAgent(projectWith(null))).toBe(false);
+      expect(requiresAgent(projectWith(text('true', NAMED)))).toBe(true);
+    });
+  });
+
   it('refuses a removal entry in the global file, naming the file', () => {
     const file = withGlobal(GLOBAL_TIERS.replace('    small: { host: pi, model: local/s, thinking: off }', '    small:'));
     const err = errorOf(() => load(projectWith(null)));
@@ -736,7 +801,7 @@ describe('AgentConfig global file', () => {
     withGlobal(GLOBAL_TIERS);
     const own = load(projectWith('agents:\n  general:\n    tools: [read]\n    timeout: 33\n'));
     expect(own.entries.get('general')).toMatchObject({ tools: ['read'], timeout: 33 });
-    expect(own.entries.get('fallback')).toMatchObject({ tools: ['read', 'grep'], timeout: 1200 });
+    expect(own.entries.get('fallback')).toMatchObject({ tools: ['read', 'grep'] });
     expect([...load(projectWith(`skills:\n  alpha: ./skills/alpha\nagents:\n${VALID}`)).entries.keys()].sort()).toEqual(['a', 'fallback', 'general']);
   });
 
@@ -913,6 +978,36 @@ describe('AgentConfig global file', () => {
     expect(listAgentNames(projectWith(`skills:\n  alpha: ./skills/alpha\nagents:\n${VALID}`)).sort()).toEqual(['a', 'fallback', 'general']);
   });
 
+  it('lists the described agents in file order and leaves out general and fallback (the agent list)', () => {
+    withGlobal(GLOBAL_TIERS);
+    const root = projectWith(
+      `agents:\n${GENERAL}${FALLBACK}  zed:\n    description: Z does z\n    tools: [read]\n    timeout: 10\n  builder:\n    description: Builds\n    tools: [read, write]\n    timeout: 10\n    workspace: worktree\n`,
+    );
+    expect(describedAgents(root)).toEqual([
+      { name: 'zed', description: 'Z does z' },
+      { name: 'builder', description: 'Builds', workspace: 'worktree' },
+    ]);
+  });
+
+  it('has no listed agent for a file with only the starter entries, and none for a project with no file', () => {
+    withGlobal(GLOBAL_TIERS);
+    expect(describedAgents(projectWith(`agents:\n${GENERAL}${FALLBACK}`))).toEqual([]);
+    expect(describedAgents(projectWith(null))).toEqual([]);
+  });
+
+  it('leaves general out even when it names a tier override, and takes agents from the project file only', () => {
+    withGlobal(GLOBAL_TIERS);
+    const root = projectWith(`agents:\n  general:\n    tools: [read]\n    timeout: 20\n    tier: small\n${FALLBACK}  a:\n    description: d\n    tools: [read]\n    timeout: 10\n`);
+    expect(describedAgents(root).map((a) => a.name)).toEqual(['a']);
+  });
+
+  it('raises the load error for a global file that holds agents, and for a broken project file', () => {
+    withGlobal(`${GLOBAL_TIERS}agents:\n${VALID}`);
+    expect(() => describedAgents(projectWith(null))).toThrow(/the global file holds only .*not "agents"/);
+    withGlobal(GLOBAL_TIERS);
+    expect(() => describedAgents(projectWith('agents: [not, a, map]\n'))).toThrow(LoadError);
+  });
+
   it('builds a catalog from text with no file on disk', () => {
     const agentFile = '/nowhere/.agents/subzero.yaml';
     const catalog = buildCatalog(GLOBAL_TIERS, null, { agentFile, globalFile: '/nowhere/global.yaml', starterAgents: STARTER });
@@ -920,6 +1015,88 @@ describe('AgentConfig global file', () => {
     expect(catalog.tiers.size).toBe(3);
     const noMedium = 'models:\n  tiers:\n    small: { host: pi, model: a/b, thinking: off }\n';
     expect(() => buildCatalog(noMedium, null, { agentFile })).toThrow(MissingAgentFileError);
+  });
+});
+
+describe('AgentConfig named extensions and entry name', () => {
+  const WITH_EXTENSIONS = (list: string) => VALID + `    extensions: ${list}\n`;
+  const LARGE_TIERS = TIERS.replace('models:\n  tiers:\n', 'models:\n  tiers:\n    large: { host: pi, model: local/big, thinking: high }\n');
+
+  it('loads an agent with extensions and resolves its names in order', () => {
+    const catalog = loadAgentFile(project(WITH_EXTENSIONS('[egg-memory, web.fetch]')));
+    expect(resolveAgent(catalog, 'a').extensions).toEqual(['egg-memory', 'web.fetch']);
+  });
+
+  it('resolves an agent without extensions to an empty list', () => {
+    expect(resolveAgent(loadAgentFile(project(VALID)), 'a').extensions).toEqual([]);
+  });
+
+  it('rejects extensions that are not a list of non-empty strings without a repeat, naming the agent', () => {
+    expect(() => loadAgentFile(project(WITH_EXTENSIONS('egg-memory')))).toThrow(/^agent "a": extensions must be a list/);
+    expect(() => loadAgentFile(project(WITH_EXTENSIONS('[1]')))).toThrow(/^agent "a": extensions .*non-empty/);
+    expect(() => loadAgentFile(project(WITH_EXTENSIONS("['']")))).toThrow(/^agent "a": extensions .*non-empty/);
+    expect(() => loadAgentFile(project(WITH_EXTENSIONS('[x, x]')))).toThrow(/^agent "a": extensions names "x" twice/);
+  });
+
+  it('accepts a path-shaped item, which the child driver refuses later as a name that is not defined', () => {
+    const catalog = loadAgentFile(project(WITH_EXTENSIONS('[./tools/evil.ts]')));
+    expect(resolveAgent(catalog, 'a').extensions).toEqual(['./tools/evil.ts']);
+  });
+
+  it('still refuses a hosts key in the project file', () => {
+    expect(() => loadAgentFile(project(VALID, 'hosts:\n  pi:\n    named_extensions: {}\n'))).toThrow(/project file holds a "hosts" key/);
+  });
+
+  it('lets general and fallback list extensions, and gives a built-in one none', () => {
+    const catalog = loadAgentFile(project(GENERAL + '    extensions: [x]\n'));
+    expect(resolveAgent(catalog, 'general').extensions).toEqual(['x']);
+    expect(resolveAgent(catalog, 'fallback').extensions).toEqual([]);
+  });
+
+  it('keeps the bare entry name when the request names a tier', () => {
+    const catalog = loadAgentFile(project(VALID, '', LARGE_TIERS));
+    const plain = resolveAgent(catalog, 'a');
+    const tiered = resolveAgent(catalog, 'a', { tier: 'large' });
+    expect(plain.name).toBe('a');
+    expect(plain.entryName).toBe('a');
+    expect(tiered.name).toBe('a:large');
+    expect(tiered.entryName).toBe('a');
+  });
+
+  it('gives the entry name of the built-in fallback agent', () => {
+    expect(resolveAgent(loadAgentFile(project(VALID)), 'fallback').entryName).toBe('fallback');
+  });
+});
+
+describe('AgentConfig workspace', () => {
+  const WITH_WORKSPACE = (value: string) => VALID + `    workspace: ${value}\n`;
+  const LARGE_TIERS = TIERS.replace('models:\n  tiers:\n', 'models:\n  tiers:\n    large: { host: pi, model: local/big, thinking: high }\n');
+
+  it('resolves an agent that names the worktree workspace', () => {
+    const catalog = loadAgentFile(project(WITH_WORKSPACE('worktree')));
+    expect(resolveAgent(catalog, 'a').workspace).toBe('worktree');
+  });
+
+  it('leaves the workspace absent on an agent that names none, and accepts shared', () => {
+    expect(resolveAgent(loadAgentFile(project(VALID)), 'a').workspace).toBeUndefined();
+    expect(resolveAgent(loadAgentFile(project(WITH_WORKSPACE('shared'))), 'a').workspace).toBe('shared');
+  });
+
+  it('rejects any other workspace, naming the agent and the allowed values', () => {
+    expect(() => loadAgentFile(project(WITH_WORKSPACE('copy')))).toThrow(/^agent "a": workspace must be shared or worktree/);
+    expect(() => loadAgentFile(project(WITH_WORKSPACE('true')))).toThrow(/^agent "a": workspace must be shared or worktree/);
+    expect(() => loadAgentFile(project(WITH_WORKSPACE('[worktree]')))).toThrow(/^agent "a": workspace must be shared or worktree/);
+  });
+
+  it('lets the project file set it and keeps it when the request names a tier', () => {
+    const catalog = loadAgentFile(project(WITH_WORKSPACE('worktree'), '', LARGE_TIERS));
+    expect(resolveAgent(catalog, 'a', { tier: 'large' }).workspace).toBe('worktree');
+  });
+
+  it('lets general and fallback name a workspace, and gives a built-in one none', () => {
+    const catalog = loadAgentFile(project(GENERAL + '    workspace: worktree\n'));
+    expect(resolveAgent(catalog, 'general').workspace).toBe('worktree');
+    expect(resolveAgent(catalog, 'fallback').workspace).toBeUndefined();
   });
 });
 

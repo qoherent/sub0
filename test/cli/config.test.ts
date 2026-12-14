@@ -293,11 +293,12 @@ describe('subzero config', () => {
 
   it('prints a load error as JSON and exits 1', async () => {
     const text = `models:\n  tiers:\n    medium: { host: pi, model: a/b, thinking: low }\nagents:\n  a:\n    description: d\n    tools: [read]\n`;
-    const root = makeProject(text);
+    const invalid = text + '    timeout: 0\n';
+    const root = makeProject(invalid);
     const { run, json } = cli(root);
     expect(await run('config', 'preview', '--tier', 'small=a/b:low')).toBe(1);
     expect(json()).toMatchObject({ ok: false, code: 'load_error', message: expect.stringMatching(/agent "a": timeout/) });
-    expect(readFileSync(agentFile(root), 'utf8')).toBe(text);
+    expect(readFileSync(agentFile(root), 'utf8')).toBe(invalid);
   });
 
   it('prints a service error as JSON and exits 1', async () => {

@@ -96,11 +96,12 @@ characters, always in context) load at start. Full schemas load on demand throug
 
 | Tool | Loading | Notes |
 |---|---|---|
-| `delegate(agent, brief, files?, expected_output?, from?, wait?)` | `_meta["anthropic/alwaysLoad"]: true` | The one tool used on every delegation. Load it upfront so the proxy-skill path doesn't need a ToolSearch hop. Keep its schema small. |
-| `continue(task, message, overrides?)` | deferred | Same task, same pi session; respawns pi if its process has exited |
+| `delegate(agent, brief, files?, expected_output?, from?, priority?, wait?)` | `_meta["anthropic/alwaysLoad"]: true` | The one tool used on every delegation. Load it upfront so the proxy-skill path doesn't need a ToolSearch hop. Keep its schema small. |
+| `continue(task, message, priority?, overrides?)` | deferred | Same task, same pi session; respawns pi if its process has exited |
 | `ask(task, question)` | deferred, `readOnlyHint` | Answers from a read-only probe fork; the main session is untouched |
 | `tasks(task?, scope?, detail?)` | deferred, `readOnlyHint` | Lists this conversation's tasks, or returns one task's report (no LLM) |
 | `await(tasks, timeout_s)` / `cancel(task)` | deferred (`await` is `readOnlyHint`) | Used by subagents, `-p` runs and explicit background mode |
+| `discard(task, force?)` | deferred | Removes the worktree and branch of a finished `workspace: worktree` task of this conversation; refuses unmerged commits and uncommitted changes unless `force` |
 
 `delegate` also covers fork and rerun through `from: {task, mode}`, so a new session always means a new
 task id. The task model is in [design.md](design.md) §3.1, §3.5 and §3.6.
@@ -236,9 +237,9 @@ Launch options: cwd = project root, env `PI_OFFLINE=1 PI_TELEMETRY=0`, stdio pip
 | Flag | Why |
 |---|---|
 | `--mode rpc` | Commands (prompt, abort, steer, stats, last text) plus events, and the ability to answer dialogs |
-| `--offline` | No catalog refresh, update check or **auto-install of missing pi packages** at start-up |
+| `--offline` | No catalog refresh, update check or **auto-install of missing pi packages** at start-up. Checked on pi 1.5.2: `PI_OFFLINE` gates package installs and updates, the model catalog refresh, the version check and the `rg`/`fd` helper downloads, and nothing else. It does not block sockets, an extension's `fetch` or `bash`, so a web-fetch extension on a child works. |
 | `-na` | Ignore project `.pi/*` and project `.agents/skills` even when trust was saved |
-| `-ne` | Drops user and package extensions, which could inject skills, tools, context or dialogs. Explicit `-e <path>` files still load, and subzero adds one for each extension named in `hosts.pi.extensions` of the global file (and only those), after the isolation flags, in child runs, the model listing and the model check. In 1.4.0 it also drops the built-ins (MCP, codemode, tool_search, llama.cpp); add back with `-e builtin:<name>`. On 0.87 the built-in `llama` command remained 🧪. |
+| `-ne` | Drops user and package extensions, which could inject skills, tools, context or dialogs. Explicit `-e <path>` files still load, and subzero adds one for each extension named in `hosts.pi.extensions` of the global file in every pi run, and for each name an agent lists from `hosts.pi.named_extensions` in that agent's child runs only (and only those), after the isolation flags. In 1.4.0 it also drops the built-ins (MCP, codemode, tool_search, llama.cpp); add back with `-e builtin:<name>`. On 0.87 the built-in `llama` command remained 🧪. |
 | `--no-mcp` | Since **1.0.4** only, so leave it out on older versions. `-ne` already removes built-in MCP. |
 | `-nc`, `-np`, `--no-themes` | No AGENTS.md/CLAUDE.md, prompt templates or themes |
 | `-ns --skill` | Exactly the declared skills 🧪. The model loads a skill with `read`, so keep `read` enabled. Skills that read siblings by relative path (`../sigil-understand/...`) must sit side by side in the overlay directory. |
@@ -376,7 +377,7 @@ option), instead of wrapping everything.
 | R8 | Skills written for Claude (`allowed-tools`, "use the Task tool") don't work in pi, which ignores `allowed-tools` | `subzero validate` flags host-specific references in skills bound to pi agents |
 | R9 | `~/.pi/agent/SYSTEM.md` is not covered by `-nc` | Detect it and warn, or use a shadow `PI_CODING_AGENT_DIR` with only `auth.json`/`models.json` symlinked |
 | R10 | Session transcripts may contain secrets | `.agents/subzero/` is gitignored; `prune` deletes old task records and their pi sessions |
-| R11 | Unclear whether `grep`/`find` tools fetch `rg`/`fd` binaries over the network under `--offline` ⚠ | Check in the spike; fall back to `--tools read,ls,bash` |
+| R11 | `grep`/`find` fetch `rg`/`fd` helper binaries over the network, which `--offline` skips (pi 1.5.2 `utils/tools-manager.js`) | Check in the spike; fall back to `--tools read,ls,bash` |
 | R12 | A skill bundle may not fit a local model's context. The interpreter child loads sigil-understand (whose language reference alone is ~57 KB) and sigil-egglog, plus the prepared request. Compaction mid-reading could drop the rules it is following. | Measure peak child context with `get_session_stats` in the spike. Record compactions as an event. If it does not fit, that is a finding about the bundle, not a subzero bug. |
 | R13 | Routing: a skill asks for a "fresh sub-agent" and the host picks its own mechanism instead of `delegate` | Routing lines in the native subagent's prompt (§6.1). Inside a Claude subagent there is no Agent tool, so `delegate` is the only option (⚠ re-check). In the main conversation, a `PreToolUse` hook on the Agent tool is the fallback. |
 | R14 | A child's real output is bigger than the reply budget (e.g. sigil-write's review report, once sigil-write is delegated to) | `result.report_file` (v0.2): the child writes the full output to a file in the task record; the result carries a summary and the path. Not needed in the spike: the interpreter's output is its answer file. |

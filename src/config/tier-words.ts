@@ -11,7 +11,8 @@ export function tierForPhrase(value: string): string | undefined {
 export type MappedTier = { kind: 'none' } | { kind: 'tier'; name: string } | { kind: 'unmatched'; value: string };
 
 export function mapRequest(agent: string | undefined, tierText: string | undefined, configuredTiers: readonly string[]): { agent: string | undefined; tier: MappedTier } {
-  const mappedAgent = agent === 'delegate' || agent === 'general' || agent === '' ? undefined : agent;
+  // `general` is not erased here: the service treats it as the default agent, and a project that requires an agent must see it.
+  const mappedAgent = agent === 'delegate' || agent === '' ? undefined : agent;
   const value = tierText?.trim() ?? '';
   if (!value) return { agent: mappedAgent, tier: { kind: 'none' } };
   const explicit = value.startsWith('tier:') ? value.slice(5) : value;

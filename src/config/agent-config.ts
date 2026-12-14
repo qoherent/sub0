@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { isMap, parse as parseYaml, parseDocument, stringify as stringifyYaml, type Document } from 'yaml';
 import { z } from 'zod';
 import type { ChildHostOptions, StarterTools } from '../core/types.js';
+import { listName, MAX_LISTED_AGENTS, type ListedAgent } from './agent-list.js';
 
 export const AGENT_FILE = path.join('.agents', 'subzero.yaml');
 
@@ -40,15 +41,29 @@ export interface ModelTier {
   thinking: ThinkingLevel;
 }
 
+/** Where a child works: in the project root, or in a git worktree of its own. */
+export type Workspace = 'shared' | 'worktree';
+export const WORKSPACES: readonly Workspace[] = ['shared', 'worktree'];
+
+export function isWorkspace(value: unknown): value is Workspace {
+  return typeof value === 'string' && (WORKSPACES as readonly string[]).includes(value);
+}
+
 /** One agent entry of `agents:`, before it is resolved at a tier. */
 export interface AgentEntry {
   name: string;
   /** Absent on `general` and `fallback`. */
   description?: string;
+  /** Set on a `general` or `fallback` the loader filled in, which the project file did not declare. */
+  starter?: true;
   skills: SkillRef[];
   tools: string[];
+  /** The names of the named extensions the entry's children load, in order; resolved by the child driver. */
+  extensions: string[];
+  /** Where the entry's children work, when it names one; absent means shared. */
+  workspace?: Workspace;
   /** Seconds from spawn to settlement; time spent Pending does not count. */
-  timeout: number;
+  timeout?: number;
   /** The entry's own tier, when it names one. */
   tier?: string;
   /** Per-tier overrides of host, model and thinking, for this agent only. */
@@ -72,6 +87,11 @@ export interface LegacyEndpointLimit {
 export interface AgentDefinition {
   /** The entry's name, or `<entry>:<tier>` when the request named a tier. */
   name: string;
+  /**
+   * The entry's name alone, which a child gets as its identity. Absent in a task record written before it existed;
+   * read it with `entryNameOf`.
+   */
+  entryName?: string;
   /** Absent on `general` and `fallback`. */
   description?: string;
   host: string;
@@ -79,8 +99,12 @@ export interface AgentDefinition {
   thinking: ThinkingLevel;
   skills: SkillRef[];
   tools: string[];
+  /** The names of the named extensions the agent's children load, in order. Absent in an older task record: none. */
+  extensions?: string[];
+  /** Where the agent's children work, when its entry names one. Absent in an older task record: shared. */
+  workspace?: Workspace;
   /** Seconds from spawn to settlement; time spent Pending does not count. */
-  timeout: number;
+  timeout?: number;
   /** Most child runs one process runs at once on this model, or null for no limit. */
   parallel: number | null;
 }
@@ -97,6 +121,8 @@ export interface AgentCatalog {
   entries: Map<string, AgentEntry>;
   tiers: Map<string, ModelTier>;
   routing: RoutingSettings;
+  /** The project file sets `require_agent: true`: a delegation must name an agent the project file defines. */
+  requireAgent: boolean;
   /** The most child runs one process runs at once, by full model id. */
   limits: Map<string, number>;
   /**
@@ -154,6 +180,26 @@ export class MissingDefaultTierError extends LoadError {
   constructor(agentFile?: string) {
     super(`the medium tier is required in models.tiers${RUN_INIT}${agentFile !== undefined ? ` (agent file ${agentFile})` : ''}`);
     this.name = 'MissingDefaultTierError';
+  }
+}
+
+/** A delegation named no agent, or one the project file does not define, in a project that requires one. */
+export class AgentRequiredError extends Error {
+  readonly code = 'agent_required';
+  constructor(
+    /** Undefined when the request named no agent. */
+    readonly agent: string | undefined,
+    /** The agents the project file defines, in file order. */
+    readonly named: string[],
+  ) {
+    const shown = named.slice(0, MAX_LISTED_AGENTS).map(listName);
+    const list = shown.length > 0 ? `${shown.join(', ')}${named.length > shown.length ? ` and ${named.length - shown.length} more` : ''}` : '(none)';
+    super(
+      agent === undefined
+        ? `this project requires a named agent; pass agent as one of: ${list}`
+        : `agent "${listName(agent)}" is not an agent this project defines; this project requires a named agent: ${list}`,
+    );
+    this.name = 'AgentRequiredError';
   }
 }
 
@@ -228,14 +274,14 @@ export function modelEndpoint(model: string): string {
 }
 
 const TIER_KEYS = ['host', 'model', 'thinking'] as const;
-const AGENT_KEYS = ['description', 'skills', 'tools', 'timeout', 'tier', 'tiers'];
+const AGENT_KEYS = ['description', 'skills', 'tools', 'extensions', 'workspace', 'timeout', 'tier', 'tiers'];
 const ROUTING_KEYS = ['hook', 'generic_agents'];
 
 const agentSchema = z.object({
   description: z.string().min(1, 'needs a description').optional(),
   skills: z.array(z.string().min(1)).default([]),
   tools: z.array(z.string().min(1)).min(1, 'needs at least one tool'),
-  timeout: z.number().positive(),
+  timeout: z.number().positive().optional(),
   tier: z.string().min(1).optional(),
 });
 
@@ -282,9 +328,6 @@ export type StarterAgents = (host: string) => StarterTools | undefined;
 /** For callers with no kernel: fills the built-in agents with a tool list that only passes validation. */
 export const PLACEHOLDER_STARTER_AGENTS: StarterAgents = () => ({ general: ['read'], fallback: ['read'] });
 
-/** Seconds of a built-in `general` or `fallback` agent. */
-export const BUILT_IN_TIMEOUT = 1200;
-
 export interface LoadOptions {
   /** Fills each missing `general` and `fallback` agent; none given means they are required entries. */
   starterAgents?: StarterAgents;
@@ -301,6 +344,19 @@ export function loadCatalog(projectRoot: string, options: LoadOptions = {}): Age
   return build(() => readGlobalText(global), projectText, { ...options, agentFile, globalFile: global });
 }
 
+/** The lenient rules of guided setup: what init repairs must still load. */
+const LENIENT = { allowMissingStarter: true, allowUnusedLimits: true, allowLegacyEndpoints: true } as const;
+
+/**
+ * The global file's options for one child host, read from the global file alone: no agent file is loaded, so a
+ * project file that does not load cannot fail it. The read of each child run's start; it throws the load error
+ * of the global file.
+ */
+export function loadGlobalChildHostOptions(host: string, env: NodeJS.ProcessEnv = process.env): ChildHostOptions {
+  const global = globalFile(env);
+  return buildCatalog(readGlobalText(global), null, { agentFile: global, globalFile: global, ...LENIENT }).childHostOptions[host] ?? {};
+}
+
 /**
  * The child host options for one child host, read with the lenient rules of guided setup: a
  * missing medium tier, general or fallback is no error, and a project that is switched off still
@@ -311,7 +367,7 @@ export function loadChildHostOptions(projectRoot: string, host: string): ChildHo
   const global = globalFile();
   const projectText = isSameFile(agentFile, global) ? null : readTextOrNull(agentFile);
   const globalText = readGlobalText(global);
-  const options = { agentFile, globalFile: global, allowMissingStarter: true, allowUnusedLimits: true, allowLegacyEndpoints: true };
+  const options = { agentFile, globalFile: global, ...LENIENT };
   try {
     return buildCatalog(globalText, projectText, options).childHostOptions[host] ?? {};
   } catch (err) {
@@ -389,6 +445,7 @@ export function parseCatalog(text: string, agentFile: string, options: ParseOpti
 /** What one file holds, before the two are merged. A null tier or limit removes the inherited one. */
 interface Layer {
   enabled: boolean;
+  requireAgent: boolean;
   tiers: Map<string, ModelTier | null>;
   limits: Map<string, number | null>;
   /** The old `endpoints:` map: endpoint to its limit, null when it is not a number. */
@@ -448,6 +505,10 @@ function build(readGlobal: () => string | null, projectText: string | null, opti
     }
   });
 
+  if (project?.requireAgent === true && options.allowMissingStarter !== true && !Object.keys(project.agents).some((name) => name !== GENERAL_AGENT && name !== FALLBACK_AGENT)) {
+    throw new LoadError(`require_agent is true, but this project defines no named agent beyond ${GENERAL_AGENT} and ${FALLBACK_AGENT}; add a named agent or remove require_agent in ${agentFile}`);
+  }
+
   const legacyEndpoints = legacyLimits(global, globalPath, project, agentFile, tiers, entries);
   if (legacyEndpoints.length > 0 && options.allowLegacyEndpoints !== true) throw legacyEndpointsError(legacyEndpoints, globalPath);
 
@@ -481,6 +542,7 @@ function build(readGlobal: () => string | null, projectText: string | null, opti
     entries,
     tiers,
     routing: { hook: routing.hook ?? true, ...(routing.genericAgents !== undefined ? { genericAgents: routing.genericAgents } : {}) },
+    requireAgent: project?.requireAgent === true,
     limits,
     legacyEndpoints,
     childHostOptions: global?.childHostOptions ?? {},
@@ -544,7 +606,7 @@ function fillBuiltInAgents(entries: Map<string, AgentEntry>, host: string, start
     throw new LoadError(`the child driver of the host "${host}" offers no starter tools, so the built-in ${missing.join(' and ')} agent cannot be filled`);
   }
   for (const name of missing) {
-    entries.set(name, { name, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, timeout: BUILT_IN_TIMEOUT, overrides: new Map() });
+    entries.set(name, { name, starter: true, skills: [], tools: name === GENERAL_AGENT ? tools.general : tools.fallback, extensions: [], overrides: new Map() });
   }
 }
 
@@ -572,6 +634,7 @@ function parseLayer(text: string, file: string, kind: 'global' | 'project', opti
     throw new LoadError(`the project file holds a "hosts" key, but child host options are allowed in the global file only (a repo must not load code into your children): ${file}`);
   }
   if (doc.enabled !== undefined && typeof doc.enabled !== 'boolean') throw new LoadError('enabled must be true or false');
+  if ('require_agent' in doc && typeof doc.require_agent !== 'boolean') throw new LoadError('require_agent must be true or false');
   const agentsMap = doc.agents ?? {};
   if (!isRecord(agentsMap)) throw malformed('expected an "agents" map');
   const skillsMap = doc.skills ?? {};
@@ -630,6 +693,7 @@ function parseLayer(text: string, file: string, kind: 'global' | 'project', opti
 
   return {
     enabled: doc.enabled !== false,
+    requireAgent: doc.require_agent === true,
     tiers,
     limits,
     legacyEndpoints,
@@ -669,6 +733,26 @@ function agentLabel(name: string): string {
   return name === GENERAL_AGENT || name === FALLBACK_AGENT ? name : `agent "${name}"`;
 }
 
+/** The `extensions` of one agent: a list of non-empty strings without a repeat; whether each names an extension is the child driver's check. */
+function validateExtensionNames(label: string, raw: unknown): string[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new LoadError(`${label}: extensions must be a list of extension names`);
+  const names: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || item === '') throw new LoadError(`${label}: extensions must hold only non-empty extension names`);
+    if (names.includes(item)) throw new LoadError(`${label}: extensions names "${item}" twice`);
+    names.push(item);
+  }
+  return names;
+}
+
+/** The `workspace` of one agent: shared or worktree, or absent. */
+function validateWorkspace(label: string, raw: unknown): Workspace | undefined {
+  if (raw === undefined) return undefined;
+  if (!isWorkspace(raw)) throw new LoadError(`${label}: workspace must be shared or worktree`);
+  return raw;
+}
+
 function validateAgent(
   name: string,
   raw: unknown,
@@ -692,12 +776,12 @@ function validateAgent(
   if (!reserved && (raw.description === undefined || raw.description === null || raw.description === '')) {
     throw new LoadError(`${label}: description is required`);
   }
-  if (raw.timeout === undefined || raw.timeout === null) {
-    throw new LoadError(`${label}: timeout is required (seconds)`);
-  }
-  if (typeof raw.timeout !== 'number' || !(raw.timeout > 0)) {
+  if (raw.timeout !== undefined && (typeof raw.timeout !== 'number' || !(raw.timeout > 0))) {
     throw new LoadError(`${label}: timeout must be a positive number of seconds`);
   }
+
+  const extensions = validateExtensionNames(label, raw.extensions);
+  const workspace = validateWorkspace(label, raw.workspace);
 
   const parsed = agentSchema.safeParse(raw);
   if (!parsed.success) {
@@ -742,7 +826,9 @@ function validateAgent(
     ...(def.description !== undefined ? { description: def.description } : {}),
     skills,
     tools: def.tools,
-    timeout: def.timeout,
+    extensions,
+    ...(workspace !== undefined ? { workspace } : {}),
+    ...(def.timeout !== undefined ? { timeout: def.timeout } : {}),
     ...(def.tier !== undefined ? { tier: def.tier } : {}),
     overrides,
   };
@@ -781,6 +867,11 @@ function validateRouting(raw: unknown): Partial<RoutingSettings> {
   return { ...(raw.hook !== undefined ? { hook: raw.hook } : {}), ...(list !== undefined ? { genericAgents: list as string[] } : {}) };
 }
 
+/** The identity name of a definition: its entry name, or its name for a task record written before the entry name was kept. */
+export function entryNameOf(agent: Pick<AgentDefinition, 'name' | 'entryName'>): string {
+  return agent.entryName ?? agent.name;
+}
+
 /** Resolve one agent entry at a tier: the one named, else its own, else the default. */
 export function resolveAgent(catalog: AgentCatalog, name: string | undefined, options: ResolveOptions = {}): AgentDefinition {
   const entryName = name ?? GENERAL_AGENT;
@@ -799,13 +890,16 @@ export function resolveAgent(catalog: AgentCatalog, name: string | undefined, op
 
   return {
     name: options.tier !== undefined ? `${entryName}:${options.tier}` : entryName,
+    entryName,
     ...(entry.description !== undefined ? { description: entry.description } : {}),
     host: resolved.host,
     model: resolved.model,
     thinking: resolved.thinking,
     skills: entry.skills,
     tools: entry.tools,
-    timeout: entry.timeout,
+    extensions: entry.extensions,
+    ...(entry.workspace !== undefined ? { workspace: entry.workspace } : {}),
+    ...(entry.timeout !== undefined ? { timeout: entry.timeout } : {}),
     parallel: catalog.limits.get(resolved.model) ?? null,
   };
 }
@@ -820,6 +914,24 @@ const lookup = (projectRoot: string): AgentCatalog => loadCatalog(projectRoot, {
 
 export function listAgentNames(projectRoot: string): string[] {
   return [...lookup(projectRoot).entries.keys()];
+}
+
+/**
+ * The agents a parent can name, for the description of its delegate tool: every entry of the loaded catalog
+ * except `general` and `fallback`, in the order the project file holds them. The global file cannot define
+ * agents, so these are the project file's. A load error is raised as it is.
+ */
+export function describedAgents(projectRoot: string): ListedAgent[] {
+  const out: ListedAgent[] = [];
+  for (const entry of lookup(projectRoot).entries.values()) {
+    if (entry.name === GENERAL_AGENT || entry.name === FALLBACK_AGENT) continue;
+    out.push({
+      name: entry.name,
+      description: entry.description ?? '',
+      ...(entry.workspace !== undefined ? { workspace: entry.workspace } : {}),
+    });
+  }
+  return out;
 }
 
 /** Every configured model tier name, routable or not. */
@@ -848,12 +960,17 @@ export function getRouting(projectRoot: string): RoutingSettings {
   return lookup(projectRoot).routing;
 }
 
+/** Whether the project file sets `require_agent: true`. Throws as the other lookups do. */
+export function requiresAgent(projectRoot: string): boolean {
+  return lookup(projectRoot).requireAgent;
+}
+
 export interface StarterSpec {
   host: string;
   model: string;
   thinking: ThinkingLevel;
   /** Seconds, for both entries. */
-  timeout: number;
+  timeout?: number;
   generalTools: string[];
   fallbackTools: string[];
 }
@@ -900,8 +1017,8 @@ export function addStarterEntries(projectRoot: string, spec: StarterSpec): Start
   if (!hasDefault) spliceTiers(splicer, { [DEFAULT_TIER]: { host: spec.host, model: spec.model, thinking: spec.thinking } });
   if (!hasGeneral || !hasFallback) {
     const agents: Record<string, StarterAgent> = {};
-    if (!hasGeneral) agents[GENERAL_AGENT] = { tools: spec.generalTools, timeout: spec.timeout };
-    if (!hasFallback) agents[FALLBACK_AGENT] = { tools: spec.fallbackTools, timeout: spec.timeout };
+    if (!hasGeneral) agents[GENERAL_AGENT] = { tools: spec.generalTools, ...(spec.timeout !== undefined ? { timeout: spec.timeout } : {}) };
+    if (!hasFallback) agents[FALLBACK_AGENT] = { tools: spec.fallbackTools, ...(spec.timeout !== undefined ? { timeout: spec.timeout } : {}) };
     spliceAgents(splicer, agents);
   }
   const next = splicer.result();
@@ -1030,7 +1147,7 @@ export function spliceTiers(s: Splicer, tiers: Record<string, ModelTier | null>)
 export interface StarterAgent {
   tools: string[];
   /** Seconds. */
-  timeout: number;
+  timeout?: number;
 }
 
 /** Plan new agent entries (no skills, no description) into agents, creating it when missing. */
@@ -1040,7 +1157,7 @@ export function spliceAgents(s: Splicer, agents: Record<string, StarterAgent>): 
   const agentsAt = s.mapAt(['agents']);
   const indent = agentsAt?.indent ?? '  ';
   const body = Object.entries(agents)
-    .map(([name, a]) => `${indent}${yamlKey(name)}:\n${indent}  tools: ${flowYaml(a.tools)}\n${indent}  timeout: ${a.timeout}\n`)
+    .map(([name, a]) => `${indent}${yamlKey(name)}:\n${indent}  tools: ${flowYaml(a.tools)}\n${a.timeout !== undefined ? `${indent}  timeout: ${a.timeout}\n` : ''}`)
     .join('');
   if (agentsAt !== undefined) s.insert(agentsAt.end, body);
   else if (s.doc.has('agents')) throw new LoadError('agent file: agents must be a map for init to add entries to it');

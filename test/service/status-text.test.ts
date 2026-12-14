@@ -1,7 +1,89 @@
 import { describe, expect, it } from 'vitest';
-import { completionNotice, describeContinueReply, describeTaskReply, formatElapsed, formatResult, statusFacts, stopNotice } from '../../src/service/status-text.js';
+import { badTaskIdAt, completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatResult, formatStatusLine, invalidTaskIdText, listingStatus, sessionTasksText, statusFacts, stopNotice, uniqueIds, unknownTaskIdText } from '../../src/service/status-text.js';
 
 describe('status text', () => {
+  it('prints an attach invocation as environment assignments before the command, quoted for a shell', () => {
+    expect(formatAttachInvocation({ command: ['pi', '--session-id', 'sz-abcdef'], env: { PI_OFFLINE: '1', SUBZERO_AGENT_NAME: 'critic' } }))
+      .toBe('PI_OFFLINE=1 SUBZERO_AGENT_NAME=critic pi --session-id sz-abcdef');
+    // An agent name is free text from the project file: it must not break out of the printed command.
+    expect(formatAttachInvocation({ command: ['pi'], env: { SUBZERO_AGENT_NAME: "it's; rm -rf ~" } }))
+      .toBe("SUBZERO_AGENT_NAME='it'\\''s; rm -rf ~' pi");
+    expect(formatAttachInvocation({ command: ['pi', 'a b'], env: {} })).toBe("pi 'a b'");
+  });
+
+  it('AE3: a result of a worktree task names its branch, commit, start commit and path, and says when the root had changes the child did not see', () => {
+    const base = { taskId: 'sz-aaaaaa', agent: 'builder', status: 'completed' as const, summary: 'done' };
+    const facts = { kind: 'worktree' as const, path: '/p/.agents/subzero/worktrees/sz-aaaaaa', branch: 'subzero/sz-aaaaaa', startCommit: 'a1b2c3d' };
+    const text = formatResult({ ...base, workspace: { ...facts, commit: 'e4f5a6b', changed: true, dirtyRoot: true } });
+    expect(text).toContain('workspace: worktree /p/.agents/subzero/worktrees/sz-aaaaaa · branch subzero/sz-aaaaaa · commit e4f5a6b · start a1b2c3d · changed');
+    expect(text).toContain('note: the project root had uncommitted changes that the child did not see');
+    expect(text.indexOf('workspace:')).toBeLessThan(text.indexOf('summary:'));
+    // A failed or cancelled run still names the branch, so partial work is not read as nothing.
+    expect(formatResult({ ...base, status: 'failed', workspace: { ...facts, commit: 'e4f5a6b', changed: true } })).toContain('commit e4f5a6b');
+  });
+
+  it('AE6: a result that removed the worktree says nothing changed, and a note about a failed commit is printed', () => {
+    const base = { taskId: 'sz-aaaaaa', agent: 'builder', status: 'completed' as const, summary: 'done' };
+    const facts = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-aaaaaa', startCommit: 'a1b2c3d' };
+    expect(formatResult({ ...base, workspace: { ...facts, changed: false, removed: true } })).toContain('workspace: nothing changed, so the worktree and its branch were removed');
+    const noted = formatResult({ ...base, workspace: { ...facts, changed: true, note: 'could not commit the changes of the worktree: locked' } });
+    expect(noted).toContain('note: could not commit the changes of the worktree: locked');
+    expect(noted).not.toMatch(/ · commit /);
+  });
+
+  it('R12: describes where a worktree is while its directory exists, and what became of it after', () => {
+    const worktree = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-aaaaaa', startCommit: 'a1' };
+    expect(describeWorkspace(worktree, true)).toBe('worktree /wt (task branch subzero/sz-aaaaaa)');
+    expect(describeWorkspace(worktree, false)).toMatch(/directory is missing \(\/wt\); check branch subzero\/sz-aaaaaa for committed work/);
+    expect(describeWorkspace({ kind: 'worktree', removed: true }, false)).toMatch(/removed/);
+    expect(describeWorkspace({ kind: 'worktree', discarded: true }, false)).toBe('worktree discarded');
+    expect(describeWorkspace({ kind: 'worktree' }, false)).toBeUndefined();
+    expect(describeWorkspace({ kind: 'shared' }, true)).toBeUndefined();
+    expect(describeWorkspace(undefined, false)).toBeUndefined();
+  });
+
+  it('R10: a result and a listing name the base ref next to the start commit, and nothing changes without a base', () => {
+    const base = { taskId: 'sz-bbbbbb', agent: 'builder', status: 'completed' as const, summary: 'done' };
+    const facts = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-bbbbbb', startCommit: 'a1b2c3d', commit: 'e4f5a6b', changed: true };
+    expect(formatResult({ ...base, workspace: { ...facts, base: 'subzero/sz-aaaaaa' } })).toContain(
+      'workspace: worktree /wt · branch subzero/sz-bbbbbb · commit e4f5a6b · start a1b2c3d (base subzero/sz-aaaaaa) · changed',
+    );
+    expect(formatResult({ ...base, workspace: facts })).toContain('· start a1b2c3d · changed');
+    const record = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-bbbbbb', startCommit: 'a1', base: { ref: 'feature/x', commit: 'abc' } };
+    expect(describeWorkspace(record, true)).toBe('worktree /wt (task branch subzero/sz-bbbbbb, base feature/x)');
+    expect(describeWorkspace(record, false)).toBe('worktree directory is missing (/wt); check branch subzero/sz-bbbbbb for committed work');
+    expect(describeWorkspace({ ...record, removed: true }, false)).toBe('worktree removed (nothing changed)');
+  });
+
+  it('R12 and R17: a listing row and an abandoned task show the worktree, and a discard reply lists its steps or its refusal', () => {
+    const row = { taskId: 'sz-aaaaaa', agent: 'builder', status: 'abandoned' as const, createdAt: 'x', enqueuedAt: 'x', updatedAt: 'x', workspace: 'worktree /wt on subzero/sz-aaaaaa' };
+    expect(listingStatus(row)).toBe('abandoned · worktree /wt on subzero/sz-aaaaaa');
+    expect(listingStatus({ ...row, workspace: undefined })).toBe('abandoned');
+    expect(describeTaskReply({ kind: 'abandoned', taskId: 'sz-aaaaaa', workspace: 'worktree /wt on subzero/sz-aaaaaa' }, undefined, { collect: 'c', cancel: 'x' })).toMatch(
+      /abandoned: its owner process died, so it has no result; worktree \/wt on subzero\/sz-aaaaaa/,
+    );
+    expect(describeDiscardReply({ kind: 'discarded', taskId: 'sz-aaaaaa', steps: ['removed the worktree', 'deleted the branch subzero/sz-aaaaaa'] })).toBe(
+      'task: sz-aaaaaa · discarded: removed the worktree; deleted the branch subzero/sz-aaaaaa',
+    );
+    expect(describeDiscardReply({ kind: 'refused', taskId: 'sz-aaaaaa', reason: 'pass force' })).toBe('task: sz-aaaaaa · not discarded: pass force');
+  });
+
+  it('R16: the completion notice of a worktree task names its branch, commit and path, and says nothing of a removed one', () => {
+    const facts = { kind: 'worktree' as const, path: '/wt', branch: 'subzero/sz-aaaaaa', startCommit: 'a1', commit: 'e4f5' };
+    expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await', undefined, undefined, facts)).toContain('Its work is on branch subzero/sz-aaaaaa at commit e4f5, in /wt.');
+    expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await', undefined, undefined, { ...facts, removed: true })).not.toContain('Its work is on');
+    expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await')).not.toContain('Its work is on');
+    for (const note of ['the worktree is on a detached HEAD, not subzero/sz-aaaaaa, so nothing was committed', 'the worktree directory is missing (/wt), so nothing was committed', 'could not commit the changes of the worktree']) {
+      const notice = completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await', undefined, undefined, { ...facts, commit: undefined, note });
+      expect(notice).toContain(note);
+      expect(notice).not.toContain('Its work is on branch');
+    }
+  });
+
+  it('prints no workspace line for a shared task', () => {
+    expect(formatResult({ taskId: 'sz-aaaaaa', agent: 'helper', status: 'completed', summary: 'done' })).not.toContain('workspace:');
+  });
+
   it('formats elapsed time', () => {
     expect(formatElapsed(65_000)).toBe('1m05s');
   });
@@ -68,13 +150,65 @@ describe('status text', () => {
     );
   });
 
-  it('counts the time waited from the enqueue time of the latest turn', () => {
-    expect(statusFacts({ createdAt: '2026-01-01T00:00:00.000Z', enqueuedAt: '2026-01-01T01:00:00.000Z' })).toMatchObject({ state: 'queued', enqueuedAt: '2026-01-01T01:00:00.000Z' });
-    expect(statusFacts({ createdAt: '2026-01-01T00:00:00.000Z' })).toMatchObject({ enqueuedAt: '2026-01-01T00:00:00.000Z' });
+  it('covers AE3: words a queued task by its model and place, and the text does not change while it waits', () => {
+    const start = Date.parse('2026-01-01T00:00:00.000Z');
+    const here = formatStatusLine({ state: 'queued', model: 'local/qwen', place: 2 }, start);
+    expect(here).toBe("queued, not launched yet: no child is running; it starts when model local/qwen has room (place 2 in this session's queue)");
+    expect(formatStatusLine({ state: 'queued', model: 'local/qwen', place: 2 }, start + 60_000)).toBe(here);
+    expect(here).not.toMatch(/waiting|\d+s\b/);
+  });
+
+  it('words a task queued in another process by its model and that queue, with no place and no time', () => {
+    const line = formatStatusLine({ state: 'queued', model: 'local/qwen' }, Date.parse('2026-01-01T00:00:00.000Z'));
+    expect(line).toBe("queued, not launched yet: no child is running; it starts when model local/qwen has room (in another session's queue)");
+    expect(line).not.toMatch(/place \d|waiting|\d+s\b/);
+  });
+
+  it('covers AE3: a running task keeps its elapsed time from launch', () => {
+    const line = formatStatusLine({ state: 'running', startedAt: '2026-01-01T00:00:00.000Z' }, Date.parse('2026-01-01T00:01:00.000Z'));
+    expect(line).toBe('running, started 2026-01-01T00:00:00.000Z (1m00s ago)');
+  });
+
+  it('reads a task with no start time as queued, and carries no enqueue time', () => {
+    const record = { createdAt: '2026-01-01T00:00:00.000Z', enqueuedAt: '2026-01-01T01:00:00.000Z', model: 'local/qwen', queuePlace: 1 };
+    expect(statusFacts(record)).toEqual({ state: 'queued', model: 'local/qwen', place: 1 });
   });
 
   it('names turn 2 in a completion notice and lists no turn for turn 1', () => {
     expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await', 2)).toMatch(/^task sz-aaaaaa turn 2 completed/);
     expect(completionNotice('sz-aaaaaa', 'completed', [], 'subzero_await')).toMatch(/^task sz-aaaaaa completed/);
+  });
+
+  describe('task id errors', () => {
+    it('AE6: names the position of the first bad value and never repeats it', () => {
+      const garbage = 'Status: timeout while waiting for the child. '.repeat(6);
+      expect(badTaskIdAt('tasks', [garbage])).toBe('tasks[0]');
+      const text = invalidTaskIdText('tasks[0]', ['sz-aaaaaa']);
+      expect(text).not.toContain('Status');
+      expect(text).toContain('invalid task id at tasks[0]; a task id is "sz-" followed by six letters or digits, such as sz-abc234');
+    });
+
+    it('finds a bad id behind a good one, treats a non-string as bad, and passes an empty list', () => {
+      expect(badTaskIdAt('tasks', ['sz-aaaaaa', 'nope'])).toBe('tasks[1]');
+      expect(badTaskIdAt('tasks', [42])).toBe('tasks[0]');
+      expect(badTaskIdAt('tasks', [null])).toBe('tasks[0]');
+      expect(badTaskIdAt('tasks', ['sz-aaaaaa', 'sz-bbbbbb'])).toBeUndefined();
+      expect(badTaskIdAt('tasks', [])).toBeUndefined();
+    });
+
+    it('counts a repeated id once, keeping the first-seen order', () => {
+      expect(uniqueIds(['sz-aaaaaa', 'sz-bbbbbb', 'sz-aaaaaa'])).toEqual(['sz-aaaaaa', 'sz-bbbbbb']);
+    });
+
+    it('lists at most 20 session ids and counts the rest, or says the session has none, or adds no line', () => {
+      const ids = Array.from({ length: 25 }, (_, i) => `sz-a${String(i).padStart(5, '0')}`);
+      const long = sessionTasksText(ids);
+      expect(long).toBe(`this session's tasks, newest first: ${ids.slice(0, 20).join(', ')}, and 5 more`);
+      expect(sessionTasksText(ids.slice(0, 3))).toBe(`this session's tasks, newest first: ${ids.slice(0, 3).join(', ')}`);
+      expect(sessionTasksText([])).toBe('this session has no tasks');
+      expect(invalidTaskIdText('task')).not.toContain('\n');
+      expect(unknownTaskIdText('tasks[0]')).toBe('unknown task id at tasks[0]; no task has that id');
+      expect(unknownTaskIdText('tasks[0]', ['sz-aaaaaa'])).toBe("unknown task id at tasks[0]; no task has that id\nthis session's tasks, newest first: sz-aaaaaa");
+    });
   });
 });

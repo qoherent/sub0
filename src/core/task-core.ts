@@ -6,13 +6,14 @@
 // no child driver: its caller hands it the port of the host of the agent
 // definition, and TaskCore hands the port the project root, the sessions folder
 // and the driver-files folder of the task on each start.
-import type { AgentDefinition } from '../config/agent-config.js';
+import type { AgentDefinition, Workspace } from '../config/agent-config.js';
 import type { StopReason, TaskRecordWriter, TurnFile } from '../store/task-store.js';
 import { newTaskId } from './ids.js';
 import {
   ENDED_STATES,
   SessionMissingError,
-  type ChildHostOptions,
+  type CapturedWorkspace,
+  type ChildHostOptionsSource,
   type ChildOutcome,
   type ChildPort,
   type ChildRun,
@@ -20,8 +21,14 @@ import {
   type ChildRunState,
   type DeliveryOutcome,
   type DomainEvent,
+  type PreparedWorkspace,
   type Result,
   type SteerAnswer,
+  type TaskMeta,
+  type WorkspaceFacts,
+  type WorkspacePort,
+  type WorkspaceBase,
+  type WorkspaceRecord,
   unavailableUsage,
 } from './types.js';
 
@@ -30,16 +37,24 @@ export interface TaskRequest {
   brief: string;
   /** The child port of the host of the agent definition. */
   port: ChildPort;
-  /** The global file's options for the child host of the agent definition, handed to the child port on start. */
-  childHostOptions?: ChildHostOptions;
+  /** Asked at each run start for the global file's options for the child host of the agent definition, which go to the child port. */
+  childHostOptionsSource?: ChildHostOptionsSource;
   parentSessionId?: string;
   /** The model tier the task was delegated at; kept in the task record. */
   tier?: string;
+  /** Where the child works; absent means shared. Kept in the task record. */
+  workspace?: Workspace;
+  /** Where a worktree task starts: the ref to show and the commit it resolved to; kept in the task record for every turn. */
+  base?: WorkspaceBase;
+  /** Caller metadata; kept in the task record and never given to the child port. */
+  meta?: TaskMeta;
 }
 
 export interface TaskCoreOptions {
   projectRoot: string;
   store: TaskRecordWriter;
+  /** The workspace port of this process, which a worktree task needs before each child run. */
+  workspace?: WorkspacePort;
   warn?: (message: string) => void;
   /**
    * Called for a turn that TaskCore opens on its own, for follow-up messages a run left unread or
@@ -99,6 +114,8 @@ export class Turn {
   private readonly unanswered = new Set<{ message: string }>();
   /** Steering messages are sent one at a time, so a late message never overtakes a held one. */
   private chain: Promise<unknown> = Promise.resolve();
+  /** What the workspace port made ready for this turn's child run, once it has. */
+  private prepared: PreparedWorkspace | undefined;
 
   constructor(
     private readonly task: Task,
@@ -180,7 +197,7 @@ export class Turn {
     }
     this.setState('Starting');
     try {
-      this.run = this.startRun();
+      this.run = this.task.workspaceRecord.kind === 'worktree' ? this.startInWorkspace() : this.startRun();
     } catch (err) {
       this.finish(this.failedResult(`could not start the child run: ${(err as Error).message}`));
       return;
@@ -191,8 +208,74 @@ export class Turn {
     );
   }
 
-  private startRun(): ChildRun {
-    const request = this.task.requestFor();
+  /**
+   * Start the child run of a worktree task: ask the workspace port to prepare the worktree, then start the child
+   * port in its working directory. A cancel that arrives while the port prepares aborts the preparation, and the
+   * continuation never starts a child for a turn that already has a result.
+   */
+  private startInWorkspace(): ChildRun {
+    const controller = new AbortController();
+    let inner: ChildRun | null = null;
+    const cancelled = (message?: string): ChildOutcome => ({ lastAssistantText: null, status: 'cancelled', usage: unavailableUsage('the run was cancelled before it started'), ...(message !== undefined ? { message } : {}) });
+    const failure = (message: string): ChildOutcome => ({
+      lastAssistantText: null,
+      status: 'failed',
+      failureKind: 'error',
+      message,
+      usage: unavailableUsage('no child run started'),
+    });
+    const outcome = (async (): Promise<ChildOutcome> => {
+      const port = this.task.core.workspace;
+      if (port === undefined) return failure('this process has no workspace support');
+      const record = this.task.workspaceRecord;
+      const startCommit = record.removed === true || record.discarded === true ? undefined : record.startCommit;
+      let prepared: PreparedWorkspace;
+      try {
+        prepared = await port.prepare(this.task.taskId, {
+          ...(startCommit !== undefined ? { startCommit } : {}),
+          ...(record.base !== undefined ? { base: record.base.commit } : {}),
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (controller.signal.aborted) {
+          const cleanupFailure = err instanceof Error && 'cleanupFailure' in err && typeof err.cleanupFailure === 'string';
+          return cancelled(cleanupFailure ? err.message : undefined);
+        }
+        return failure((err as Error).message);
+      }
+      this.prepared = prepared;
+      // A turn that reuses the worktree finds its record already right, so it writes nothing.
+      const kept = this.task.workspaceRecord;
+      if (kept.path !== prepared.path || kept.branch !== prepared.branch || kept.startCommit !== prepared.startCommit || kept.removed === true || kept.discarded === true) {
+        this.task.recordWorkspace({
+          kind: 'worktree',
+          path: prepared.path,
+          branch: prepared.branch,
+          startCommit: prepared.startCommit,
+          ...(kept.base !== undefined ? { base: kept.base } : {}),
+        });
+      }
+      if (this.finalResult !== undefined || controller.signal.aborted) return cancelled();
+      try {
+        inner = this.startRun(prepared.workingDirectory);
+      } catch (err) {
+        return { ...failure(`could not start the child run: ${(err as Error).message}`), failureKind: 'crashed' };
+      }
+      return inner.outcome;
+    })();
+    const steers = this.task.port.steers === true;
+    return {
+      outcome,
+      cancel: () => {
+        controller.abort();
+        inner?.cancel();
+      },
+      ...(steers ? { steer: async (message: string): Promise<SteerAnswer> => (inner?.steer !== undefined ? inner.steer(message) : 'stopping') } : {}),
+    };
+  }
+
+  private startRun(workingDirectory?: string): ChildRun {
+    const request = this.task.requestFor(workingDirectory);
     const onEvent = (event: DomainEvent) => this.handleEvent(event);
     const { port } = this.task;
     if (this.prompt.kind === 'resume' && port.resume !== undefined) {
@@ -313,8 +396,39 @@ export class Turn {
     } finally {
       clearTimeout(drain);
     }
-    if (failed !== undefined) this.finish(failed);
-    else this.finish(this.buildResult(outcome!), outcome!.sessionFile, outcome!.unreadSteers);
+    const workspace = await this.captureWorkspace();
+    if (failed !== undefined) this.finish(failed, undefined, [], workspace);
+    else this.finish(this.buildResult(outcome!), outcome!.sessionFile, outcome!.unreadSteers, workspace);
+  }
+
+  /**
+   * Ask the workspace port to record what the ended child run left, and turn its answer into the facts of the
+   * result. Nothing is asked for a turn that never prepared a worktree or that a forced cancel already ended.
+   */
+  private async captureWorkspace(): Promise<WorkspaceFacts | undefined> {
+    const { prepared } = this;
+    const port = this.task.core.workspace;
+    if (prepared === undefined || port === undefined || this.finalResult !== undefined) return undefined;
+    let captured: CapturedWorkspace;
+    try {
+      captured = await port.capture(this.task.taskId, prepared.startCommit);
+    } catch (err) {
+      captured = { changed: true, removed: false, note: `could not capture the worktree: ${(err as Error).message}` };
+    }
+    const { base } = this.task.workspaceRecord;
+    if (captured.removed) this.task.recordWorkspace({ kind: 'worktree', removed: true, ...(base !== undefined ? { base } : {}) });
+    return {
+      kind: 'worktree',
+      path: prepared.path,
+      branch: prepared.branch,
+      startCommit: prepared.startCommit,
+      ...(base !== undefined ? { base: base.ref } : {}),
+      ...(captured.commit !== undefined ? { commit: captured.commit } : {}),
+      changed: captured.changed,
+      ...(prepared.dirtyRoot ? { dirtyRoot: true } : {}),
+      ...(captured.removed ? { removed: true } : {}),
+      ...(captured.note !== undefined ? { note: captured.note } : {}),
+    };
   }
 
   private baseResult(status: Result['status']): Result {
@@ -330,8 +444,8 @@ export class Turn {
     };
     if (outcome.status === 'failed') {
       result.failureKind = outcome.failureKind ?? 'error';
-      if (outcome.message !== undefined) result.message = outcome.message;
     }
+    if ((outcome.status === 'failed' || outcome.status === 'cancelled') && outcome.message !== undefined) result.message = outcome.message;
     if (this.startedMs !== null) result.durationMs = Date.now() - this.startedMs;
     return result;
   }
@@ -351,8 +465,9 @@ export class Turn {
    * left unread or held open the next turn only after the result is written, so the earlier turn
    * comes first in the record and no two runs of a task are live at once.
    */
-  private finish(result: Result, sessionFile?: string, unreadSteers: string[] = []): void {
+  private finish(base: Result, sessionFile?: string, unreadSteers: string[] = [], workspace?: WorkspaceFacts): void {
     if (this.finalResult !== undefined) return;
+    const result: Result = workspace !== undefined ? { ...base, workspace } : base;
     const waiting = [...unreadSteers, ...this.leftover, ...this.held];
     // A run that settles cleanly after a cancel was asked for opens no next turn: the cancel wins the race.
     const opens = (result.status === 'completed' || result.status === 'truncated') && !this.cancelRequested;
@@ -388,10 +503,6 @@ export class Task {
   /** True once any child of the task was sent its prompt, which means the task has a child session. */
   promptEver = false;
 
-  /** The child host options the next start hands the port; the service sets them before it releases a turn. */
-  setChildHostOptions(options: ChildHostOptions): void {
-    this.childHostOptions = options;
-  }
 
   constructor(
     readonly core: TaskCore,
@@ -400,11 +511,25 @@ export class Task {
     private readonly brief: string,
     readonly port: ChildPort,
     createdAt: string,
-    private childHostOptions: ChildHostOptions = {},
+    private readonly childHostOptionsSource?: ChildHostOptionsSource,
+    /** Where the task works, as its task record keeps it. */
+    public workspaceRecord: WorkspaceRecord = { kind: 'shared' },
+    /** The caller metadata of the task, as its task record keeps it. */
+    readonly meta?: TaskMeta,
   ) {
     this.taskId = taskId;
     this.agent = agent;
     this.createdAt = createdAt;
+  }
+
+  /** Keep the workspace of the task in memory and in its task record. */
+  recordWorkspace(update: WorkspaceRecord): void {
+    this.workspaceRecord = update;
+    try {
+      this.core.store.writeWorkspace(this.taskId, update);
+    } catch (err) {
+      this.core.warn(`could not record the workspace of ${this.taskId}: ${(err as Error).message}`);
+    }
   }
 
   /** The latest turn. */
@@ -457,15 +582,17 @@ export class Task {
   }
 
   /** What each start hands the port. The brief is part of it, but a resume prompts with its message. */
-  requestFor(): ChildRunRequest {
+  requestFor(workingDirectory?: string): ChildRunRequest {
+    const childHostOptions = this.childHostOptionsSource?.() ?? {};
     return {
       taskId: this.taskId,
       agent: this.agent,
       brief: this.brief,
       projectRoot: this.core.projectRoot,
+      ...(workingDirectory !== undefined ? { workingDirectory } : {}),
       sessionsFolder: this.core.store.sessionsFolder,
       driverFilesFolder: this.core.store.driverFilesFolder(this.taskId),
-      ...(Object.keys(this.childHostOptions).length > 0 ? { childHostOptions: this.childHostOptions } : {}),
+      ...(Object.keys(childHostOptions).length > 0 ? { childHostOptions } : {}),
     };
   }
 
@@ -575,12 +702,14 @@ export class Task {
 export class TaskCore {
   readonly projectRoot: string;
   readonly store: TaskRecordWriter;
+  readonly workspace: WorkspacePort | undefined;
   readonly warn: (message: string) => void;
   readonly onTurnOpened: TaskCoreOptions['onTurnOpened'];
 
   constructor(options: TaskCoreOptions) {
     this.projectRoot = options.projectRoot;
     this.store = options.store;
+    this.workspace = options.workspace;
     this.warn = options.warn ?? ((m) => process.stderr.write(`subzero: ${m}\n`));
     this.onTurnOpened = options.onTurnOpened;
   }
@@ -603,6 +732,7 @@ export class TaskCore {
 
     const agent = structuredClone(request.agent);
     const createdAt = new Date().toISOString();
+    const workspaceRecord: WorkspaceRecord = { kind: 'worktree', ...(request.base !== undefined ? { base: { ...request.base } } : {}) };
     this.store.createTaskRecord({
       taskId,
       agent,
@@ -610,6 +740,8 @@ export class TaskCore {
       ...(request.parentSessionId !== undefined ? { parentSessionId: request.parentSessionId } : {}),
       model: agent.model,
       ...(request.tier !== undefined ? { tier: request.tier } : {}),
+      ...(request.workspace === 'worktree' ? { workspace: workspaceRecord } : {}),
+      ...(request.meta !== undefined ? { meta: request.meta } : {}),
       createdAt,
     });
     try {
@@ -617,7 +749,17 @@ export class TaskCore {
     } catch (err) {
       this.warn(`could not record the brief of ${taskId}: ${(err as Error).message}`);
     }
-    const task = new Task(this, taskId, agent, request.brief, request.port, createdAt, request.childHostOptions);
+    const task = new Task(
+      this,
+      taskId,
+      agent,
+      request.brief,
+      request.port,
+      createdAt,
+      request.childHostOptionsSource,
+      request.workspace === 'worktree' ? workspaceRecord : { kind: 'shared' },
+      request.meta,
+    );
     task.turns.push(new Turn(task, 1, createdAt, { kind: 'brief' }));
     return task;
   }
@@ -627,10 +769,10 @@ export class TaskCore {
    * definition and its latest turn. A latest turn with no result counts as ended, because the
    * process that ran it is gone. Null when the record is missing or has no task file.
    */
-  load(taskId: string, port: ChildPort, childHostOptions?: ChildHostOptions): Task | null {
+  load(taskId: string, port: ChildPort, childHostOptionsSource?: ChildHostOptionsSource): Task | null {
     const record = this.store.readTask(taskId);
     if (record === null || record.task === null) return null;
-    const task = new Task(this, taskId, record.task.agent, record.task.brief, port, record.createdAt, childHostOptions);
+    const task = new Task(this, taskId, record.task.agent, record.task.brief, port, record.createdAt, childHostOptionsSource, record.task.workspace ?? { kind: 'shared' }, record.task.meta);
     task.promptEver = this.store.promptWasSent(taskId);
     const latest: TurnFile | undefined = record.turns.at(-1);
     task.turns.push(

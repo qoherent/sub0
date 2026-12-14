@@ -36,8 +36,12 @@ component Cli {
     the arguments, with no parent session id, wait
     for
     it
-    and print the result. When no agent name is given or the agent name is
-    general, the general agent runs. When the agent name is a name other than
+    and print the result. Unless the agent file holds a require-agent switch
+    that is true, when no agent name is given or the agent name is
+    general, the general agent runs. With that switch true, a run with no agent
+    name, or with a name that the agent file does not define, is refused with
+    the agent required error on stderr and a non-zero exit, and no task is made.
+    When the agent name is a name other than
     general that the
     agent entries of the merged configuration do not hold, a built-in agent
     included, runs the fallback agent and the printed result
@@ -48,10 +52,8 @@ component Cli {
     agent file fails to load, print the load error to stderr and exit non-zero
     the same way. On subzero init, take a model from the arguments and, from
     named
-    options, the option host, which names the child host, a timeout that
-    defaults
-    to 1200 seconds and a
-    thinking level
+    options, the option host, which names the child host, an optional timeout
+    and a thinking level
     that defaults to medium, where the option host may be left out when
     exactly one
     supported child host is registered, and ask the driver registry for the
@@ -67,7 +69,8 @@ component Cli {
     service resolved: the medium tier with that child host, that model and that
     thinking level, a general agent with the tool list for a general agent and
     a
-    fallback agent with the tool list that only reads, both with that timeout,
+    fallback agent with the tool list that only reads, both with that timeout
+    when one was given,
     and
     print which entries it added and
     which it found already there. Refuse with a message that says no child host
@@ -97,10 +100,13 @@ component Cli {
     driver registry for
     the attach command of the child driver of the child host of the
     agent definition of
-    the task, start it, and refuse with a message that names the child host
+    the task, start it with the environment assignments that the attach
+    command gives, and refuse with a message that names the child host
     when
     that
-    child driver offers none. On subzero show, export the child session of the
+    child driver offers none. In its non-interactive form, print those
+    assignments before the command. On subzero show, export the child
+    session of the
     task
     through the session export of the child driver of the child host of the
     task,
@@ -177,7 +183,8 @@ component Cli {
     it
     asks the driver registry for the attach command of the child driver of its
     child host
-    and builds it from the launch spec, and on a task with no recorded
+    and builds it from the launch spec, with the environment assignments that
+    it gives, and on a task with no recorded
     launch spec
     it is refused. When the child driver of its child host offers no
     attach command, it
@@ -188,7 +195,8 @@ component Cli {
 
     Subzero run with an unknown agent name runs the fallback agent, a built-in
     one when the agent file holds none. Subzero run with
-    no agent name runs the general agent. Subzero init with the child host pi,
+    no agent name runs the general agent, and with a require-agent switch that
+    is true in the agent file it is refused with the agent required error. Subzero init with the child host pi,
     in
     an
     agent file whose medium tier is on the child host claude, prints the error
@@ -204,9 +212,9 @@ component Cli {
     Subzero init in a project with no agent file creates the agent file with a
     medium tier on the one registered child host, the given model and the
     thinking level
-    medium, and a general agent and a read-only fallback agent, each with a
-    timeout
-    of 1200 seconds. Run again, it adds nothing, changes no line and says that
+    medium, and a general agent and a read-only fallback agent, each without a
+    timeout when none was given. Run again, it adds nothing, changes no line
+    and says that
     all
     three entries are already there. With a general agent already in the file,
     it
@@ -231,13 +239,15 @@ component Cli {
   }
 
   interface {
-    Offer six commands: *subzero init* with a model and the named options
+    Offer seven commands: *subzero init* with a model and the named options
     host, which names the child host,
     timeout and thinking, *subzero config*, *subzero run* with a brief and
     the named option agent,
     which may be left out,
     *subzero tasks*, *subzero attach* with a task id,
-    and *subzero show* with a task id.
+    *subzero show* with a task id,
+    and *subzero discard* with a task id and the option force, which
+    reaches any task.
 
     Offer the *config commands* subzero config models, show, check, preview
     and apply, each with the option host, for the init command of the

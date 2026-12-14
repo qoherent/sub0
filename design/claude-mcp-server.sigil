@@ -1,7 +1,7 @@
 @design/delegation-service.sigil from DelegationService import {
   delegation, brief text, queue place, queued task, status line, result text,
   reply budget, session cancel, completion notice, stop notice, collect tool,
-  continuation, notice sink, until signal,
+  continuation, notice sink, until signal, priority,
 }
 @design/kernel.sigil from Kernel import {
   parent adapter, supported child host, entry point, parent host,
@@ -17,7 +17,8 @@
       tier error, agent entry, general agent, agent file, off error,
   global file, enabled switch, merged configuration,
     parallel limit, SUBZERO_PROJECT_DIR,
-  fallback agent, tier text, unmatched tier text, agent alias,
+  fallback agent, tier text, unmatched tier text, agent alias, agent list,
+  agent list text,
 }
 @design/task-store.sigil from TaskStore import {
   parent session id, event log, task status,
@@ -80,9 +81,9 @@ component ClaudeMcpServer {
     Each reply about a task that has no result gives its status line and each
     reply about a settled task gives its result text, worded by
     DelegationService, so that a queued task of this process names the
-    model, the queue place and the time waited, a queued task of
+    model and the queue place, a queued task of
     another
-    process names the model and the time waited with no queue place,
+    process names the model with no queue place, neither gives a time waited,
     and
     a task whose child run has a start time gives that start time. An await
     reply may give a deferred line instead of a result text. ClaudeMcpServer
@@ -124,8 +125,11 @@ component ClaudeMcpServer {
     the delegate tool with each routable tier and the child host and model it
     runs,
     which
-    ends that flow. When the load fails, the description falls back to the
-    static text, and the tools are still listed.
+    ends that flow. After the tiers, add the agent list text of the agent list
+    of the project root, so the description names each agent the agent file
+    defines, whether or not any tier is routable. When the load fails, the
+    description falls back to the static text, and the tools are still
+    listed.
 
     In a non-interactive Claude Code session, every delegate call waits for the
     result even when it asks not to wait. A session whose mode cannot be
@@ -161,7 +165,9 @@ component ClaudeMcpServer {
     await tool as its collect tool, in the wake marker. Collecting the result
     removes its wake marker, so it cannot also wake Claude for an already
     collected result.
-    A cancelled child removes its wake marker without waking Claude.
+    A cancelled child without a cancellation message or workspace note removes
+    its wake marker without waking Claude. Otherwise the wake marker carries
+    the cancelled result so the warning can be seen.
 
     When a turn of a task of this server opens for held follow-up messages,
     with no call that waits for it, record a wake marker for that turn with
@@ -221,7 +227,9 @@ component ClaudeMcpServer {
 
     On a delegate call, map its tier text and its agent name through
     AgentConfig:
-    an agent alias names the general agent, an empty tier text keeps the
+    the agent alias delegate and the empty agent name name no agent, so that
+    the general agent runs a call that names none when the project does not
+    require an agent, an explicit general reaches the service as general, an empty tier text keeps the
     agent's
     own tier or the medium tier, and an unmatched tier text or a model tier
     that
@@ -230,9 +238,9 @@ component ClaudeMcpServer {
   }
 
   constraints {
-    The server must expose five tools, the delegate tool, the
-    *continue tool*, the *tasks tool*, the
-    await tool and the *cancel tool*, under
+    The server must expose six tools, the delegate tool, the
+    *continue tool*, the *tasks tool*, the await tool, the *cancel tool* and
+    the discard tool, under
     names of the form mcp__plugin_subzero_subzero__ followed by the tool, and
     only
     the delegate tool, which starts a delegation, and the await tool must be
@@ -310,6 +318,12 @@ component ClaudeMcpServer {
     the pass-back. A project whose agent file is missing and whose global file
     holds a medium tier delegates like any other.
 
+    When the agent file holds a require-agent switch that is true, a delegation
+    that names no agent, or names an agent that the agent file does not define,
+    must return the agent required error as a *tool error* that lists the
+    agents that the agent file defines, with no task made and with no
+    pass-back. The description of the delegate tool then does not say that a
+    call with no agent runs the general agent.
     An error of the driver registry for a child host with no registered
     child driver is
     returned like a tier error, and a tier error must be returned as a
@@ -342,8 +356,25 @@ component ClaudeMcpServer {
     session cancel
     for the current parent session id, and it must still end a task named by
     its
-    task id as cancelled. The result of a task that a session cancel ended must
-    be its stop notice, so that Claude is not set working again by it.
+    task id as cancelled. A task that a session cancel ended without a cleanup
+    failure gets its stop notice, so Claude is not set working again by it.
+    The cancel tool must also report any cancellation messages from a session
+    cancel with their task ids, so a cleanup failure is visible.
+
+    The cancel tool must reject an invalid supplied task id or unknown argument
+    before synchronizing the session or cancelling anything. Only an omitted
+    task id requests a session cancel. The delegate tool, tasks tool, await
+    tool, continue tool and discard tool must reject malformed supplied values
+    rather than silently treating them as omitted.
+
+    The await tool and the continue tool must also reject, before they wait,
+    send or mark anything, a task id of the wrong shape and a well-formed task
+    id that no task in the task record has, with a tool error that names the
+    argument and its position, such as tasks[0], never repeats the value, and,
+    when the conversation is known, lists the task ids of this session, newest
+    first. Repeated task ids of an await call count once. The tasks tool and the
+    cancel tool report a task id of the wrong shape in the same words and
+    otherwise behave as before.
 
     A session cancel run by the server must reach only the tasks of this
     server,
@@ -387,6 +418,11 @@ component ClaudeMcpServer {
   cases {
     In every case here the agent file also holds the medium tier and a
     general agent.
+
+    An await call with a task id of the wrong shape among its task ids returns a
+    tool error that names tasks[1] and not the value, and waits for none of the
+    tasks. An await call, and a continue call, with a well-formed task id that
+    no task has returns a tool error and lists the task ids of the session.
 
     A delegate call with wait false returns its task id at once, and await with
     a
@@ -432,6 +468,14 @@ component ClaudeMcpServer {
     next listing shows the new routable tier set, and with a broken agent file
     the tools are still listed with the static description.
 
+    A tool listing for an agent file that defines reviewer and builder, where
+    builder has the workspace worktree, shows a line for each in the delegate
+    description and marks builder. With only the starter entries the
+    description names no agent. An agent added to the agent file shows at the
+    next listing. With a require-agent switch that is true the description does
+    not say that a call with no agent runs the general agent, and a delegate
+    call with no agent returns the agent required error as a tool error with no
+    pass-back.
     A delegate call that waits for a final message of 20,000 characters
     returns it whole, and the tasks tool and the await tool return it whole.
 
@@ -503,6 +547,22 @@ component ClaudeMcpServer {
   }
 
   interface {
+    Let the delegate tool accept an optional workspace, shared or worktree,
+    which it passes to the delegation, and an optional base, a task id, git ref
+    or commit that the worktree of the task starts from, which it passes too.
+    Refuse a base that is not text, and a base with the shared workspace,
+    before any task starts. Return a refusal of a base by the service as an
+    error without the advice to pass back. Let the delegate tool and the continue
+    tool accept an optional priority, low, normal or high, which orders a
+    task that has to wait for a free slot of its model and stops no running
+    child. Refuse a priority that is none of the three with an error that
+    names them, before any task starts or any turn opens. The Claude Code
+    parent has no structured settle event, and the delegate tool takes no
+    task meta. Offer a *discard tool*,
+    mcp__plugin_subzero_subzero__discard, with a task id and an optional force,
+    which reaches only the tasks of the current parent session id and whose
+    description says that force loses the unmerged commits of the task branch.
+
     Let the *delegate tool*, mcp__plugin_subzero_subzero__delegate, accept a
     call with an optional agent name, an optional model tier written as medium
     or tier:medium, a brief text, optional files, an optional expected output
@@ -518,8 +578,9 @@ component ClaudeMcpServer {
     Describe the delegate tool with each routable tier and the child host and
     model
     it
-    runs,
-    read again from the agent file at each tool listing.
+    runs, and with the agent list text, read again from the agent file at
+    each tool listing. The agent property of the delegate tool says that the
+    agents it can name are listed in the description of the tool.
 
     Let the tasks tool list every task of the current parent session id, or
     return

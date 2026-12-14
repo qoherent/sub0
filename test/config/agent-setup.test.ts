@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { addStarterEntries, LoadError, loadCatalog, PLACEHOLDER_STARTER_AGENTS } from '../../src/config/agent-config.js';
+import { addStarterEntries, LoadError, loadCatalog, PLACEHOLDER_STARTER_AGENTS, type StarterSpec } from '../../src/config/agent-config.js';
 import {
   applyChanges,
   ChangeSetError,
@@ -1252,6 +1252,29 @@ describe('addStarterEntries on top of layered files', () => {
     expect(result.added).toEqual(['medium', 'general', 'fallback']);
     expect(read(root).startsWith(text.slice(0, text.indexOf('agents:')))).toBe(true);
     expect(loadCatalog(root).entries.has('fallback')).toBe(true);
+  });
+});
+
+describe('addStarterEntries under require_agent', () => {
+  const spec: StarterSpec = { host: 'pi', model: 'local/m', thinking: 'low', generalTools: ['read'], fallbackTools: ['read'] };
+
+  it('adds the missing starter entries to a file with a named agent and keeps the require_agent line in place', () => {
+    useGlobalConfig(GLOBAL_FULL);
+    const text = `require_agent: true\nagents:\n  builder:\n    description: b\n    tools: [read]\n`;
+    const root = makeProject(text);
+    const result = addStarterEntries(root, spec);
+    expect(result.added).toEqual(['medium', 'general', 'fallback']);
+    const after = read(root);
+    expect(after.startsWith('require_agent: true\nagents:\n  builder:')).toBe(true);
+    expect(loadCatalog(root, { starterAgents: PLACEHOLDER_STARTER_AGENTS }).requireAgent).toBe(true);
+  });
+
+  it('refuses a file with no named agent with the require_agent message and writes nothing', () => {
+    useGlobalConfig(GLOBAL_FULL);
+    const text = `require_agent: true\n`;
+    const root = makeProject(text);
+    expect(() => addStarterEntries(root, spec)).toThrow(/require_agent is true, but this project defines no named agent/);
+    expect(read(root)).toBe(text);
   });
 });
 

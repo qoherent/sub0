@@ -1,9 +1,9 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getAgent } from '../../src/config/agent-config.js';
-import { attachCommand, childRpcArgs, launchArgs, piExtensionsOf } from '../../src/pi/launch.js';
+import { IDENTITY_ENV, attachCommand, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf } from '../../src/pi/launch.js';
 import { makeProject, tempDir } from '../helpers.js';
 
 describe('piExtensionsOf (the pi section of the child host options)', () => {
@@ -107,5 +107,154 @@ describe('launch spec', () => {
     const command = ['pi', '--mode', 'rpc', '--offline', '--session-dir', '/s', '--session-id', 'sz-abcdef', '--session', '/x'];
     const attach = attachCommand({ command, cwd: '/p', envNames: [], version: '0.87.0', skillFolders: [], thinkingLevel: 'high' });
     expect(attach).toEqual(['pi', '--offline', '--session-dir', '/s', '--session-id', 'sz-abcdef']);
+  });
+});
+
+describe('piExtensionsOf with named extensions (the agent opts in by name)', () => {
+  const GLOBAL = '/home/u/.agents/subzero.yaml';
+
+  function fileIn(dir: string, relative: string): string {
+    const file = path.join(dir, relative);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, 'export default function () {}\n');
+    return file;
+  }
+
+  it('loads the always-on files first and then the names the agent lists, in its order', () => {
+    const dir = tempDir();
+    const always = fileIn(dir, 'always.ts');
+    const egg = fileIn(dir, 'egg.ts');
+    const web = fileIn(dir, 'web.ts');
+    const options = { extensions: [always], named_extensions: { 'egg-memory': egg, web } };
+    expect(piExtensionsOf(options, ['web', 'egg-memory'], GLOBAL)).toEqual({ files: [always, web, egg] });
+  });
+
+  it('loads the always-on files alone for an agent that lists no name', () => {
+    const dir = tempDir();
+    const always = fileIn(dir, 'always.ts');
+    const egg = fileIn(dir, 'egg.ts');
+    const options = { extensions: [always], named_extensions: { 'egg-memory': egg } };
+    expect(piExtensionsOf(options, [], GLOBAL)).toEqual({ files: [always] });
+    expect(piExtensionsOf(options)).toEqual({ files: [always] });
+  });
+
+  it('names the extension and the global file when a listed name is not defined', () => {
+    const options = { named_extensions: { other: fileIn(tempDir(), 'o.ts') } };
+    const { files, problem } = piExtensionsOf(options, ['egg-memory'], GLOBAL);
+    expect(files).toEqual([]);
+    expect(problem).toContain('egg-memory');
+    expect(problem).toContain(GLOBAL);
+    expect(piExtensionsOf(undefined, ['egg-memory'], GLOBAL).problem).toContain('egg-memory');
+  });
+
+  it('names the extension, its file and the global file when the file does not exist', () => {
+    const gone = path.join(tempDir(), 'gone.ts');
+    const { files, problem } = piExtensionsOf({ named_extensions: { 'egg-memory': gone } }, ['egg-memory'], GLOBAL);
+    expect(files).toEqual([]);
+    expect(problem).toContain('egg-memory');
+    expect(problem).toContain(gone);
+    expect(problem).toContain(GLOBAL);
+  });
+
+  it('says that extensions are named, not given as paths, for an item that looks like a path', () => {
+    for (const item of ['./tools/evil.ts', '/abs/evil.ts', '~/evil.ts', 'a/b']) {
+      const { problem } = piExtensionsOf({}, [item], GLOBAL);
+      expect(problem, item).toContain(item);
+      expect(problem, item).toMatch(/named, not given as paths/);
+    }
+    expect(piExtensionsOf({}, ['egg-memory'], GLOBAL).problem).not.toMatch(/named, not given as paths/);
+  });
+
+  it('loads a file once when a named entry repeats an always-on file, also through a symbolic link, or two names reach one file', () => {
+    const dir = tempDir();
+    const always = fileIn(dir, 'always.ts');
+    const link = path.join(dir, 'link.ts');
+    symlinkSync(always, link);
+    const other = fileIn(dir, 'other.ts');
+    const options = { extensions: [always], named_extensions: { same: always, 'via-link': link, one: other, two: other } };
+    expect(piExtensionsOf(options, ['same', 'via-link', 'one', 'two'], GLOBAL)).toEqual({ files: [always, other] });
+  });
+
+  it('does not check the file of a named entry that the agent does not list', () => {
+    const dir = tempDir();
+    const ok = fileIn(dir, 'ok.ts');
+    const options = { named_extensions: { listed: ok, unlisted: path.join(dir, 'gone.ts') } };
+    expect(piExtensionsOf(options, ['listed'], GLOBAL)).toEqual({ files: [ok] });
+    expect(piExtensionsOf(options, [], GLOBAL)).toEqual({ files: [] });
+  });
+
+  it('refuses a malformed map for every run, also one that lists no name', () => {
+    const dir = tempDir();
+    const ok = fileIn(dir, 'ok.ts');
+    const shapes: Record<string, unknown> = {
+      'a map that is a list': [ok],
+      'a key with capitals': { 'Egg Memory': ok },
+      'a key that is a path': { './x': ok },
+      'a value that is not a string': { egg: 5 },
+      'a relative path': { egg: 'ext/index.ts' },
+    };
+    for (const [name, named_extensions] of Object.entries(shapes)) {
+      const { files, problem } = piExtensionsOf({ named_extensions }, [], GLOBAL);
+      expect(files, name).toEqual([]);
+      expect(problem, name).toMatch(/named_extensions/);
+    }
+  });
+
+  it('still refuses an unknown key under hosts.pi and names both known keys', () => {
+    const { problem } = piExtensionsOf({ extension: [] }, [], GLOBAL);
+    expect(problem).toContain('"extension"');
+    expect(problem).toMatch(/extensions.*named_extensions|named_extensions.*extensions/);
+  });
+});
+
+describe('piEnvironment (the environment of every pi process of the driver)', () => {
+  const IDENTITY = { agentName: 'critic', taskId: 'sz-abc123', projectRoot: '/work/proj' };
+
+  it('names the three identity variables', () => {
+    expect([...IDENTITY_ENV]).toEqual(['SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT']);
+  });
+
+  it('adds the identity and the child variables to the inherited environment', () => {
+    const env = piEnvironment({ PATH: '/bin', HOME: '/h' }, { identity: IDENTITY });
+    expect(env).toEqual({
+      PATH: '/bin', HOME: '/h', PI_OFFLINE: '1', PI_TELEMETRY: '0',
+      SUBZERO_AGENT_NAME: 'critic', SUBZERO_TASK_ID: 'sz-abc123', SUBZERO_PROJECT_ROOT: '/work/proj',
+    });
+  });
+
+  it('replaces identity variables the parent already has', () => {
+    const env = piEnvironment({ SUBZERO_AGENT_NAME: 'builder', SUBZERO_TASK_ID: 'sz-old', SUBZERO_PROJECT_ROOT: '/other' }, { identity: IDENTITY });
+    expect(env.SUBZERO_AGENT_NAME).toBe('critic');
+    expect(env.SUBZERO_TASK_ID).toBe('sz-abc123');
+    expect(env.SUBZERO_PROJECT_ROOT).toBe('/work/proj');
+  });
+
+  it('removes all three identity variables when there is no identity, and keeps the child variables', () => {
+    const env = piEnvironment({ PATH: '/bin', SUBZERO_AGENT_NAME: 'builder', SUBZERO_TASK_ID: 'sz-old', SUBZERO_PROJECT_ROOT: '/other' });
+    expect(env).toEqual({ PATH: '/bin', PI_OFFLINE: '1', PI_TELEMETRY: '0' });
+    for (const name of IDENTITY_ENV) expect(name in env).toBe(false);
+  });
+
+  it('can leave out the child variables for a process that never had them, still removing the identity', () => {
+    const env = piEnvironment({ PATH: '/bin', SUBZERO_AGENT_NAME: 'builder' }, { childEnv: false });
+    expect(env).toEqual({ PATH: '/bin' });
+  });
+
+  it('does not change the environment it was given', () => {
+    const inherited = { PATH: '/bin', SUBZERO_AGENT_NAME: 'builder' };
+    piEnvironment(inherited, { identity: IDENTITY });
+    expect(inherited).toEqual({ PATH: '/bin', SUBZERO_AGENT_NAME: 'builder' });
+  });
+});
+
+describe('identityOf (who a child run is)', () => {
+  it('uses the bare entry name, never the tier suffix', () => {
+    const agent = { name: 'critic:large', entryName: 'critic' } as Parameters<typeof identityOf>[0];
+    expect(identityOf(agent, 'sz-abc123', '/work/proj')).toEqual({ agentName: 'critic', taskId: 'sz-abc123', projectRoot: '/work/proj' });
+  });
+
+  it('falls back to the definition name for a task record written before the entry name was kept', () => {
+    const agent = { name: 'critic' } as Parameters<typeof identityOf>[0];
+    expect(identityOf(agent, 'sz-abc123', '/p').agentName).toBe('critic');
   });
 });

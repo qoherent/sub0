@@ -18,7 +18,7 @@ The live checks on both parents are still pending. A *parent host* is where you
 work (Claude Code or pi); a *child host* is what subzero starts (pi today).
 See [docs/design.md](docs/design.md) §5.5.
 
-This is an experimental preview, version 0.1.0-preview.1. It makes no
+This is an experimental preview, version 0.2.0-preview.2. It makes no
 compatibility promise, and what it does may change between previews. Know these
 limits before you use it:
 
@@ -36,8 +36,9 @@ limits before you use it:
   shell access); use routing only in repositories you trust.**
 - If the subzero server fails to start, the session-start text still says routing
   is on, but the hook denies nothing and every subagent runs on Claude.
-- Worktree-isolated and fork spawns always stay on Claude, because a subzero child
-  works in the shared checkout.
+- Worktree-isolated and fork Agent spawns always stay on Claude. A subzero child
+  works in the shared checkout unless you ask for a worktree with the `workspace`
+  option of `delegate`, and `base` starts that worktree from an earlier task or a git ref (see [Worktrees](docs/configuration.md#worktrees-a-child-in-a-git-worktree-of-its-own)).
 
 The plugin's hooks run in every project where it is installed: one when a session
 starts, one on every Agent call, and a background completion hook at Stop. In a project
@@ -101,8 +102,11 @@ extension with `pi -e ./dist-pi-package/dist/pi-extension.js`. Set up the
 project from inside pi with `/subzero init` (see
 [Set up a model](#set-up-a-model)). The pi `subagent` tool runs in the background
 by default and reports completed results; `/subzero` shows tasks and
-`/subzero cancel` stops a task or the session's tasks. On Claude, use
+`/subzero cancel` stops a task or the session's tasks, and `/subzero discard <id>`
+removes a finished worktree task's worktree and branch. On Claude, use
 `/subzero:cancel` to stop the current session's tasks.
+When a tool call supplies a task ID to cancel, an invalid ID returns an error;
+omitting the ID is how the tool requests cancellation of the session's tasks.
 
 ## Set up a model
 
@@ -146,7 +150,7 @@ lists, as `provider/model`:
 For example `/subzero:init local/qwen`, or `/subzero init local/qwen` in pi. It
 writes the project's `.agents/subzero.yaml`, never the global file, with a `medium` tier on that model, a `general`
 agent that can read, write and run commands, and a read-only `fallback` agent.
-Optional arguments are `--timeout <seconds>` (default 1200) and
+Optional arguments are `--timeout <seconds>` (optional; no deadline by default) and
 `--thinking <level>` (default medium). If pi is not installed, it says so and
 writes nothing. In an existing file, init adds missing starter entries and
 keeps existing settings; it refuses incompatible or invalid entries. Empty or
@@ -249,7 +253,7 @@ agents:
     description: Reports three facts about one source file.
     skills: [file-facts]     # names from the skills map; leave out for no skills
     tools: [read, grep, find, ls]
-    timeout: 120             # seconds, required
+    timeout: 120             # optional execution limit, in seconds
     tier: medium             # optional; without it the agent runs on medium
 ```
 
@@ -270,6 +274,14 @@ that named the agent ran it, with or without a skill, and the child's reply
 followed the skill's format. The agent file is read again on each delegation,
 so a new agent works without restarting Claude Code.
 
+To make sure every delegation runs a named agent, put `require_agent: true` in
+the project's agent file. A call with no agent, `general` or `fallback` (unless
+you declare them) or a misspelled name is then refused with the list of your
+agents, and Claude Code's generic routing is switched off. Separately, a call that
+matches a queued or running task of the same session starts nothing and returns
+that task; on pi, `subagent` takes an optional `key` that says which calls count
+as the same, and distinct keys start distinct tasks.
+
 All agent keys are in the [configuration reference](docs/configuration.md#agents-what-you-can-ask-for-by-name).
 Limits of named agents in this preview:
 
@@ -278,7 +290,7 @@ Limits of named agents in this preview:
   that fits the description but does not name the agent goes to `general` (or
   stays on Claude), even when the description matches it word for word. Listing
   agents for Claude is planned for a later version.
-- **A misspelled name runs `fallback`.** The reply starts with a notice that the
+- **A misspelled name runs `fallback`** unless the file sets `require_agent: true`. The reply starts with a notice that the
   agent is not configured and lists the configured agents. Without a `fallback`
   entry it is an error and no task is made.
 - **A skill missing from the `skills` map fails the whole file to load**, so no
@@ -355,7 +367,7 @@ Limits:
 - **Only tasks of the current conversation can be continued.** A task that
   another process owns is taken over, unless its latest turn is still running
   there.
-- **Time.** Each new turn gets the agent's full `timeout`, and each steering
+- **Time.** When configured, each new turn gets the agent's full `timeout`, and each steering
   message that reaches a running child restarts it. Nothing caps the total time
   of a task.
 - **A new turn queues like any other.** It waits for the `parallel` limit of its
@@ -374,7 +386,9 @@ Claude sees your message. The children keep running, and each one that is still
 running reports by a completion notice when it ends (on Claude Code, by a wake
 marker).
 
-- **pi:** any message typed during the wait ends it.
+- **pi:** any message typed during the wait ends it. `subzero_await` waits for every task it names by default;
+  with `wait_for: "any"` it returns at the first result and reports the others by status line and later by completion
+  notice.
 - **Claude Code:** a hook records your message and the server follows it, for a
   waited `delegate`, `continue` or `await` that the main conversation made. A
   call made inside a Claude Code subagent never ends early, because your message

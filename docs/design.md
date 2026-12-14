@@ -7,7 +7,7 @@ Status: draft · 2026-10-30 · builds on [problem.md](problem.md); integration f
 > differ they win. Folded in below: a **Delegation service** in front of the core; no changed-file list in
 > the result (git is the record and the README warns the user); an `abandoned` task status and an owner
 > process in the index instead of `parent_gone`; an optional **parallel limit** per model endpoint in
-> `endpoints:` instead of a lock-file slot; one required `timeout` in seconds counted from spawn; load and
+> `endpoints:` instead of a lock-file slot; an optional `timeout` in seconds counted from spawn; load and
 > unknown-agent errors; the project root resolved once; and an owner-only store folder that ignores itself.
 > Decisions made while writing them are listed at the end of [decisions.md](decisions.md).
 
@@ -31,8 +31,8 @@ Status: draft · 2026-10-30 · builds on [problem.md](problem.md); integration f
 | **Child host** | The kind of agent runtime that subzero starts as a child: `claude`, `codex`, `pi`, `acp:<name>`. The agent-file key `host:` names it. The same program can be a parent host in one process and a child host in another, and the two names never mean each other. |
 | **Agent definition** | An agent entry of `agents:` resolved at one model tier: the tier a call names, else the entry's own `tier:`, else the `medium` tier, with the entry's `tiers:` override applied field by field. It has the entry's description, skills, tools and timeout and the child host, model and thinking level of that tier, and is named `<entry>` or `<entry>:<tier>`. Like a compose *service*. |
 | **Skill** | An Agent Skills folder (`SKILL.md` plus resources). Referred to by name; resolved from a **skill source**. |
-| **General agent** | The `general` entry of `agents:`, with no description and, like every agent, no host, model or thinking of its own. It takes a delegation that names no agent (or names `general`) with its full tools, on the `medium` tier, or on the tier a call names (`general:<tier>`). |
-| **Fallback agent** | The `fallback` entry of `agents:`, with no description. It runs a delegation whose agent name is not configured, and the reply says so. `subzero init` writes its tool list read-only. It is required: a file without it does not load. |
+| **General agent** | The `general` entry of `agents:`, with no description and, like every agent, no host, model or thinking of its own. It takes a delegation that names no agent (or names `general`) with its full tools, unless `require_agent: true` refuses that, on the `medium` tier, or on the tier a call names (`general:<tier>`). |
+| **Fallback agent** | The `fallback` entry of `agents:`, with no description. It runs a delegation whose agent name is not configured, and the reply says so (with `require_agent: true` the name is refused instead). `subzero init` writes its tool list read-only. It is required: a file without it does not load. |
 | **Model tier** | A name under `models.tiers` (`medium`, which is required and is the default tier, and others such as `small`, `large`) that gives a child host, a model and a thinking level. An agent runs on the tier a call names, else its own `tier:`, else `medium`, and its `tiers:` block overrides fields of a tier for it alone. A tier is *routable* when its host, after the general agent's override, has a registered child driver; the Claude Code hook routes only tiers that a CE tier word maps to (`small`, `medium`, `large`). |
 | **Kernel** | The small core component where child drivers (by child host) and parent adapters (by name) register. Core services reach drivers only through it and never name one. |
 | **Child driver / Parent adapter** | The extension for one child host, or for one kind of parent. Each is registered with the Kernel by its process's **entry point**, which is the only code that names it. A child driver also offers its **starter tools**, the full and the read-only tool list that `subzero init` writes. |
@@ -354,7 +354,7 @@ version: 1
 defaults:                    # agent defaults; host, model and thinking come only from models.tiers
   workspace: shared          # shared | worktree  (where the child works)
   permissions: read-only     # read-only | workspace-write | full  (what it may do there; D8)
-  timeout: 1800              # example value. Spike: required, in seconds, wall-clock from spawn to settlement,
+  timeout: 1800              # example value. Spike: optional, in seconds, wall-clock from spawn to settlement,
                              # including skill verification; time spent Pending does not count.
                              # An idle limit (`idle:`) is v0.2.
   process: exit              # exit (kill when the task ends) | keep (stay alive for follow-ups, ttl)
@@ -401,7 +401,7 @@ agents:
       Builds a semantic model of a module. Use for "what does X mean / how is Y modelled".
     skills: [skill-a, skill-b]
     tier: medium             # its own tier when a call names none (else `medium`)
-    timeout: 1200            # required on every agent
+    timeout: 1200            # optional per agent
     tiers:                   # per-agent override of a tier's host, model or thinking, like a compose override
       medium: { thinking: high }
     instructions: |          # appended to the child's system prompt
@@ -511,14 +511,14 @@ directly. That skips subzero and brings back the context pollution. So:
   it alone, as a compose override does; it is recorded as `<agent>:<tier>` when the call names a tier. A tier is
   routable when its host has a registered child driver; a tier whose host has none still loads and fails only when
   used, with a tier error that names the tier, the configured tiers and, when the host is the cause, the host and the supported hosts. Routable tiers are only a listing, for the tool description and the hook; the child host of the resolved definition decides whether any agent runs. `routing.hook` (on unless set to false) and `routing.generic_agents` are read from the same file by the Claude Code hook processes alone: they belong to the hooks, not to the agent configuration. An unmatched `tier` value is ignored on pi (the reply says the value was not used) and returned as a tier error with a pass-back on Claude Code. An endpoint entry must be used by the model of at least one tier or override, or the load fails.
-- **`subzero run`.** The agent is the named option `--agent`, which may be left out: with none, the delegation names no agent and runs `general`, and a lone argument is always the brief.
+- **`subzero run`.** The agent is the named option `--agent`, which may be left out: with none, the delegation names no agent and runs `general` (refused when the project file sets `require_agent: true`), and a lone argument is always the brief.
 - **Host check.** The host of an agent's resolved definition must have a registered child driver. A request that
   resolves to a tier whose host has none returns a tier error (not a load error) that names the tier, every configured
   tier, the host and every supported host; the tier still loads. The supported hosts come from the caller, which gets
   them from the Kernel; given none, nothing checks a host. The Delegation service and the MCP server's tool listing pass
   them; `subzero init` and the hook process (no Kernel) pass none.
 - **`subzero init`.** Takes a model and the named options `--host` (it may be left out when exactly one is registered; with
-  none registered `init` refuses), `--timeout` (default 1200 seconds, the length of CE's reviewer budget) and `--thinking`
+  none registered `init` refuses), `--timeout` (optional; no execution deadline by default) and `--thinking`
   (default `medium`; the schema requires one). It
   adds a `medium` tier (child host, model, thinking) and a `general` and a read-only `fallback` entry under `agents:`, each only when the map lacks it, using the
   starter tools that the host's child driver offers (for pi, `read, bash, edit, write, grep, find, ls` and
@@ -528,8 +528,9 @@ directly. That skips subzero and brings back the context pollution. So:
   with its name, so they share its `parallel` limit. In the spike an entry holds only `parallel`; its
   `base_url`, `api` and `api_key` join it in v0.2, replacing the former `models:` endpoint entries.
 - **Parallel limit.** The Delegation service counts only the children of its own process that are
-  `Starting` or `Live`. Past the limit a delegation stays `Pending` and is released first come first served
-  when one ends, whether it settles, fails or is cancelled. A second process or window is not counted, and
+  `Starting` or `Live`. Past the limit a delegation stays `Pending` and is released highest priority first (`low`, `normal` or
+  `high`; first come first served among equal priorities) when one ends, whether it settles, fails or is
+  cancelled. A priority never stops a running child. A second process or window is not counted, and
   nothing is locked or signalled across processes.
 - **Project root.** Resolved once for each Delegation service (one per process on Claude Code, one per pi session on pi): `SUBZERO_PROJECT_DIR` (empty counts as unset), then the
   first root the parent reports, then the CLI's working directory; never the server's own. It is absolute
@@ -621,9 +622,9 @@ its probes, [spike-results.md](spike-results.md)). The contract is `design/claud
   from the current agent file: each compound-engineering tier word (`small`, `medium`, `large`) whose tier
   is configured goes to `delegate` with that tier; the others stay on the Agent tool. The text also gives
   the batch pattern (`delegate` in one message, each running in the background, then `await` up to 600 seconds), says a
-  queued task has not launched, keeps fork and worktree spawns on the Agent tool, and explains the
+  queued task has not launched, keeps fork and worktree-isolated Agent spawns on the Agent tool, and explains the
   pass-back. No routable tier word means no text; an agent file that fails to load gives a one-line warning.
-- **The redirect hook.** A PreToolUse hook on `Agent|Task` denies a generic spawn (no agent type,
+- **The redirect hook.** With `require_agent: true` it allows every spawn and the session-start text says routing is off. Otherwise a PreToolUse hook on `Agent|Task` denies a generic spawn (no agent type,
   `general-purpose` or `claude`) whose model alias maps to a configured tier (`haiku` → small, `sonnet` →
   medium, none → large; `opus` and `fable` never map) and tells Claude to call `delegate` instead. Fork
   spawns (`subagent_type: "fork"`) and any spawn with `isolation` set always pass.
@@ -652,7 +653,7 @@ its probes, [spike-results.md](spike-results.md)). The contract is `design/claud
   session's tasks. A stopped task gets a stop notice that says it was stopped and that no action is needed;
   it does not say who stopped it.
 - **Status and results.** A task waiting for endpoint capacity is reported as queued, not launched yet,
-  with its endpoint, place and wait; a running one shows its start time. That wording belongs to the
+  with its endpoint and place and no elapsed time (decision 68); a running one shows its start time. That wording belongs to the
   Delegation service and is shared by the MCP server and the CLI. Results are never cut (decision 24):
   `await` gives each result whole while the reply fits Claude Code's 50,000-character inline limit and
   lists the rest for `tasks(<id>)`, and each brief tells the child to keep its reply under 48,000 characters.
@@ -671,9 +672,9 @@ pi is the second parent host. The contract is `design/pi-extension.sigil`; the p
   never read, because it may leak in from the shell that started pi.
 - **Tools.** The `subagent` tool (brief, optional agent, `model` as the tier text, `async`, files, expected
   output) takes the name compound-engineering asks for, so subzero replaces pi-subagents for CE and warns when
-  pi-subagents is still loaded. `subzero_await` (30 s default wait, 600 s cap), `subzero_tasks` and
+  pi-subagents is still loaded. `subzero_await` (waits until its tasks settle, with no cap; `wait_for: "any"` returns at the first result), `subzero_tasks` and
   `subzero_cancel` mean what `await`, `tasks` and `cancel` mean on Claude; `/subzero` lists, attaches and
-  cancels. Worktree and fork requests are refused with a clear error. Several `subagent` calls in one message
+  cancels and discards. The `worktree` field chooses a worktree workspace; `isolation` and fork requests are refused with a clear error. `priority` orders a waiting task and `meta` carries the caller's own bookkeeping, which the extension echoes in a structured event on pi's event bus for each ended turn (see the configuration reference). Several `subagent` calls in one message
   start together, up to each endpoint's parallel limit.
 - **Models.** There is no session-model fallback. A subagent call with no `model` runs the agent on its own
   tier or on `medium`; the CE tier words map as on Claude (`cheapest capable` → `small`, `mid-tier` →

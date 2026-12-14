@@ -69,6 +69,16 @@ component TaskCore {
     TaskCore to record that the stop of a turn was reported to the parent model, so
     that no front end reports it twice.
 
+    The result of a turn of a worktree task also holds the workspace facts that
+    the workspace port reports when the child run ended: the branch, the commit
+    it made, the start commit, the base ref when the task has a base, the
+    worktree path, whether anything changed, and
+    a note when the port could not commit or found the worktree on another
+    branch. A failed, timed out or cancelled result holds them too, so that
+    partial work is never read as nothing. A turn that a forced cancel ended,
+    which ends a child run without waiting for the child to exit, asks the port
+    for no capture.
+
     A session usage is the token count, the cost and the context use at settle
     of a
     child run, as its driver reports them. Each field is optional, and a field
@@ -84,6 +94,23 @@ component TaskCore {
     program, the skill folder paths and the thinking level that the driver set
     for
     the child run. A field that the driver cannot report is unavailable.
+
+    A task has a *workspace*, shared or worktree, which its caller chose when
+    it made the task request and which TaskCore keeps in the task record. A
+    shared task runs its child in the project root. A worktree task runs its
+    child in the *working directory* that the *workspace port* prepares for it
+    before each child run starts, and the port also hands back the
+    *workspace facts* of the task: the path, the branch, the start commit and
+    whether the project root held uncommitted changes. A worktree task may also
+    have a *base*, a ref and the commit it resolved to, which its caller gave
+    when it made the task request and which TaskCore keeps in the task record
+    through every write of the workspace, so that every later turn starts from
+    that commit. TaskCore reads into none of these.
+
+    A task also has an optional *task meta*, a map of short text values that
+    its caller gave when it made the task request. TaskCore keeps it in the
+    task record, reads into none of it, hands it to no child port, and gives
+    it back on a task that it loads from the task record.
 
     A *domain event* is one step of a child run, such as run started, skills
     verified, prompt sent, tool activity, agent message, follow-up message,
@@ -120,7 +147,7 @@ component TaskCore {
     enqueue time. The task id goes to the result and to the child port, and the
     agent definition goes to the child port with the project root, the
     sessions folder, the folder of the driver files of the task and the child
-    host options that the request carries. The
+    host options obtained from the request's source for that child run. The
     task record
     goes to
     the final
@@ -187,7 +214,7 @@ component TaskCore {
     turn steering, return the delivery outcome not delivered, which ends the
     flow. While it is Live, hand the follow-up message to the turn steering
     of the child driver. When the child driver reports that it delivered it,
-    which restarts the timeout of that child run in the child driver, return
+    which restarts any timeout of that child run in the child driver, return
     the delivery outcome steered, which ends the flow. When it reports that the
     child run had
     already settled, go on as for a settled turn. When it reports that the
@@ -225,12 +252,12 @@ component TaskCore {
     model and its thinking level included, and a follow-up message never
     changes them.
 
-    The timeout of a child run restarts each time a steering message is
+    A timeout of a child run restarts each time a steering message is
     delivered into it, and each new turn gets the whole timeout of the
     agent definition. Nothing bounds the total time of a task across its
     steering messages and turns.
 
-    The listeners of a turn must fire only for that turn and never for a
+    The *turn listeners* of a turn must fire only for that turn and never for a
     later turn of the task, because each turn owns its child run, its result
     and its listeners, so that no completion of an earlier turn is repeated.
 
@@ -266,6 +293,9 @@ component TaskCore {
     snapshot or copy *workspace files* and must not gate writes. The child run is
     limited only by its tool list, and what it writes is for the user to review
     with git, including when a parent model and a child write the same files.
+    The one commit that the workspace port makes on the task branch of a
+    worktree task when a child run ends is git's own record and not a copy, and
+    TaskCore only asks the port for it and carries its facts in the result.
 
     A cancelled child run that is still Pending must never start a child. It
     has the status cancelled, no failure kind, no session usage and no summary.
@@ -282,7 +312,7 @@ component TaskCore {
     marked
     unavailable and never reported as zero.
 
-    A launch spec must never hold the value of an environment variable, because
+    A launch spec must never hold an *environment variable value*, because
     the task record is plain text, and TaskCore must write the launch spec into
     the
     task record unread and must not depend on any flag that it holds.
@@ -314,7 +344,7 @@ component TaskCore {
     A follow-up message for a task whose child run is Pending returns queued,
     and once its child driver reports the prompt sent event it is delivered by
     turn steering. A follow-up message for a live child run returns steered,
-    the timeout of that child run starts again, and the turn settles with one
+    any timeout of that child run starts again, and the turn settles with one
     result. A follow-up message for a settled turn returns new turn, and the
     result of that turn holds turn number 2 and comes from the same
     child session.
@@ -340,10 +370,26 @@ component TaskCore {
   }
 
   interface {
+    Accept in the task request the task meta of the task. Accept in the task
+    request the workspace of the task and the workspace port, which TaskCore
+    holds like the child port and never reads into, and the optional base of
+    the task. Before
+    it starts each child run of a worktree task, ask the port to prepare the
+    workspace, from the base commit when the task has one, and hand the child port the working directory it returns, with
+    the project root unchanged. A cancel while the port prepares stops the
+    preparation and ends the turn cancelled with no child started. When a
+    non-forced cancel awaits the port, report its cleanup failure in the
+    cancelled result. When the
+    child run ends, ask the port to capture the workspace and put its
+    workspace facts in the result, unless a forced cancel ended it. A failure of
+    the port to prepare fails that turn with the reason, including any
+    cleanup failure the workspace port reports.
+
     Accept a task request made of an agent definition, a brief, the child port
     of
-    the child host of the agent definition, the child host options for that
-    child host and an optional parent session id.
+    the child host of the agent definition, a *child host options source* for
+    that child host, which TaskCore asks each time it starts a child run of
+    the task, and an optional parent session id.
     Return the
     result, which never carries the transcript, tool output or skill content, with
     the task id first once the child run settles, or let the caller leave the
@@ -361,8 +407,10 @@ component TaskCore {
     in this process, which TaskCore first loads from its task record with its
     frozen agent definition, its brief, its turns and its child session, and
     return its delivery outcome:
-    hold it while the child run of the latest turn is Pending or Starting,
-    deliver it as a steering message while that child run is Live, and open a
+    hold it while the child run of the latest turn is Pending or Starting when
+    turn steering is offered, deliver it as a steering message while that child
+    run is Live when steering succeeds, return not delivered when steering is
+    unavailable or stopping, and open a
     new turn when that turn has settled, returning the result of the new turn
     with its turn number once its child run settles.
 
@@ -398,7 +446,8 @@ component TaskCore {
     reopens the
     child session of a task in the terminal interface of its child program,
     built
-    from the launch spec of the task, a *session export* that writes the
+    from the launch spec of the task, given with the environment assignments
+    that the child program needs there, a *session export* that writes the
     child session of a task as a document that a person can read, and its
     *starter tools*, which are the tool list that suits a general agent on its
     child host

@@ -120,7 +120,12 @@ component ClaudeRoutingHooks {
     nothing and end the flow. When a file fails with a load error, add a
     one-line warning that names that file and says routing is off as the
     routing text, which ends the flow. When it loads with no routable tier
-    that a tier word maps to, add nothing and end the flow. When the
+    that a tier word maps to, add nothing and end the flow. When the agent file
+    holds a require-agent switch that is true, add a one-line notice instead of
+    the routing text that says routing is off because the project requires a
+    named agent, that subagents stay on Claude and that delegate takes only a
+    named agent, which ends the flow; the routable tiers and the tier phrases of
+    the delegate description are not changed by it. When the
     *lock utility* that the deny memory runs, lockf on macOS and flock on
     Linux, cannot be started, add a one-line warning that names it and says
     routing is off instead of the routing text, because the PreToolUse hook
@@ -129,8 +134,9 @@ component ClaudeRoutingHooks {
     it to Claude's context, which ends the flow.
 
     On an Agent spawn, allow it and end the flow when the hook switch of the
-    routing block is off, the project is off or the merged configuration
-    fails to load. Then allow it and
+    routing block is off, the project is off, the merged configuration
+    fails to load or the agent file holds a require-agent switch that is true,
+    before the deny memory is read. Then allow it and
     end the flow when no readiness marker names a live process whose recorded
     parent process is one of the hook's own ancestor processes. Then allow it
     and
@@ -287,7 +293,9 @@ component ClaudeRoutingHooks {
     would break the rule that no write may replace another entry.
 
     When the hook switch is off, every Agent spawn must be allowed while the
-    routing text is still added.
+    routing text is still added. When the agent file holds a require-agent
+    switch that is true, every Agent spawn must be allowed and the routing text
+    is replaced by the notice that routing is off.
 
     ClaudeRoutingHooks reads the merged configuration under the project root
     that *CLAUDE_PROJECT_DIR* names, as the one named exception to the rule that
@@ -439,8 +447,9 @@ component ClaudeRoutingHooks {
     supported
     shows up as a tool error of the delegate tool, and the pass-back answers
     it.
-    Worktree and
-    fork spawns stay on Claude until delegate has a worktree mode. The
+    Worktree-isolated and
+    fork Agent spawns stay on Claude: the worktree option of delegate is its
+    own option and does not answer an Agent spawn with isolation. The
     routing text
     is added at session start and not written to CLAUDE.md so that no
     committed file changes, nothing goes stale when the model tier set
