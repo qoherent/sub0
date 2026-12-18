@@ -8,12 +8,12 @@ import { TIER_WORDS } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { Result } from '../core/types.js';
 import type { Kernel } from '../kernel/kernel.js';
-import type { CollectReply, DelegationService, DiscardReply, TaskListing } from '../service/delegation-service.js';
+import type { CollectReply, DelegationService, DiscardReply } from '../service/delegation-service.js';
 import { parsePriority } from '../service/priority.js';
-import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, listingStatus, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
+import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
-import { formatDiscardBatch, heartbeatHeadline, stillRunningClause } from './replies.js';
+import { formatDiscardBatch, formatTaskListing, heartbeatHeadline, parseStatusFilter, stillRunningClause } from './replies.js';
 import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
 import { clashWarning, SessionWidget } from './ui.js';
@@ -23,8 +23,8 @@ const TYPED_NOTE = 'note: you sent a message, so this call stopped waiting; the 
 const result = (text: string, isError = false) => ({ content: [{ type: 'text' as const, text }], details: {}, ...(isError ? { isError: true } : {}) });
 const describe = (reply: Parameters<typeof describeTaskReply>[0]) =>
   withNotice(describeTaskReply(reply, undefined, names), 'notice' in reply ? reply.notice : undefined);
-const formatSessionListing = (tasks: TaskListing[]) =>
-  tasks.length ? tasks.map((task) => `${task.taskId} · ${task.agent} · ${listingStatus(task)}`).join('\n') : 'no tasks';
+const TASKS_DESCRIPTION = 'List this session\'s running and queued tasks with what each is doing now, and count the settled ones; or give task to inspect one task. Give status to choose the list: running (running and queued), settled, or all (newest first).';
+const STATUS_DESCRIPTION = 'running: running and queued tasks. settled: tasks that have ended. all: every task, newest first. Omit it for running and queued tasks and a count of the settled ones. Not with task.';
 const AWAIT_DESCRIPTION =
   'Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends; call this tool again if you need their results before finishing the turn. A message the user types ends either wait and the children keep running. The wait also returns after a fixed interval, 10 minutes unless configured, with the results that are ready and a status line for each task still running; that is routine, no task is stopped, and you may call this tool again to keep waiting.';
 const WAIT_FOR_DESCRIPTION = 'all (the default): wait until every named task has a result. any: return as soon as one named task has a result that was not collected before.';
@@ -398,17 +398,23 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     },
   });
   pi.registerTool({
-    name: 'subzero_tasks', label: 'Subzero tasks', description: 'List session tasks or inspect a task.',
-    parameters: Type.Object({ task: Type.Optional(Type.String()) }),
+    name: 'subzero_tasks', label: 'Subzero tasks', description: TASKS_DESCRIPTION,
+    parameters: Type.Object({
+      task: Type.Optional(Type.String()),
+      status: Type.Optional(Type.String({ enum: ['running', 'settled', 'all'], description: STATUS_DESCRIPTION })),
+    }),
     async execute(_id, args) {
       return respond(async () => {
+        // Both checks come before anything is read.
+        if (args.task && args.status !== undefined) throw new Error('give a task id or a status, not both');
+        const parsed = parseStatusFilter(args.status);
+        if ('error' in parsed) throw new Error(parsed.error);
         if (args.task) {
           const svc = getService();
           await checkTaskIds(svc, 'task', [args.task], true);
           return describe(await svc.collect(args.task));
         }
-        const tasks = await getService().list(sessionId);
-        return formatSessionListing(tasks);
+        return formatTaskListing(await getService().list(sessionId), parsed.filter);
       });
     },
   });
@@ -519,7 +525,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       }
       if (action) { ctx.ui.notify(USAGE); return; }
       const tasks = await getService().list(sessionId);
-      const listing = formatSessionListing(tasks);
+      const listing = formatTaskListing(tasks, 'all');
       ctx.ui.notify(warning ? `${listing}\n${warning}` : listing);
     },
   });

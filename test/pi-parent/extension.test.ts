@@ -242,7 +242,7 @@ describe('pi extension requests', () => {
     expect(collected.content[0]).toMatchObject({ text: expect.stringMatching(/status: completed/) });
     const argv = child.log()[0].argv as string[];
     expect(argv[argv.indexOf('--model') + 1]).toBe('local/qwen');
-    const listed = await fake.tools.get('subzero_tasks')!.execute('tasks', {}, undefined, undefined, fake.context as any);
+    const listed = await fake.tools.get('subzero_tasks')!.execute('tasks', { status: 'all' }, undefined, undefined, fake.context as any);
     expect(listed.content[0]).toMatchObject({ text: expect.stringContaining(taskId!) });
   });
   it('refuses isolation and management fields without starting a child', async () => {
@@ -1051,6 +1051,109 @@ describe('pi live status line', () => {
     const text = textOf(await run('subzero_await', { tasks: [id] }));
     expect(text).toMatch(/failure: max_turns/);
     expect(text).toContain('partial work');
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+});
+
+describe('pi task listing', () => {
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+
+  /** A session with `settled` finished tasks and `running` ones still going, the settled ones made oldest first. */
+  async function session(settled: number, running: number, registered: unknown[] = []) {
+    const root = makeProject(TIERED_YAML);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    fake.registeredTools.push(...registered);
+    const svc = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => svc);
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    const done: string[] = [];
+    for (let i = 0; i < settled; i++) {
+      done.push(idOf(textOf(await run('subagent', { task: `old ${i}` }))));
+      await until(() => runs.length === i + 1);
+      runs[i]!.emit({ kind: 'prompt_sent' });
+      runs[i]!.settle();
+      await svc.waitFor(done[i]!, 5000);
+      // Spread the creation times, so newest first has an answer.
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    const going = (await Promise.all(Array.from({ length: running }, (_, i) => run('subagent', { task: `now ${i}` })))).map((reply) => idOf(textOf(reply)));
+    await until(() => runs.length === settled + running);
+    for (const child of runs.slice(settled)) child.emit({ kind: 'prompt_sent' });
+    return { fake, svc, run, runs, done, going };
+  }
+  const rowIds = (text: string) => text.split('\n').flatMap((line) => /^(sz-[a-z2-7]{6}) · /.exec(line)?.[1] ?? []);
+
+  it('covers AE3: 43 tasks, 3 of them running: the default view lists the 3 and counts 40, and each other view lists what it names', async () => {
+    const { fake, run, runs, done, going } = await session(40, 3);
+    const first = textOf(await run('subzero_tasks', {}));
+    expect(rowIds(first).sort()).toEqual([...going].sort());
+    expect(first).toMatch(/running, started [^;\n]*; no live status reported yet/);
+    expect(first.split('\n').at(-1)).toBe('40 settled tasks not listed (40 completed); list them with subzero_tasks status "settled" or "all", or read one with subzero_tasks task <id>');
+    const all = rowIds(textOf(await run('subzero_tasks', { status: 'all' })));
+    expect(all).toHaveLength(43);
+    expect(all.slice(0, 3).sort()).toEqual([...going].sort());
+    expect(all.slice(3)).toEqual([...done].reverse());
+    expect(rowIds(textOf(await run('subzero_tasks', { status: 'settled' })))).toEqual([...done].reverse());
+    const onlyRunning = textOf(await run('subzero_tasks', { status: 'running' }));
+    expect(rowIds(onlyRunning)).toHaveLength(3);
+    expect(onlyRunning).not.toMatch(/settled/);
+    for (const child of runs.slice(40)) child.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('refuses a status that is not one of the three, and a task with a status, before reading anything', async () => {
+    const { fake, svc, run, runs } = await session(0, 1);
+    const list = vi.spyOn(svc, 'list');
+    const collect = vi.spyOn(svc, 'collect');
+    for (const status of ['Running', 'done', '']) {
+      const reply = await run('subzero_tasks', { status });
+      expect(reply).toMatchObject({ isError: true });
+      expect(textOf(reply)).toBe('status must be "running", "settled" or "all"');
+    }
+    const both = await run('subzero_tasks', { task: 'sz-aaaaaa', status: 'all' });
+    expect(both).toMatchObject({ isError: true });
+    expect(textOf(both)).toMatch(/not both/);
+    expect(list).not.toHaveBeenCalled();
+    expect(collect).not.toHaveBeenCalled();
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('says what an empty session and a session with only settled tasks list', async () => {
+    const empty = await session(0, 0);
+    expect(textOf(await empty.run('subzero_tasks', {}))).toBe('no tasks');
+    await empty.fake.emit('session_shutdown', { reason: 'quit' });
+    const settled = await session(1, 0);
+    const lines = textOf(await settled.run('subzero_tasks', {})).split('\n');
+    expect(lines[0]).toBe('no running or queued tasks');
+    expect(lines[1]).toMatch(/^1 settled task not listed \(1 completed\)/);
+    await settled.fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('passes pi\'s argument validator for no arguments, a status and a task', async () => {
+    const { fake, runs } = await session(0, 1);
+    const tool = fake.tools.get('subzero_tasks')!;
+    const validate = (args: Record<string, unknown>) => validateToolArguments(tool, { type: 'toolCall', id: 't', name: tool.name, arguments: args as ToolCall['arguments'] });
+    expect(validate({})).toEqual({});
+    expect(validate({ status: 'all' })).toEqual({ status: 'all' });
+    expect(validate({ task: 'sz-aaaaaa' })).toEqual({ task: 'sz-aaaaaa' });
+    expect(() => validate({ status: 'sometimes' })).toThrow();
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('prints the all view with its live lines for /subzero, and the clash warning line when there is one', async () => {
+    const clash = [{ name: 'subagent', sourceInfo: { path: '/somewhere/pi-subagents/index.js' } }];
+    const { fake, runs, done, going } = await session(1, 1, clash);
+    await fake.command('subzero', '');
+    const listing = fake.notifications.at(-1)!;
+    expect(rowIds(listing)).toEqual([going[0], done[0]]);
+    expect(listing).toMatch(/running, started [^;\n]*; no live status reported yet/);
+    expect(listing.split('\n').at(-1)).toMatch(/pi-subagents or another extension conflicts with subzero/);
+    runs[1]!.settle();
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 });

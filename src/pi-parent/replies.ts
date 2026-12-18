@@ -1,6 +1,6 @@
 // @sigil implements design/pi-extension.sigil PiExtension (coordinator replies)
-import type { DiscardReply } from '../service/delegation-service.js';
-import { describeDiscardReply } from '../service/status-text.js';
+import type { DiscardReply, TaskListing } from '../service/delegation-service.js';
+import { describeDiscardReply, listingStatus } from '../service/status-text.js';
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
@@ -36,4 +36,43 @@ export function heartbeatHeadline(counts: { seconds: number; results: number; ru
 export function formatDiscardBatch(replies: readonly DiscardReply[]): string {
   const discarded = replies.filter((reply) => reply.kind === 'discarded').length;
   return [`discard: ${discarded} discarded, ${replies.length - discarded} not discarded`, ...replies.map(describeDiscardReply)].join('\n');
+}
+
+export type StatusFilter = 'default' | 'running' | 'settled' | 'all';
+
+/** The status argument of `subzero_tasks`: none, one of the three values, or an error that names them. */
+export function parseStatusFilter(value: unknown): { filter: StatusFilter } | { error: string } {
+  if (value === undefined) return { filter: 'default' };
+  if (value === 'running' || value === 'settled' || value === 'all') return { filter: value };
+  return { error: 'status must be "running", "settled" or "all"' };
+}
+
+const SETTLED_ORDER = ['completed', 'truncated', 'failed', 'cancelled', 'abandoned'] as const;
+const newestFirst = (a: TaskListing, b: TaskListing) => b.createdAt.localeCompare(a.createdAt) || b.taskId.localeCompare(a.taskId);
+
+/**
+ * A listing of the session's tasks in one of four views: what runs or waits now (running tasks by start time, oldest first,
+ * then queued tasks in arrival order), the settled ones, or every task newest first. With no status the first view is
+ * followed by one line that counts the settled tasks and says how to list them.
+ */
+export function formatTaskListing(tasks: readonly TaskListing[], filter: StatusFilter, now = Date.now()): string {
+  const row = (task: TaskListing) => `${task.taskId} · ${task.agent} · ${listingStatus(task, now)}`;
+  const settled = tasks.filter((task) => task.status !== 'running');
+  if (filter === 'all') return tasks.length === 0 ? 'no tasks' : [...tasks].sort(newestFirst).map(row).join('\n');
+  if (filter === 'settled') return settled.length === 0 ? 'no settled tasks' : [...settled].sort(newestFirst).map(row).join('\n');
+  const active = tasks.filter((task) => task.status === 'running');
+  const started = active.filter((task) => task.startedAt !== undefined).sort((a, b) => a.startedAt!.localeCompare(b.startedAt!) || a.taskId.localeCompare(b.taskId));
+  const waiting = active.filter((task) => task.startedAt === undefined).sort((a, b) => a.enqueuedAt.localeCompare(b.enqueuedAt) || a.taskId.localeCompare(b.taskId));
+  const lines = [...started, ...waiting].map(row);
+  if (filter === 'running') return lines.length === 0 ? 'no running or queued tasks' : lines.join('\n');
+  if (tasks.length === 0) return 'no tasks';
+  if (lines.length === 0) lines.push('no running or queued tasks');
+  if (settled.length > 0) {
+    const counts = SETTLED_ORDER.flatMap((status) => {
+      const count = settled.filter((task) => task.status === status).length;
+      return count > 0 ? [`${count} ${status}`] : [];
+    });
+    lines.push(`${settled.length} settled ${plural(settled.length, 'task', 'tasks')} not listed (${counts.join(', ')}); list them with subzero_tasks status "settled" or "all", or read one with subzero_tasks task <id>`);
+  }
+  return lines.join('\n');
 }
