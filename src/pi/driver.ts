@@ -24,6 +24,7 @@ import {
   type ChildHostOptions,
   type HostModel,
   type LaunchSpec,
+  type LeftoverReport,
   type Measure,
   type ModelCheckFailure,
   type ModelCheckRequest,
@@ -36,6 +37,7 @@ import {
 } from '../core/types.js';
 import { attachAssignments, attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf, type PiExtensions } from './launch.js';
 import { RunActivity } from './activity.js';
+import { LEFTOVER_GRACE_MS, SystemProcesses, buildReport, findLeftovers, killLeftovers, worktreeRealPath, type ProcessInspector } from './leftovers.js';
 import { missingSkills, prepareOverlay } from './overlay.js';
 import { PiRpcClient, type PiEvent, type PiResponse } from './rpc-client.js';
 
@@ -64,6 +66,10 @@ export interface PiDriverOptions {
   liveIntervalMs?: number;
   /** The most often the driver asks pi for session stats while a turn runs. Default 1 second. */
   statsThrottleMs?: number;
+  /** How long a leftover process gets between SIGTERM and SIGKILL. Default 3 seconds. */
+  leftoverGraceMs?: number;
+  /** How the driver looks at the machine's processes to find what a run left behind. Defaults to ps, lsof and /proc. */
+  processes?: ProcessInspector;
   log?: (message: string) => void;
 }
 
@@ -791,7 +797,9 @@ class PiChildRun {
     this.client!.close();
     await this.waitExitOrKill();
     await this.emitRunExited();
-    return this.settledOutcome(text?.text ?? null, stats);
+    // A normal settle kills nothing: a builder may have started a process on purpose. It only says what still runs.
+    const leftovers = await this.sweep(false);
+    return { ...this.settledOutcome(text?.text ?? null, stats), ...(leftovers !== undefined ? { leftovers } : {}) };
   }
 
   private spawnChild(command: string[]): void {
@@ -801,7 +809,7 @@ class PiChildRun {
     const { agent, taskId, projectRoot, workingDirectory } = this.request;
     const child = spawn(program!, args, {
       cwd: workingDirectory ?? projectRoot,
-      env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot) }),
+      env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot), runTask: taskId }),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });
@@ -1146,8 +1154,11 @@ class PiChildRun {
       client.close();
       await this.waitExitOrKill();
     }
+    // pi is gone, so nothing is respawned: kill what it left behind, even what was reparented away from it.
+    const leftovers = await this.sweep(true);
     await this.emitRunExited();
     return {
+      ...(leftovers !== undefined ? { leftovers } : {}),
       lastAssistantText: text,
       usage: stats ? usageFromStats(stats, this.baseline) : unavailableUsage('pi did not report usage before it was stopped'),
       ...(this.sessionFile !== undefined ? { sessionFile: this.sessionFile } : {}),
@@ -1167,7 +1178,13 @@ class PiChildRun {
     const exit = await this.exit!;
     const tail = this.stderrTail.trim();
     if (tail !== '') this.emit({ kind: 'stderr_tail', text: tail });
+    const leftovers = await this.sweep(true);
     await this.emitRunExited();
+    const outcome = this.crashedOutcome(exit);
+    return leftovers !== undefined ? { ...outcome, leftovers } : outcome;
+  }
+
+  private crashedOutcome(exit: { code: number | null; signal: string | null }): ChildOutcome {
     const usage = unavailableUsage('pi exited before it reported usage');
     const session = this.sessionFile !== undefined ? { sessionFile: this.sessionFile } : {};
     if (this.spawnError !== null) {
@@ -1184,6 +1201,27 @@ class PiChildRun {
     }
     const how = exit.signal !== null ? `signal ${exit.signal}` : `code ${exit.code}`;
     return { ...session, lastAssistantText: null, usage, status: 'failed', failureKind: 'crashed', message: bounded(`pi exited mid-turn with ${how}`) };
+  }
+
+  /**
+   * Look for the processes the run left behind, by the run tag of its task, once pi has exited. With `kill` they
+   * get SIGTERM and then SIGKILL; without it they are only listed. A failed look is a warning and leaves the
+   * report unset, and never fails or holds up the run beyond its own waits.
+   */
+  private async sweep(kill: boolean): Promise<LeftoverReport | undefined> {
+    if (this.spawnError !== null || this.child?.pid === undefined) return undefined;
+    const { taskId, workingDirectory, projectRoot } = this.request;
+    try {
+      const inspector = this.options.processes ?? new SystemProcesses();
+      const worktree = workingDirectory !== undefined && path.resolve(workingDirectory) !== path.resolve(projectRoot) ? worktreeRealPath(workingDirectory) : undefined;
+      const found = await findLeftovers(inspector, { taskId, excludePids: [process.pid, this.child.pid], ...(worktree !== undefined ? { worktree } : {}) });
+      if (!kill) return buildReport([], found);
+      const { killed, running } = await killLeftovers(inspector, found, this.options.leftoverGraceMs ?? LEFTOVER_GRACE_MS);
+      return buildReport(killed, running);
+    } catch (err) {
+      this.emit({ kind: 'warning', message: bounded(`could not look for leftover processes: ${(err as Error).message}`) });
+      return undefined;
+    }
   }
 
   /** Every path that ends a spawned child reports its exit, once. */

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { AgentRequiredError, LoadError, MissingAgentFileError, ProjectDisabledError, TierError, UnknownAgentError, UnresolvedRootError } from '../../src/config/agent-config.js';
 import { unavailableUsage, type ChildPort, type StarterTools } from '../../src/core/types.js';
 import { DelegationService, EmptyBriefError, renderBrief, type DelegateReply } from '../../src/service/delegation-service.js';
-import { describeTaskReply } from '../../src/service/status-text.js';
+import { describeTaskReply, formatResult } from '../../src/service/status-text.js';
 import { TaskStore } from '../../src/store/task-store.js';
 import { Kernel } from '../../src/kernel/kernel.js';
 import { DEFAULT_YAML, FAKE_PI_COMMAND, GLOBAL_MEDIUM_YAML, TIERED_YAML, fakePiEnv, isAlive, kernelWithPort, makeProject, manualPort, piKernel, tempDir, until, useDefaultGlobalConfig, useGlobalConfig } from '../helpers.js';
@@ -504,6 +504,27 @@ describe('DelegationService', () => {
       expect(await svc.waitFor(taskId(reply), 20_000)).toMatchObject({ kind: 'result', result: { status: 'completed' } });
     }
   }, 30_000);
+
+  it('covers AE6: cancelling a task kills the reparented process it left, and the formatted result names it', async () => {
+    const root = makeProject();
+    const fake = fakePiEnv({ turn: [{ emit: { type: 'turn_start' } }, { grandchild: 'reparented' }, { hang: true }] });
+    const svc = new DelegationService({
+      env: { SUBZERO_PROJECT_DIR: root },
+      warn: () => {},
+      kernel: piKernel({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir(), killWaitMs: 300, abortWaitMs: 300 }).kernel,
+    });
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'go', parentSessionId: 'A' }, { wait: false });
+    if (reply.kind === 'result') throw new Error('expected a live task');
+    await until(() => fake.log().some((l) => l.reparented));
+    const pid = fake.log().find((l) => l.reparented).grandchild as number;
+    const cancelled = await svc.cancel(reply.taskId);
+    expect(cancelled).toMatchObject({ kind: 'result', result: { status: 'cancelled', leftovers: { killed: [{ pid }] } } });
+    if (cancelled.kind !== 'result') throw new Error('expected a result');
+    const text = formatResult(cancelled.result);
+    expect(text).toContain(`killed leftover: pid ${pid} · `);
+    expect(text).toMatch(/killed leftover: pid \d+ · .*node.* · \d+ MB/);
+    await until(() => !isAlive(pid));
+  });
 
   it('runs a delegation end to end on the fake pi', async () => {
     const root = makeProject();

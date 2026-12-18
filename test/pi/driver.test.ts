@@ -63,7 +63,7 @@ describe('PiDriver', () => {
     expect(events.filter((e) => e.kind !== 'live_status').map((e) => e.kind)).toEqual(['run_started', 'skills_verified', 'prompt_sent', 'agent_message', 'turn_settled', 'run_exited']);
     const spec = (events[0] as Extract<DomainEvent, { kind: 'run_started' }>).launchSpec;
     expect(spec.cwd).toBe(root);
-    expect(spec.envNames).toEqual(['PI_OFFLINE', 'PI_TELEMETRY', 'SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT']);
+    expect(spec.envNames).toEqual(['PI_OFFLINE', 'PI_TELEMETRY', 'SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT', 'SUBZERO_RUN_TASK']);
     expect(spec.thinkingLevel).toBe('high');
     expect(spec.version).toBe('0.87.0');
     expect(spec.skillFolders).toEqual([
@@ -72,7 +72,7 @@ describe('PiDriver', () => {
     ]);
     expect(JSON.stringify(spec)).not.toContain('the brief');
     const argv = fake.log()[0];
-    expect(argv.env).toEqual({ PI_OFFLINE: '1', PI_TELEMETRY: '0', SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: 'sz-abcdef', SUBZERO_PROJECT_ROOT: root });
+    expect(argv.env).toEqual({ PI_OFFLINE: '1', PI_TELEMETRY: '0', SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: 'sz-abcdef', SUBZERO_PROJECT_ROOT: root, SUBZERO_RUN_TASK: 'sz-abcdef' });
   });
 
   it('AE2: a request with a working directory spawns pi there and records it, while SUBZERO_PROJECT_ROOT stays the project root', async () => {
@@ -867,7 +867,7 @@ describe('PiDriver model check', () => {
 });
 
 const IDENTITY_ENV_NAMES = ['SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT'];
-const INHERITED_IDENTITY = { SUBZERO_AGENT_NAME: 'builder', SUBZERO_TASK_ID: 'sz-parent', SUBZERO_PROJECT_ROOT: '/somewhere/else' };
+const INHERITED_IDENTITY = { SUBZERO_AGENT_NAME: 'builder', SUBZERO_TASK_ID: 'sz-parent', SUBZERO_PROJECT_ROOT: '/somewhere/else', SUBZERO_RUN_TASK: 'sz-parent' };
 
 describe('PiDriver identity and named extensions', () => {
   it('starts a child run with the bare agent name, the task id and the project root', async () => {
@@ -896,7 +896,7 @@ describe('PiDriver identity and named extensions', () => {
     const fake = fakePiEnv();
     const driver = new PiDriver({ piCommand: FAKE_PI_COMMAND, env: { ...fake.env, ...INHERITED_IDENTITY }, piAgentDir: tempDir(), abortWaitMs: 300, killWaitMs: 300, log: () => {} });
     await driver.start(request(root, getAgent(root, 'helper'), 'b'), () => {}).outcome;
-    expect(fake.log()[0].env).toMatchObject({ SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: 'sz-abcdef', SUBZERO_PROJECT_ROOT: root });
+    expect(fake.log()[0].env).toMatchObject({ SUBZERO_AGENT_NAME: 'helper', SUBZERO_TASK_ID: 'sz-abcdef', SUBZERO_PROJECT_ROOT: root, SUBZERO_RUN_TASK: 'sz-abcdef' });
   });
 
   it('gives a resumed turn the same three values', async () => {
@@ -908,6 +908,7 @@ describe('PiDriver identity and named extensions', () => {
     expect(launches).toHaveLength(2);
     expect(launches[1].env).toEqual(launches[0].env);
     expect(launches[1].env.SUBZERO_TASK_ID).toBe('sz-abcdef');
+    expect(launches[1].env.SUBZERO_RUN_TASK).toBe('sz-abcdef');
   });
 
   it('starts the model listing and the model check with none of the three, even when the parent has them', async () => {
@@ -918,7 +919,7 @@ describe('PiDriver identity and named extensions', () => {
     const starts = fake.log().filter((l) => l.argv);
     expect(starts.length).toBeGreaterThanOrEqual(2);
     for (const start of starts) {
-      for (const name of IDENTITY_ENV_NAMES) expect(start.env[name], name).toBeUndefined();
+      for (const name of [...IDENTITY_ENV_NAMES, 'SUBZERO_RUN_TASK']) expect(start.env[name], name).toBeUndefined();
       expect(start.env.PI_OFFLINE).toBe('1');
     }
   });
@@ -928,19 +929,19 @@ describe('PiDriver identity and named extensions', () => {
     const dump = path.join(dir, 'env.json');
     const script = path.join(dir, 'dump.mjs');
     writeFileSync(script, `import { writeFileSync } from 'node:fs';
-writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NAME ?? null, t: process.env.SUBZERO_TASK_ID ?? null, r: process.env.SUBZERO_PROJECT_ROOT ?? null, o: process.env.PI_OFFLINE ?? null }));
+writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NAME ?? null, t: process.env.SUBZERO_TASK_ID ?? null, r: process.env.SUBZERO_PROJECT_ROOT ?? null, k: process.env.SUBZERO_RUN_TASK ?? null, o: process.env.PI_OFFLINE ?? null }));
 if (process.argv.includes('--version')) console.log('0.87.0');
 `);
     const driver = new PiDriver({ piCommand: [process.execPath, script], env: { ...process.env, ...INHERITED_IDENTITY, DUMP: dump } });
     const read = () => JSON.parse(readFileSync(dump, 'utf8'));
     expect(driver.prerequisites()).toBeUndefined();
-    expect(read()).toEqual({ a: null, t: null, r: null, o: '1' });
+    expect(read()).toEqual({ a: null, t: null, r: null, k: null, o: '1' });
     rmSync(dump);
     expect(driver.piVersion()).toBe('0.87.0');
-    expect(read()).toEqual({ a: null, t: null, r: null, o: '1' });
+    expect(read()).toEqual({ a: null, t: null, r: null, k: null, o: '1' });
     rmSync(dump);
     await driver.sessionExport(path.join(dir, 's.jsonl'), path.join(dir, 'out.html'));
-    expect(read()).toEqual({ a: null, t: null, r: null, o: null });
+    expect(read()).toEqual({ a: null, t: null, r: null, k: null, o: null });
   });
 
   it('loads the always-on files and then the named files of the agent, and only those', async () => {
@@ -1296,5 +1297,106 @@ describe('PiDriver limits', () => {
   it('an agent with none of the limits runs as it did, and a response of its own never counts as activity', async () => {
     const { start } = live({ turn: [turnStart, { sleep: 300 }, assistantEnd, ...settle] });
     expect(await start().outcome).toMatchObject({ status: 'completed' });
+  });
+});
+
+describe('PiDriver leftover processes', () => {
+  const turnStart = { emit: { type: 'turn_start' } };
+  const reparented = { grandchild: 'reparented' };
+  const reparentedPids = (fake: { log(): any[] }): number[] => fake.log().filter((l) => l.reparented).map((l) => l.grandchild);
+  const killAll = (pids: number[]) => pids.forEach((pid) => { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } });
+  const lines = (outcome: ChildOutcome) => JSON.stringify(outcome.leftovers);
+
+  async function until_(check: () => boolean): Promise<void> {
+    await until(check);
+  }
+
+  it('AE6: cancelling a run kills a reparented child of it and names its PID and command', async () => {
+    const { start, fake } = live({ turn: [turnStart, reparented, { hang: true }] }, { leftoverGraceMs: 2000 });
+    const run = start();
+    await until_(() => reparentedPids(fake).length === 1);
+    const [pid] = reparentedPids(fake);
+    expect(isAlive(pid!)).toBe(true);
+    run.cancel();
+    const outcome = await run.outcome;
+    expect(outcome.status).toBe('cancelled');
+    expect(outcome.leftovers?.killed).toMatchObject([{ pid, command: expect.stringContaining('node'), memoryKb: expect.any(Number) }]);
+    expect(outcome.leftovers?.running).toEqual([]);
+    await until_(() => !isAlive(pid!));
+  });
+
+  it('AE7: a settled run kills nothing, and lists what still runs with its PID, command and memory', async () => {
+    const { start, fake } = live({ turn: [turnStart, reparented, assistantEnd, ...settle] });
+    const outcome = await start().outcome;
+    const pids = reparentedPids(fake);
+    try {
+      expect(outcome.status).toBe('completed');
+      expect(isAlive(pids[0]!)).toBe(true);
+      expect(outcome.leftovers?.killed).toEqual([]);
+      expect(outcome.leftovers?.running).toMatchObject([{ pid: pids[0], command: expect.stringContaining('node'), memoryKb: expect.any(Number) }]);
+    } finally {
+      killAll(pids);
+    }
+  });
+
+  it('kills the leftover when a limit trips, when the timeout passes and when pi crashes mid-turn', async () => {
+    const cases: [string, Record<string, unknown>, Partial<AgentDefinition>, string][] = [
+      ['idle_timeout', { turn: [turnStart, reparented, { hang: true }] }, { idleTimeout: 0.6 }, 'failed'],
+      ['max_turns', { turn: [turnStart, reparented, turnStart, { hang: true }] }, { maxTurns: 1 }, 'failed'],
+      ['timeout', { turn: [turnStart, reparented, { hang: true }] }, { timeout: 0.6 }, 'failed'],
+      ['crash', { turn: [turnStart, reparented, { exit: 3 }] }, {}, 'failed'],
+    ];
+    for (const [name, scenario, patch, status] of cases) {
+      const { start, fake } = live(scenario, { leftoverGraceMs: 2000 }, patch);
+      const outcome = await start().outcome;
+      const pids = reparentedPids(fake);
+      try {
+        expect(outcome.status, name).toBe(status);
+        expect(outcome.leftovers?.killed.map((k) => k.pid), name).toEqual(pids);
+        await until_(() => !isAlive(pids[0]!));
+      } finally {
+        killAll(pids);
+      }
+    }
+  });
+
+  it('sweeps nothing for a run that fails skill verification, and reports no leftovers', async () => {
+    const calls: string[] = [];
+    const processes = { list: async () => { calls.push('list'); return []; }, workingDirectories: async () => new Map(), probe: async () => null, signal: () => {} };
+    const { start } = live({ extraSkills: ['brave-search'] }, { processes });
+    const outcome = await start().outcome;
+    expect(outcome).toMatchObject({ failureKind: 'skill_mismatch' });
+    expect(calls).toEqual([]);
+    expect(outcome.leftovers).toBeUndefined();
+  });
+
+  it('ends with its normal outcome and one warning when the scan fails, leaving leftovers unset', async () => {
+    const processes = { list: async () => { throw new Error('ps blew up'); }, workingDirectories: async () => new Map(), probe: async () => null, signal: () => {} };
+    for (const [scenario, patch] of [[{}, {}], [{ turn: [turnStart, { hang: true }] }, { idleTimeout: 0.4 }]] as const) {
+      const { start, events } = live(scenario, { processes }, patch);
+      const outcome = await start().outcome;
+      expect(outcome.leftovers).toBeUndefined();
+      expect(outcome.status).toBe(Object.keys(patch).length === 0 ? 'completed' : 'failed');
+      expect(events.filter((e) => e.kind === 'warning' && /leftover processes: ps blew up/.test(e.message))).toHaveLength(1);
+    }
+  });
+
+  it('reports a leftover of turn 1 again when turn 2 settles', async () => {
+    const { driver, agent, root, fake } = live({ launches: [{ turn: [turnStart, reparented, assistantEnd, ...settle] }, { turn: [turnStart, assistantEnd, ...settle] }] });
+    const first = await driver.start(request(root, agent, 'one'), () => {}).outcome;
+    const second = await driver.port.resume!(request(root, agent, 'one'), 'two', () => {}).outcome;
+    const pids = reparentedPids(fake);
+    try {
+      expect(first.leftovers?.running.map((r) => r.pid)).toEqual(pids);
+      expect(second.leftovers?.running.map((r) => r.pid)).toEqual(pids);
+      expect(lines(second)).toContain('node');
+    } finally {
+      killAll(pids);
+    }
+  });
+
+  it('leaves no leftovers on a clean run', async () => {
+    const { start } = live({});
+    expect((await start().outcome).leftovers).toBeUndefined();
   });
 });

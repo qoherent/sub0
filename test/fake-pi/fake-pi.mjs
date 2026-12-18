@@ -235,6 +235,8 @@ async function runSteps(steps) {
       // The shell starts node in the background and exits, so node's parent becomes init.
       const shell = spawn('sh', ['-c', '"$0" -e "setInterval(() => {}, 1000)" </dev/null >/dev/null 2>&1 & echo $!', process.execPath], {
         stdio: ['ignore', 'pipe', 'ignore'],
+        // Its own process group, as the shells of pi's bash tool have, so ending pi's group does not reach it.
+        detached: true,
       });
       let out = '';
       shell.stdout.on('data', (chunk) => (out += chunk));
