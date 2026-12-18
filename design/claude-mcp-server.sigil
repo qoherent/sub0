@@ -85,7 +85,8 @@ component ClaudeMcpServer {
     another
     process names the model with no queue place, neither gives a time waited,
     and
-    a task whose child run has a start time gives that start time. An await
+    a task whose child run has a start time gives that start time and, while
+    it runs, the live part that DelegationService words. An await
     reply may give a deferred line instead of a result text. ClaudeMcpServer
     adds
     only what is its own: the tool result limit, the deferred line, the
@@ -386,7 +387,12 @@ component ClaudeMcpServer {
     start time and no result first, then each queued task, then the rest newest
     first, and it must end with a notice that names how many tasks it left out
     and says that a task can still be read by its task id. This cap is fixed
-    and applies whether or not the conversation is known.
+    and applies whether or not the conversation is known. Each row of a task
+    that runs carries the live part of its status line.
+
+    The await tool must have no heartbeat and keep its own bound. Its status
+    reply for a task that has not settled carries the live part, and nothing
+    else about its wait changes.
 
     Closing the stdin of the server while a child run is live must leave no
     process

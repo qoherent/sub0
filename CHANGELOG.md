@@ -3,6 +3,12 @@
 ## Unreleased
 
 - Opt-in containment for a runaway child: an agent may set `idle_timeout`, `max_turns` and `max_tokens`, each off unless set, and a run that passes one fails as `idle_timeout`, `max_turns` or `max_tokens` with its session and worktree kept. A cancelled or limit-stopped run now kills the processes it left behind, even ones reparented away from pi, and a settled run lists them. The settle event stays at version 1 and its `failureKind` gains the three values.
+- Coordinator view on pi. `subzero_await` now returns a status snapshot (the heartbeat) after 10 minutes with every result so far, a status line for each task still running and no task stopped, instead of waiting without limit. The interval is the new `await.heartbeat` setting in seconds (default 600, a positive number up to 2147483, merged by key like `routing`), is not a tool parameter, and does not affect Claude Code's `await`. A global file that holds `await` needs this version: an older subzero refuses it as an unknown key.
+- A running task's status line now ends with a live line: the active tool and how long it has run, the pi-turn count, the age of the last event, tokens and context percent, or `no live status reported yet`. It appears in pi `subzero_tasks` and `subzero_await`, Claude Code `tasks` and `await`, and `subzero tasks`.
+- pi's `subzero_tasks` with no arguments lists running and queued tasks first and counts the settled ones on one line. A new optional `status` takes `running`, `settled` or `all` (newest first); `/subzero` lists the `all` view.
+- pi's `subzero_discard` takes one task id or a list. Each id gets its own outcome line, a refusal does not stop the others, and `force` applies to all.
+- A cancel made through the `subzero_cancel` tool no longer sends the coordinator a `subzero-stopped` notice. Escape, `/subzero cancel` and every other stop keep it.
+- Wording: the still-running reply of `subzero_await` no longer says not to await again; it says how many tasks are still running and that the coordinator should call `subzero_await` again if it needs their results before finishing its turn. The error for `subagent(action: 'continue')` now names `subzero_continue`.
 
 ## 0.2.0-preview.2
 

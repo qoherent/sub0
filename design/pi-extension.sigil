@@ -11,7 +11,7 @@
   medium tier, parallel limit, working directory, starter entries, change set,
   setup preview, preview fingerprint, refused change, fallback agent,
   tier error, stale preview error, write error, setup scope, global file,
-  off error, enabled switch, agent list, agent list text,
+  off error, enabled switch, agent list, agent list text, await settings,
 }
 @design/cli.sigil from Cli import { subzero init }
 @design/kernel.sigil from Kernel import {
@@ -55,9 +55,9 @@ component PiExtension {
     that the
     completion notice names, and it collects the result of tasks started without
     waiting,
-    waits until every task it names has a result, with no timeout and no
-    parameter to set one, so that it ends early only for a mid-turn user message
-    or an abort,
+    waits until every task it names has a result, with no timeout parameter,
+    so that it ends early only for a mid-turn user message, an abort or the
+    heartbeat,
     and answers a task that has not settled, because a mid-turn user message
     ended the wait or because another process owns it, with its status line.
     It takes an optional wait_for of all or any, and any other value is an
@@ -66,19 +66,35 @@ component PiExtension {
     has a result that no call collected before, with every such result that
     exists at that moment, and with the status line of each other named task,
     and its reply starts with one line that says how many of the named tasks
-    have a result and that the others report by completion notice. A named
+    have a result and how many are still running, and gives the still-running
+    clause. A named
     task whose result was collected before never ends an any wait. When no
     named task can produce a new result, because each was collected, belongs to
     another process or was abandoned, an any call returns their status lines
     at once with a note and does not wait. An any wait ends on the same signals
-    as an all wait, a mid-turn user message or an abort, and has no timeout.
+    as an all wait, a mid-turn user message, an abort or the heartbeat.
+
+    The *heartbeat* is the fixed interval after which a subzero_await call
+    with a named task that has not settled returns, read from the await
+    settings at each call, 600 seconds when none is set, and never a parameter
+    of any tool call.
+
+    The *still-running clause* is the one sentence that every reply and tool
+    description of PiExtension gives about tasks that have not settled: that
+    some number are still running, that the parent model should call
+    subzero_await again if it needs their results before it finishes its
+    turn, and that it can instead end its turn to receive their completion
+    notices in an interactive session. It does not depend on the session
+    mode and never tells the parent model that it need not wait again.
+
     The tools subzero_await, subzero_tasks, subzero_continue and subzero_discard
     check each task id they are given before they wait, send or change
     anything, and fail with a tool error
     for a malformed id or for an id that no task in the store has, and the
     subzero_cancel tool reports a malformed id in the same words.
     The tool
-    subzero_tasks lists the tasks of the session core, and the tool
+    subzero_tasks lists the tasks of the session core, by an optional status
+    of running, settled or all, and the tool
     subzero_cancel
     cancels one task by its task id or every task of the session core. The
     tool subzero_continue sends a follow-up message to a task by its task id,
@@ -170,7 +186,8 @@ component PiExtension {
     model tier is not configured should omit its model, and says to await
     background
     tasks
-    with subzero_await before using their results and that, when the user
+    with subzero_await before using their results, that the wait also returns
+    after the heartbeat, and that, when the user
     gives information that a running or settled task needs, subzero_continue
     sends that task a follow-up message written self-contained like a
     brief text, and then lists the agents of the agent list that AgentConfig
@@ -189,6 +206,27 @@ component PiExtension {
     without running a session cancel. Only omission requests a session cancel.
     The subzero tools and /subzero command report cancellation messages with
     their task ids when cleanup fails, including on a session cancel.
+
+    On a subzero_tasks call with no task id, give one of four views by its
+    status. Without a status, list the running and queued tasks, each with its
+    status line, the running ones by start time with the oldest first and then
+    the queued ones in the order they arrived, followed by one line that
+    counts the settled tasks by task status and says how to list them. The
+    status running gives the same rows with no count line, and settled and
+    all give the tasks newest first by the time they were created, all
+    mixing running and settled tasks. An empty view says so. Refuse a status
+    that is none of the three, and a call that gives both a task id and a
+    status, before it reads anything. A call with a task id behaves as before
+    and shows the live part when that task runs. The /subzero command with
+    no argument lists the all view.
+
+    On a subzero_discard call, take one task id or a list of them, check
+    every id before any is discarded, refuse an empty list, drop a repeated
+    id and discard the rest one after another with the one force of the call,
+    never stopping at a refusal. A single id replies as before. A list replies
+    with the count discarded and the count not discarded, then one line for
+    each id in the order given, and is an error only when every id was
+    refused.
 
     On a subagent tool call, refuse it with the isolation error when it asks
     for worktree isolation or for a fork, and refuse a call that sets
@@ -231,6 +269,23 @@ component PiExtension {
     completion notice when it settles, and a later subzero_await of it returns
     its result once.
 
+    When the heartbeat passes during a subzero_await call with no mid-turn
+    user message and a named task that has not settled, return at once with
+    a headline that says the pause is routine, that no task was stopped, how
+    long the interval is, how many results the reply gives and how many
+    tasks are still running, that a long compute, compile or training step
+    can run without output so the parent model should check before it
+    cancels, and that it can call subzero_await again, send a follow-up message
+    to a task or cancel one. Give every result that already exists, whole and
+    marked as collected, then the status line of each task that has not
+    settled with its live part, which ends that flow. The heartbeat cancels
+    no task and ends no child run. It arms the completion notice of each task
+    that has not settled, as a mid-turn user message does. A message that
+    arrives with it wins, so the reply is the one of the message. When every
+    named task settles as the heartbeat passes, return the results as a plain
+    reply with no heartbeat text, and a task of another process or an any wait
+    with nothing to wait for never gives a heartbeat.
+
     When a task that the call did not wait for settles, send its
     completion notice
     into the pi session with a turn trigger as a steering message, so that it
@@ -245,11 +300,15 @@ component PiExtension {
     receives for a turn that no call opened in the same way, which ends that flow.
     A task that ended by a session cancel after an abort, or by a
     cancel
-    through the subzero tools or the /subzero command, sends no turn trigger:
+    through the /subzero command, sends no turn trigger:
     its
     stop notice is shown to the user, and the parent model gets one stop notice
     for
-    each stopped task on its next turn, which ends that flow. A task that ends
+    each stopped task on its next turn, which ends that flow. A cancel
+    through the subzero_cancel tool, for one task or for every task of the
+    session core, gives the parent model no stop notice, because its tool
+    result already carries the outcome and any cancellation messages, and the
+    user still sees the count of cancelled tasks. A task that ends
     with
     the pi session sends no completion or stop notice to the parent model and
     starts no parent-model turn. The user sees the
@@ -377,6 +436,14 @@ component PiExtension {
     A mid-turn user message must never cancel a task or end a turn of the
     pi session, and a wait that it ends must leave every child running.
 
+    The heartbeat must never cancel a task, end a child run or be read from
+    the call of a tool, and no reply of PiExtension may tell the parent model
+    that it need not wait again for tasks that are still running.
+
+    A cancel through the subzero_cancel tool must never give the parent model a
+    stop notice, and a stop through an abort, the /subzero command or the end of
+    a pi session must always give it.
+
     A completion notice and a stop notice must never be sent after the end of
     the pi
     session that started their task, so that no notice crosses into another
@@ -450,6 +517,26 @@ component PiExtension {
     sends a completion notice that starts a turn, names the two tasks still
     running
     and says to wait for them.
+
+    A subzero_await call that names one task that has run for 25 minutes
+    returns at the heartbeat with the status line and live part of that task
+    and the offer to await again, leaves it running, and a second call waits
+    for another interval.
+
+    A subzero_await call that names two tasks, one of which settles after four
+    minutes, returns at the heartbeat with the whole result of the settled task
+    and the status line of the other.
+
+    A subzero_tasks call in a session of 43 tasks of which 3 run lists the 3
+    with their status line and one line that says 40 are settled, and the status
+    all lists all 43 newest first.
+
+    A call of the discard tool with 11 task ids of which one task still runs
+    reports ten discarded and one refused, and does not stop at the refusal.
+
+    A task that the subzero_cancel tool cancels gives no stop notice to the
+    parent model, and a task that /subzero cancel with its task id cancels
+    gives one.
 
     With two background tasks from an earlier turn and one from the current
     turn, a
@@ -534,7 +621,7 @@ component PiExtension {
     for a task that a reload report names as abandoned. A subscriber that
     throws never stops the session or the completion notice. The completion
     notice and the stop notice are sent as before. Offer a *discard tool*,
-    subzero_discard, with a task id and an
+    subzero_discard, with a task id or a list of task ids and an
     optional force, for the tasks of this session, and the slash command
     /subzero discard with a task id and an optional --force for the person.
 
@@ -547,7 +634,8 @@ component PiExtension {
     cancel the tasks of
     its session core, each reply about a task with no result giving its
     status line
-    and never calling a queued task started.
+    and never calling a queued task started. Let the subzero_tasks tool take
+    an optional task id and an optional status of running, settled or all.
 
     Deliver the completion notice of each background task into the pi session,
     and the
@@ -614,6 +702,16 @@ component PiExtension {
     every
     child only during a turn, and the /subzero command stops them while pi is
     idle.
+
+    The heartbeat is fixed in the configuration and is not a parameter of the
+    tool, because a timeout that the parent model chooses is what the first
+    design removed, and a parameter that a model never sets leaves a hung
+    child blocking its parent until a person types. It returns a calm snapshot
+    and cancels nothing, because a quiet child may be computing.
+
+    A cancel through the subzero_cancel tool sends no stop notice because its
+    result already tells the parent model, and a notice that arrives a turn
+    later only repeats it, while a cancel by a person stays news to the model.
 
     A mid-turn user message ends a subzero wait early because a child that
     the message concerns could otherwise settle before the parent model reads

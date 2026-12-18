@@ -3,6 +3,7 @@
   child run state, enqueue time, start time, child driver, transcript, attach command,
   launch spec, model listing, model check, prerequisites check, starter tools,
   follow-up message, delivery outcome, turn, turn number, task meta,
+  live report,
 }
 @design/cli.sigil from Cli import { subzero init }
 @design/agent-config.sigil from AgentConfig import {
@@ -162,8 +163,22 @@ component DelegationService {
     For a task whose child run has a start time the status line gives that
     start time and how long ago it was:
     ```text
-    running, started <iso> (<elapsed> ago)
+    running, started <iso> (<elapsed> ago); <live part>
     ```
+
+    The *live part* of a running status line is the live report of the latest
+    turn, which a reader gives only while the task is running, in one line
+    that names the active tool and how long it has run, or says that no tool
+    runs, then the count of model rounds, the age of the last event, the
+    tokens and the context percent. An age is counted from the clock of the
+    reader, so it grows while the child driver stays silent. A last event that
+    is five minutes old or older adds a neutral note that says whether a tool
+    is still running with no output or no event came lately, and the note
+    does not tell the parent model to cancel. A figure that the live report
+    marks unavailable, or whose time does not parse, reads unavailable. A
+    running task whose turn holds no live report reads that no live status was
+    reported yet. A status line that its reader did not ask to read the live
+    report for has no live part.
 
     The *result text* of a settled turn starts with a line that holds the
     task id
@@ -416,7 +431,8 @@ component DelegationService {
     whose task status is abandoned gives no result and says that it is
     abandoned, which ends the flow. A collect of a task in the live task registry
     that has not settled
-    gives no result and returns its start time, or its model,
+    gives no result and returns its start time and, while it runs, the live
+    report of its latest turn, or its model,
     queue place and enqueue time while it is Pending, which ends the flow. A
     cancel of a task that has already settled returns its stored result
     unchanged, which ends the flow. A cancel of a Pending child run removes it
@@ -424,7 +440,8 @@ component DelegationService {
     moves up one queue place, which ends the flow. A collect of a task whose
     task status is running and that is not in the live task registry gives no
     result, returns its model, its enqueue time and its start time
-    when one is recorded, read from the task record, and says that the task
+    when one is recorded, and the live report of its latest turn when it has
+    a start time, read from the task record, and says that the task
     belongs to another process, which ends the flow. A cancel of such a task
     reports that it belongs to another process and cannot be cancelled here,
     and changes nothing, which ends the flow.
@@ -610,6 +627,10 @@ component DelegationService {
     collected through its collected marker, and a collect must never give a
     collected turn again nor skip an uncollected one.
 
+    A live part must never come from the event log or from any source other
+    than the live report of the latest turn of a running task, and a status
+    line must never give a live part for a task that is not running.
+
     A continuation must reach only a task of its own parent session id and
     must never change the frozen agent definition of that task, and
     DelegationService must pass its follow-up message to TaskCore unchanged.
@@ -769,6 +790,12 @@ component DelegationService {
     gives the instruction to wait for them. A task
     ended by a session cancel gives the stop notice and no completion notice.
 
+    A listing of a running task whose turn holds a live report shows the
+    active tool, the count of model rounds, the age of the last event, the
+    tokens and the context percent, reads unavailable for a figure that the
+    report marks so, and a running task with no live report reads that no
+    live status was reported yet.
+
     A delegation in a project with no agent file and a global file that holds
     a medium tier runs the general agent as a built-in agent on the medium
     tier, with the starter tools of the child driver. A delegation in a project
@@ -880,7 +907,8 @@ component DelegationService {
 
     Let a caller collect the result of the latest turn of a task by task id,
     returning no result
-    while its task status is running, but its start time, or its
+    while its task status is running, but its start time with the live report
+    of its latest turn, or its
     model,
     queue place and enqueue time while it is Pending, and let a caller cancel a
     task by task id.
@@ -906,8 +934,11 @@ component DelegationService {
 
     List the tasks of one parent session id, or of every parent session id,
     each with its task id, its agent, its task status, the time it was
-    created, its start time when one is recorded and its queue place while it
-    is Pending in this process, after running the start-up sweep again.
+    created, its start time when one is recorded, the live report of its
+    latest turn while its task status is running and it has a start time, and
+    its queue place while it is Pending in this process, after running the
+    start-up sweep again. Give no live report for a Pending, abandoned or
+    settled task and none in a completion notice.
 
     Offer a session cancel for one parent session id, and list the tasks of one
     parent session id that are still Pending or live.

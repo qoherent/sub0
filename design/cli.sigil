@@ -94,7 +94,8 @@ component Cli {
     and print
     the
     id,
-    agent, task status and creation time of every task. On subzero attach, read
+    agent, task status and creation time of every task, with the live part
+    after the task status of a task that runs. On subzero attach, read
     the launch spec of the task, refuse when the task has no recorded
     launch spec or its task status is running, and otherwise ask the
     driver registry for

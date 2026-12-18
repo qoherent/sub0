@@ -72,7 +72,7 @@ agents:
       medium: { thinking: high }
 ```
 
-The top-level keys are `enabled`, `require_agent`, `skills`, `models`, `routing` and `agents`.
+The top-level keys are `enabled`, `require_agent`, `skills`, `models`, `routing`, `await` and `agents`.
 `models` holds `tiers` and `parallel`. A file that still holds an `endpoints`
 key fails to load; see [`endpoints:` is a load error](#endpoints-is-a-load-error).
 After merging with the global file, the configuration must contain
@@ -399,7 +399,10 @@ reported as retryable.
 
 **Discarding.** Merge what you want with plain git, then discard: the `discard`
 tool on Claude Code, `subzero_discard` and `/subzero discard <id> [--force]` on
-pi, and `subzero discard <task id> [--force]` on the command line. It removes the
+pi, and `subzero discard <task id> [--force]` on the command line. On pi,
+`subzero_discard` takes one task id or a list of them: every id is checked before
+any is discarded, each id gets its own outcome line, a refusal does not stop the
+others, and `force` applies to every id in the call. It removes the
 worktree and its branch, and refuses a task that is running (in this process or
 another), a branch whose commits the project root's `HEAD` does not reach, and a
 worktree with uncommitted changes, unless you pass `force`. It also checks the
@@ -575,6 +578,44 @@ plain "use a subagent" requests. Read
 [what a large tier changes](../README.md#what-configuring-a-large-tier-changes)
 before adding it.
 
+## await: how long a pi await waits
+
+```yaml
+await:
+  heartbeat: 600
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `heartbeat` | `600` | Seconds a pi `subzero_await` waits before it returns a status snapshot. A positive number, at most `2147483`. |
+
+`heartbeat` is the only key, and any other key is an error. The default is 600
+seconds, which is 10 minutes. When a pi `subzero_await` has waited that long and a
+task it names is still unfinished, it returns instead of waiting on. This holds
+for `wait_for: all` and for `wait_for: any`.
+
+- **What it returns.** Every result that is already there, whole and marked as
+  delivered, as after a typed message. For each task that is still running, its
+  status line with the live line (the active tool, the turn count, the age of the
+  last event, tokens and context). The text says the pause is routine, that no task
+  was stopped, and that the coordinator may call `subzero_await` again to keep
+  waiting, send a task a message with `subzero_continue`, or cancel it.
+- **It stops nothing.** The tasks keep running, and each still reports by completion
+  notice when it ends. A message you type during the wait wins over the heartbeat.
+- **The model cannot set it.** The interval is not a tool parameter, so the pi tool
+  call line shows no timeout and the model cannot send one. Only this key changes it.
+- **No off switch.** For a long wait set a wide interval. A long training or compute
+  job can run for hours without output, so a value such as `1800` or `3600` suits
+  it better than 600. The largest value is `2147483` seconds, about 25 days.
+- **Claude Code's `await` is not affected.** It keeps its own 30-second default and
+  600-second cap and ignores this block.
+
+The block goes in the project file, in the global file, or both, and merges by key
+like `routing`: a project value replaces the global one, and a project with no
+block inherits the global value. The setting is read again on each await, so an
+edit applies to the next one. A file that holds an `await` key fails to load in an
+older subzero, which reads it as an unknown key; see the changelog.
+
 ## The global file: one setup for every project
 
 `~/.agents/subzero.yaml` is the global file. It holds the models you want in
@@ -609,7 +650,8 @@ inherits the limit of `local/qwen3-coder-30b`.
   `SUBZERO_GLOBAL_CONFIG` (an empty value counts as unset). A missing file
   means there is no global layer.
 - **Allowed keys.** Only `models.tiers`, `models.parallel`,
-  `routing`, `hosts.pi.extensions` and `hosts.pi.named_extensions` (next sections). Any other key, such as `agents`,
+  `routing`, `hosts.pi.extensions` and `hosts.pi.named_extensions` (next sections), and
+  [`await`](#await-how-long-a-pi-await-waits). Any other key, such as `agents`,
   `skills` or `enabled`, is a load error that names the file and the key. Agents
   and skills stay in the project, so a file in your home folder cannot give
   every repository tool access or skill folders.
@@ -769,7 +811,7 @@ What the variables do not prove:
 
 ### How the two files merge
 
-- **By name.** Tiers merge by tier name, limits by model id and routing by key.
+- **By name.** Tiers merge by tier name, limits by model id, and routing and `await` by key.
   A project entry replaces the global entry of the same name whole: a project
   `medium` replaces the model and the thinking level together, so a model never
   keeps a thinking level chosen for another one. Entries the project does not
@@ -1033,7 +1075,10 @@ These appear in design.md but are not read by this preview. The global file
 | `agent file is missing` | There is no `.agents/subzero.yaml` under the project root and the global file has no `medium` tier. Run `/subzero:init` in Claude Code or `/subzero init` in pi. |
 | `agent file is malformed` | The YAML does not parse, or a top-level section has the wrong type. The message names the file and says where. |
 | `global file is malformed` | The same for `~/.agents/subzero.yaml`. It fails every project that is on. |
-| `the global file holds only` | The global file has a key other than `models.tiers`, `models.parallel`, `routing` and `hosts`. The message names the file and the key. |
+| `the global file holds only` | The global file has a key other than `models.tiers`, `models.parallel`, `routing`, `await` and `hosts`. The message names the file and the key. |
+| `await: must be a map` | The `await` key holds something other than a map. |
+| `await: unknown key "<key>"` | The `await` block holds a key other than `heartbeat`. |
+| `await: heartbeat must be a positive number of seconds, at most 2147483` | `heartbeat` is zero, negative, not finite, too large for a timer, or not a number. |
 | `subzero is switched off for this project` | The project file says `enabled: false`. Remove it to turn subzero on here. |
 | `the medium tier is required in models.tiers` | The file has no `medium` tier. Add one, or run `init`. |
 | `agent "<name>": description is required` | A named agent has no description. |
