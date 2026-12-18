@@ -37,7 +37,6 @@ describe('RunActivity', () => {
     const { activity } = clocked();
     activity.onEvent(end('ghost', 'edit'));
     expect(activity.activeTool()).toBeUndefined();
-    expect(activity.lastActiveTool()).toBeUndefined();
     expect(activity.describeLastTool()).toBe('none');
   });
 
@@ -53,7 +52,6 @@ describe('RunActivity', () => {
     expect(activity.activeTool()).toMatchObject({ tool: 'bash' });
     activity.onEvent(end('b', 'bash'));
     expect(activity.activeTool()).toBeUndefined();
-    expect(activity.lastActiveTool()).toBe('bash');
     expect(activity.describeLastTool()).toBe('bash');
   });
 

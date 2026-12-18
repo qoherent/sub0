@@ -197,19 +197,21 @@ function workspaceLines(workspace: WorkspaceFacts): string[] {
   return lines;
 }
 
+const LIMIT_ADVICE = 'the run was stopped by a limit of its agent; its session and worktree are kept, so continue the task or start a new one from its branch';
+
 /** The advice line of a failure kind, when it has one. A kind missing from the map is a type error. */
 const FAILURE_ADVICE: Record<FailureKind, string | undefined> = {
   timeout: undefined,
   crashed: undefined,
   error: undefined,
   skill_mismatch: undefined,
-  idle_timeout: 'the run was stopped by a limit of its agent; its session and worktree are kept, so continue the task or start a new one from its branch',
-  max_turns: 'the run was stopped by a limit of its agent; its session and worktree are kept, so continue the task or start a new one from its branch',
-  max_tokens: 'the run was stopped by a limit of its agent; its session and worktree are kept, so continue the task or start a new one from its branch',
+  idle_timeout: LIMIT_ADVICE,
+  max_turns: LIMIT_ADVICE,
+  max_tokens: LIMIT_ADVICE,
 };
 
 /** Resident memory as a person reads it: `3.5 GB` or `210 MB`. */
-export function formatMemory(kb: number): string {
+function formatMemory(kb: number): string {
   const mb = kb / 1024;
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
 }

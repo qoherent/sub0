@@ -413,7 +413,8 @@ export class TaskStore implements TaskRecordWriter {
    * owner died keeps its last status and has no result, so a reader shows it only for a task that is running.
    */
   readLive(taskId: string): LiveStatus | null {
-    const latest = this.latestTurn(taskId);
+    const number = this.turnNumbers(taskId).at(-1);
+    const latest = number === undefined ? null : this.readTurn(taskId, number);
     return latest !== null && latest.result === undefined ? (latest.live ?? null) : null;
   }
 

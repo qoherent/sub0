@@ -7,10 +7,9 @@ import type { AgentDefinition, ThinkingLevel, Workspace } from '../config/agent-
 export type ChildRunState = 'Pending' | 'Starting' | 'Live' | 'Settled' | 'Failed' | 'Cancelled';
 export const ENDED_STATES: ReadonlySet<ChildRunState> = new Set(['Settled', 'Failed', 'Cancelled']);
 
-export type FailureKind = 'timeout' | 'crashed' | 'error' | 'skill_mismatch' | 'idle_timeout' | 'max_turns' | 'max_tokens';
-
 /** The failure kinds that a limit of the agent definition set, as opposed to a fault of the run. */
-export const LIMIT_FAILURE_KINDS: readonly FailureKind[] = ['idle_timeout', 'max_turns', 'max_tokens'];
+export type LimitFailureKind = 'idle_timeout' | 'max_turns' | 'max_tokens';
+export type FailureKind = 'timeout' | 'crashed' | 'error' | 'skill_mismatch' | LimitFailureKind;
 export type ResultStatus = 'completed' | 'truncated' | 'failed' | 'cancelled';
 
 /** A measure the driver could not report. It is never written as zero. */

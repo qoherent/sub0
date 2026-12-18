@@ -100,7 +100,7 @@ function isFile(file: string): boolean {
   }
 }
 
-function realPathOf(file: string): string {
+export function realPathOf(file: string): string {
   try {
     return realpathSync(file);
   } catch {

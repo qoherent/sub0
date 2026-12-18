@@ -5,11 +5,12 @@
 // descendant inherits even after it is reparented away from pi. macOS shows that environment for the user's own
 // processes except Apple-signed binaries, so a worktree task also matches, narrowly, by working directory.
 import { execFile } from 'node:child_process';
-import { readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { readFileSync, readlinkSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { LeftoverProcess, LeftoverReport } from '../core/types.js';
-import { RUN_TASK_ENV } from './launch.js';
+import { RUN_TASK_ENV, realPathOf } from './launch.js';
 
 const run = promisify(execFile);
 
@@ -61,7 +62,7 @@ export interface Leftover {
 }
 
 /** True when a platform the inspector reads is the one running. */
-export function supportedPlatform(): boolean {
+function supportedPlatform(): boolean {
   return process.platform === 'darwin' || process.platform === 'linux';
 }
 
@@ -102,20 +103,6 @@ function inside(directory: string, root: string): boolean {
   return real === root || real.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 }
 
-function realPathOf(file: string): string {
-  try {
-    return realpathSync(file);
-  } catch {
-    return file;
-  }
-}
-
-/** The real path of a worktree, so macOS `/var` and `/private/var` agree. */
-export function worktreeRealPath(directory: string): string {
-  return realPathOf(directory);
-}
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** True while the process the target was found as still runs: same start time and not a zombie. */
 async function stillRuns(inspector: ProcessInspector, target: ProcessInfo): Promise<boolean> {
@@ -134,9 +121,9 @@ export async function killLeftovers(
   graceMs: number,
 ): Promise<{ killed: Leftover[]; running: Leftover[] }> {
   const signalled: Leftover[] = [];
-  for (const target of found) {
-    // A PID reused between the scan and now is somebody else's.
-    if (!(await stillRuns(inspector, target.info))) continue;
+  // A PID reused between the scan and now is somebody else's.
+  const same = await Promise.all(found.map((target) => stillRuns(inspector, target.info)));
+  for (const target of found.filter((_, i) => same[i])) {
     try {
       inspector.signal(target.info.pid, 'SIGTERM');
       signalled.push(target);
@@ -163,9 +150,8 @@ async function waitUntilGone(inspector: ProcessInspector, targets: readonly Left
   let alive = [...targets];
   const end = Date.now() + ms;
   while (alive.length > 0) {
-    const next: Leftover[] = [];
-    for (const target of alive) if (await stillRuns(inspector, target.info)) next.push(target);
-    alive = next;
+    const running = await Promise.all(alive.map((target) => stillRuns(inspector, target.info)));
+    alive = alive.filter((_, i) => running[i]);
     if (alive.length === 0 || Date.now() >= end) break;
     await sleep(Math.min(POLL_MS, Math.max(1, end - Date.now())));
   }
@@ -270,12 +256,12 @@ function uid(): string {
 export class SystemProcesses implements ProcessInspector {
   async list(): Promise<ProcessInfo[]> {
     if (!supportedPlatform()) throw new Error(`leftover processes are not looked for on ${process.platform}`);
-    const plain = parsePlainRows(await outputOf('ps', ['-ww', '-u', uid(), '-o', PLAIN_COLUMNS]));
+    const plainText = outputOf('ps', ['-ww', '-u', uid(), '-o', PLAIN_COLUMNS]);
     if (process.platform === 'linux') {
-      return plain.map((row) => ({ ...row, environment: readProcEnvironment(row.pid) }));
+      return parsePlainRows(await plainText).map((row) => ({ ...row, environment: readProcEnvironment(row.pid) }));
     }
-    const extended = parseExtendedRows(await outputOf('ps', ['-E', '-ww', '-u', uid(), '-o', 'pid=,command=']));
-    return pairWithEnvironment(plain, extended);
+    const extendedText = outputOf('ps', ['-E', '-ww', '-u', uid(), '-o', 'pid=,command=']);
+    return pairWithEnvironment(parsePlainRows(await plainText), parseExtendedRows(await extendedText));
   }
 
   async workingDirectories(pids: readonly number[]): Promise<Map<number, string>> {

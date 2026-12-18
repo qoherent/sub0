@@ -33,18 +33,19 @@ export class RunActivity {
   onEvent(event: ActivityEvent): number {
     if (event.type === 'response') return this.rounds;
     this.lastEventMs = this.now();
+    const id = typeof event.toolCallId === 'string' ? event.toolCallId : undefined;
     switch (event.type) {
       case 'turn_start':
         this.rounds += 1;
         break;
       case 'tool_execution_start':
-        if (typeof event.toolCallId === 'string') this.open.set(event.toolCallId, { tool: String(event.toolName), startedMs: this.lastEventMs });
+        if (id !== undefined) this.open.set(id, { tool: String(event.toolName), startedMs: this.lastEventMs });
         break;
       case 'tool_execution_end': {
         // An end for a call that never started is ignored.
-        const call = typeof event.toolCallId === 'string' ? this.open.get(event.toolCallId) : undefined;
-        if (call !== undefined && typeof event.toolCallId === 'string') {
-          this.open.delete(event.toolCallId);
+        const call = id === undefined ? undefined : this.open.get(id);
+        if (id !== undefined && call !== undefined) {
+          this.open.delete(id);
           this.finishedTool = call.tool;
         }
         break;
@@ -82,11 +83,6 @@ export class RunActivity {
     let earliest: { tool: string; startedMs: number } | undefined;
     for (const call of this.open.values()) if (earliest === undefined || call.startedMs < earliest.startedMs) earliest = call;
     return earliest;
-  }
-
-  /** The tool a message names: the earliest-started open one, else the last one that ended. */
-  lastActiveTool(): string | undefined {
-    return this.activeTool()?.tool ?? this.finishedTool;
   }
 
   /** The tool a message names, with a note when it is still open. */

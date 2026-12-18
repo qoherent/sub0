@@ -25,6 +25,7 @@ import {
   type HostModel,
   type LaunchSpec,
   type LeftoverReport,
+  type LimitFailureKind,
   type Measure,
   type ModelCheckFailure,
   type ModelCheckRequest,
@@ -35,9 +36,9 @@ import {
   type StarterTools,
   type Unavailable,
 } from '../core/types.js';
-import { attachAssignments, attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf, type PiExtensions } from './launch.js';
+import { attachAssignments, attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf, realPathOf, type PiExtensions } from './launch.js';
 import { RunActivity } from './activity.js';
-import { LEFTOVER_GRACE_MS, SystemProcesses, buildReport, findLeftovers, killLeftovers, worktreeRealPath, type ProcessInspector } from './leftovers.js';
+import { LEFTOVER_GRACE_MS, SystemProcesses, buildReport, findLeftovers, killLeftovers, type ProcessInspector } from './leftovers.js';
 import { missingSkills, prepareOverlay } from './overlay.js';
 import { PiRpcClient, type PiEvent, type PiResponse } from './rpc-client.js';
 
@@ -535,7 +536,7 @@ function deadline(ms: number): { promise: Promise<'timeout'>; clear(): void } {
   return { promise, clear: () => clearTimeout(timer) };
 }
 
-type Stop = { status: 'cancelled' } | { status: 'failed'; failureKind: 'timeout' | 'idle_timeout' | 'max_turns' | 'max_tokens'; message: string };
+type Stop = { status: 'cancelled' } | { status: 'failed'; failureKind: 'timeout' | LimitFailureKind; message: string };
 type Raced<T> = { kind: 'value'; value: T } | { kind: 'stop' } | { kind: 'exit' };
 
 class PiChildRun {
@@ -685,7 +686,7 @@ class PiChildRun {
   }
 
   /** A stop for a passed limit: the limit, what was seen, and the tool that was last active. */
-  private trip(failureKind: 'idle_timeout' | 'max_turns' | 'max_tokens', what: string): Stop {
+  private trip(failureKind: LimitFailureKind, what: string): Stop {
     return { status: 'failed', failureKind, message: bounded(`${what}; last active tool: ${this.activity.describeLastTool()}`) };
   }
 
@@ -1213,7 +1214,7 @@ class PiChildRun {
     const { taskId, workingDirectory, projectRoot } = this.request;
     try {
       const inspector = this.options.processes ?? new SystemProcesses();
-      const worktree = workingDirectory !== undefined && path.resolve(workingDirectory) !== path.resolve(projectRoot) ? worktreeRealPath(workingDirectory) : undefined;
+      const worktree = workingDirectory !== undefined && path.resolve(workingDirectory) !== path.resolve(projectRoot) ? realPathOf(workingDirectory) : undefined;
       const found = await findLeftovers(inspector, { taskId, excludePids: [process.pid, this.child.pid], ...(worktree !== undefined ? { worktree } : {}) });
       if (!kill) return buildReport([], found);
       const { killed, running } = await killLeftovers(inspector, found, this.options.leftoverGraceMs ?? LEFTOVER_GRACE_MS);
