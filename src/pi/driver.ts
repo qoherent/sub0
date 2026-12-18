@@ -529,7 +529,7 @@ function deadline(ms: number): { promise: Promise<'timeout'>; clear(): void } {
   return { promise, clear: () => clearTimeout(timer) };
 }
 
-type Stop = { status: 'cancelled' } | { status: 'failed'; failureKind: 'timeout'; message: string };
+type Stop = { status: 'cancelled' } | { status: 'failed'; failureKind: 'timeout' | 'idle_timeout' | 'max_turns' | 'max_tokens'; message: string };
 type Raced<T> = { kind: 'value'; value: T } | { kind: 'stop' } | { kind: 'exit' };
 
 class PiChildRun {
@@ -555,6 +555,7 @@ class PiChildRun {
   private unknownModel = false;
   private sessionFile: string | undefined;
   private timer: NodeJS.Timeout | null = null;
+  private idleTimer: NodeJS.Timeout | null = null;
   private readonly log: (message: string) => void;
   /** The usage baseline of a resumed run: pi's session stats before the prompt. Null when pi gave none. */
   private baseline: any | null | undefined;
@@ -655,6 +656,33 @@ class PiChildRun {
     this.timer = setTimeout(checkDeadline, Math.min(agent.timeout * 1000, MAX_TIMER_MS));
   }
 
+  /**
+   * The idle limit: one timer from spawn, never restarted by an event. When it fires it compares the age of the
+   * last event with the limit and either trips or sleeps for the remainder, so an event costs the timer nothing.
+   * It starts at spawn, so time spent Pending never counts, and a steer does not touch it.
+   */
+  private armIdle(): void {
+    const limit = this.request.agent.idleTimeout;
+    if (limit === undefined) return;
+    const check = () => {
+      this.idleTimer = null;
+      if (this.stop !== null || this.finished || this.settledSeen) return;
+      const age = Date.now() - this.activity.lastEventAt;
+      const remaining = limit * 1000 - age;
+      if (remaining > 0) {
+        this.idleTimer = setTimeout(check, Math.min(remaining, MAX_TIMER_MS));
+        return;
+      }
+      this.requestStop(this.trip('idle_timeout', `idle_timeout ${limit}s: no pi event for ${Math.round(age / 1000)}s`));
+    };
+    this.idleTimer = setTimeout(check, Math.min(limit * 1000, MAX_TIMER_MS));
+  }
+
+  /** A stop for a passed limit: the limit, what was seen, and the tool that was last active. */
+  private trip(failureKind: 'idle_timeout' | 'max_turns' | 'max_tokens', what: string): Stop {
+    return { status: 'failed', failureKind, message: bounded(`${what}; last active tool: ${this.activity.describeLastTool()}`) };
+  }
+
   async execute(): Promise<ChildOutcome> {
     try {
       return await this.main();
@@ -662,6 +690,7 @@ class PiChildRun {
       this.finished = true;
       this.triggerEnded();
       if (this.timer !== null) clearTimeout(this.timer);
+      if (this.idleTimer !== null) clearTimeout(this.idleTimer);
       if (this.liveTimer !== null) clearTimeout(this.liveTimer);
       if (this.statsTimer !== null) clearTimeout(this.statsTimer);
       this.signalGroup('SIGKILL'); // no grandchild of the group may remain
@@ -711,6 +740,7 @@ class PiChildRun {
     this.spawnChild(command);
     // The timeout starts at spawn and covers skill verification and the turn; a delivered steer restarts it.
     this.armTimer();
+    this.armIdle();
 
     const state = await this.race(this.client!.send({ type: 'get_state' }));
     if (state.kind !== 'value') return this.interrupted(state.kind);
@@ -906,11 +936,20 @@ class PiChildRun {
     if (this.liveRunning()) {
       this.takeStats(stats);
       this.noteLive();
+      this.checkTokens();
     }
     if (this.statsAgain) {
       this.statsAgain = false;
       this.requestStats();
     }
+  }
+
+  /** Stop the run when the tokens of this turn passed the limit. Never on a figure that is not available. */
+  private checkTokens(): void {
+    const limit = this.request.agent.maxTokens;
+    const used = this.activity.tokens;
+    if (limit === undefined || this.tokensUnavailable || typeof used !== 'number' || used <= limit) return;
+    this.requestStop(this.trip('max_tokens', `max_tokens ${limit}: ${used} tokens used this turn`));
   }
 
   /** Fold one stats answer into the activity: the turn's tokens are pi's total less the baseline. */
@@ -941,8 +980,13 @@ class PiChildRun {
 
   private onPiEvent(event: PiEvent): void {
     // Any record but a matched response is activity, and noting it is a field write: no timer, no I/O.
-    this.activity.onEvent(event);
+    const rounds = this.activity.onEvent(event);
     this.noteLive();
+    // The round that exceeds the limit is stopped as it starts, before it spends tokens.
+    const maxTurns = this.request.agent.maxTurns;
+    if (event.type === 'turn_start' && maxTurns !== undefined && rounds > maxTurns) {
+      this.requestStop(this.trip('max_turns', `max_turns ${maxTurns}: pi turn ${rounds} started`));
+    }
     switch (event.type) {
       case 'tool_execution_start': {
         const target = targetPath(event.args);

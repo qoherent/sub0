@@ -993,26 +993,27 @@ if (process.argv.includes('--version')) console.log('0.87.0');
   });
 });
 
+const settle = [{ emit: { type: 'turn_end', message: {}, toolResults: [] } }, { emit: { type: 'agent_end', messages: [], willRetry: false } }, { emit: { type: 'agent_settled' } }];
+const assistantEnd = { emit: { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'x' }], stopReason: 'stop' } } };
+const stats = (total: number, percent?: number | null) => ({
+  tokens: { input: total, output: 0, cacheRead: 0, cacheWrite: 0, total },
+  cost: 0,
+  ...(percent === undefined ? {} : { contextUsage: percent === null ? null : { tokens: total, contextWindow: 131072, percent } }),
+});
+const liveOf = (events: DomainEvent[]) => events.filter((e): e is Extract<DomainEvent, { kind: 'live_status' }> => e.kind === 'live_status').map((e) => e.status);
+const statsReads = (fake: { log(): any[] }) => fake.log().filter((l) => l.command === 'get_session_stats').length;
+
+function live(scenario: Record<string, unknown>, options: Partial<PiDriverOptions> = {}, patch: Partial<AgentDefinition> = {}) {
+  const root = makeProject();
+  const fake = fakePiEnv(scenario);
+  const driver = new PiDriver({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir(), abortWaitMs: 300, killWaitMs: 300, log: () => {}, ...options });
+  const agent = { ...getAgent(root, 'helper'), ...patch };
+  const events: DomainEvent[] = [];
+  return { root, fake, driver, agent, events, start: () => driver.start(request(root, agent, 'brief'), (e) => events.push(e)) };
+}
+
+
 describe('PiDriver live capture', () => {
-  const settle = [{ emit: { type: 'turn_end', message: {}, toolResults: [] } }, { emit: { type: 'agent_end', messages: [], willRetry: false } }, { emit: { type: 'agent_settled' } }];
-  const assistantEnd = { emit: { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'x' }], stopReason: 'stop' } } };
-  const stats = (total: number, percent?: number | null) => ({
-    tokens: { input: total, output: 0, cacheRead: 0, cacheWrite: 0, total },
-    cost: 0,
-    ...(percent === undefined ? {} : { contextUsage: percent === null ? null : { tokens: total, contextWindow: 131072, percent } }),
-  });
-  const liveOf = (events: DomainEvent[]) => events.filter((e): e is Extract<DomainEvent, { kind: 'live_status' }> => e.kind === 'live_status').map((e) => e.status);
-  const statsReads = (fake: { log(): any[] }) => fake.log().filter((l) => l.command === 'get_session_stats').length;
-
-  function live(scenario: Record<string, unknown>, options: Partial<PiDriverOptions> = {}, patch: Partial<AgentDefinition> = {}) {
-    const root = makeProject();
-    const fake = fakePiEnv(scenario);
-    const driver = new PiDriver({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir(), abortWaitMs: 300, killWaitMs: 300, log: () => {}, ...options });
-    const agent = { ...getAgent(root, 'helper'), ...patch };
-    const events: DomainEvent[] = [];
-    return { root, fake, driver, agent, events, start: () => driver.start(request(root, agent, 'brief'), (e) => events.push(e)) };
-  }
-
   it('R13: reports the active tool, its start and the turn count, and moves lastEventAt with the events', async () => {
     const { start, events } = live(
       {
@@ -1172,5 +1173,128 @@ describe('PiDriver live capture', () => {
     await realDelay(200);
     expect([settled, cancelled, crashed].map((r) => liveOf(r.events).length)).toEqual(counts);
     for (const r of [settled, cancelled, crashed]) expect(r.events.at(-1)!.kind).toBe('run_exited');
+  });
+});
+
+describe('PiDriver limits', () => {
+  const turnStart = { emit: { type: 'turn_start' } };
+  const tool = (id: string, name = 'bash') => ({ emit: { type: 'tool_execution_start', toolCallId: id, toolName: name, args: {} } });
+  const toolEnd = (id: string, name = 'bash') => ({ emit: { type: 'tool_execution_end', toolCallId: id, toolName: name, isError: false } });
+  const failure = (outcome: ChildOutcome) => ({ status: outcome.status, kind: outcome.failureKind });
+
+  it('AE1: a silent bash call trips idle_timeout and the message names it; a noisy one does not', async () => {
+    const silent = live({ turn: [turnStart, tool('t1'), { sleep: 1200 }, toolEnd('t1'), assistantEnd, ...settle] }, {}, { idleTimeout: 0.5 });
+    const outcome = await silent.start().outcome;
+    expect(outcome).toMatchObject({ status: 'failed', failureKind: 'idle_timeout' });
+    expect(outcome.message).toMatch(/^idle_timeout 0\.5s: no pi event for \ds; last active tool: bash \(still running\)$/);
+    const noisy = live({ turn: [turnStart, tool('t1'), { stream: { everyMs: 100, forMs: 1500, toolCallId: 't1' } }, toolEnd('t1'), assistantEnd, ...settle] }, {}, { idleTimeout: 0.5 });
+    expect(await noisy.start().outcome).toMatchObject({ status: 'completed' });
+  });
+
+  it('AE2: the turn that passes max_turns fails with its number, and exactly the limit settles', async () => {
+    const four = live({ turn: [turnStart, turnStart, turnStart, turnStart, { hang: true }] }, {}, { maxTurns: 3 });
+    const outcome = await four.start().outcome;
+    expect(outcome).toMatchObject({ status: 'failed', failureKind: 'max_turns' });
+    expect(outcome.message).toMatch(/^max_turns 3: pi turn 4 started; last active tool: none$/);
+    const three = live({ turn: [turnStart, turnStart, turnStart, assistantEnd, ...settle] }, {}, { maxTurns: 3 });
+    expect(await three.start().outcome).toMatchObject({ status: 'completed' });
+  });
+
+  it('AE2: a continuation counts from zero', async () => {
+    const { driver, agent, root } = live({ launches: [{ turn: [turnStart, turnStart, turnStart, assistantEnd, ...settle] }, { turn: [turnStart, turnStart, turnStart, assistantEnd, ...settle] }] }, {}, { maxTurns: 3 });
+    expect(await driver.start(request(root, agent, 'first'), () => {}).outcome).toMatchObject({ status: 'completed' });
+    expect(await driver.port.resume!(request(root, agent, 'first'), 'again', () => {}).outcome).toMatchObject({ status: 'completed' });
+  });
+
+  it('AE2: a delivered steer leaves the count where it was, and the fourth turn still trips', async () => {
+    const { start, fake, events } = live({ turn: [turnStart, turnStart, { awaitSteer: true }, turnStart, turnStart, { hang: true }] }, {}, { maxTurns: 3 });
+    const run = start();
+    await until(() => commandsSent(fake.log()).includes('prompt'));
+    expect(await run.steer!('hurry')).toBe('delivered');
+    const outcome = await run.outcome;
+    expect(failure(outcome)).toEqual({ status: 'failed', kind: 'max_turns' });
+    expect(outcome.message).toContain('pi turn 4 started');
+    expect(events.some((e) => e.kind === 'warning')).toBe(false);
+  });
+
+  it('AE3: max_tokens fails with the observed figure, less the baseline of a resumed turn', async () => {
+    const rising = [turnStart, { setStats: stats(2000) }, assistantEnd, { sleep: 100 }, { setStats: stats(6000) }, assistantEnd, { hang: true }];
+    const first = live({ stats: stats(6000), turn: rising }, { statsThrottleMs: 20 }, { maxTokens: 5000 });
+    const outcome = await first.start().outcome;
+    expect(outcome).toMatchObject({ status: 'failed', failureKind: 'max_tokens' });
+    expect(outcome.message).toMatch(/^max_tokens 5000: 6000 tokens used this turn; last active tool: none$/);
+    // On a resumed turn the 1500 tokens of the session before it do not count.
+    const { driver, agent, root } = live({ launches: [{ stats: stats(1500) }, { stats: stats(6000), turn: rising }] }, { statsThrottleMs: 20 }, { maxTokens: 5000 });
+    await driver.start(request(root, agent, 'first'), () => {}).outcome;
+    const resumed = await driver.port.resume!(request(root, agent, 'first'), 'again', () => {}).outcome;
+    expect(resumed).toMatchObject({ status: 'failed', failureKind: 'max_tokens' });
+    expect(resumed.message).toContain('6000 tokens used this turn');
+    const under = live({ stats: stats(1000), turn: [turnStart, { setStats: stats(1000) }, assistantEnd, { sleep: 100 }, assistantEnd, ...settle] }, { statsThrottleMs: 20 }, { maxTokens: 5000 });
+    expect(await under.start().outcome).toMatchObject({ status: 'completed' });
+  });
+
+  it('AE5: the first limit to pass wins, timeout against idle_timeout in either order', async () => {
+    const busy = live({ turn: [turnStart, { stream: { everyMs: 50, forMs: 3000 } }, assistantEnd, ...settle] }, {}, { timeout: 1, idleTimeout: 5 });
+    expect(await busy.start().outcome).toMatchObject({ status: 'failed', failureKind: 'timeout' });
+    const quiet = live({ turn: [turnStart, { hang: true }] }, {}, { timeout: 5, idleTimeout: 1 });
+    expect(await quiet.start().outcome).toMatchObject({ status: 'failed', failureKind: 'idle_timeout' });
+  });
+
+  it('ends a trip as a cancel does: clear_queue, abort, the usage read, then exit, keeping the session file and the usage', async () => {
+    const { start, fake, events } = live({ stats: stats(1200), turn: [turnStart, { hang: true }] }, {}, { idleTimeout: 0.4 });
+    const outcome = await start().outcome;
+    expect(outcome).toMatchObject({ status: 'failed', failureKind: 'idle_timeout' });
+    expect(commandsSent(fake.log()).slice(-4)).toEqual(['clear_queue', 'abort', 'get_last_assistant_text', 'get_session_stats']);
+    expect(outcome.sessionFile).toMatch(/\.jsonl$/);
+    expect(outcome.usage.totalTokens).toBe(1200);
+    expect(events.filter((e) => e.kind === 'run_exited')).toHaveLength(1);
+  });
+
+  it('a trip after agent_settled changes nothing, and a trip answers a later steer as stopping', async () => {
+    const slowExit = live({ ignoreStdinEnd: true, turn: [turnStart, assistantEnd, ...settle] }, {}, { idleTimeout: 0.1 });
+    expect(await slowExit.start().outcome).toMatchObject({ status: 'completed' });
+    const hung = live({ turn: [turnStart, { hang: true }] }, {}, { idleTimeout: 0.3 });
+    const run = hung.start();
+    expect(await run.outcome).toMatchObject({ failureKind: 'idle_timeout' });
+    expect(await run.steer!('late')).toBe('stopping');
+  });
+
+  it('a cancel that comes first is the one termination, and a limit passing later changes nothing', async () => {
+    const { start, fake } = live({ turn: [turnStart, { hang: true }] }, {}, { idleTimeout: 0.5 });
+    const run = start();
+    await until(() => commandsSent(fake.log()).includes('prompt'));
+    run.cancel();
+    expect(await run.outcome).toMatchObject({ status: 'cancelled' });
+    await realDelay(700);
+    expect((await run.outcome).failureKind).toBeUndefined();
+  });
+
+  it('never trips max_tokens on tokens it cannot measure', async () => {
+    const { start, events } = live(
+      { stats: stats(0), turn: [turnStart, ...[1, 2, 3, 4].flatMap(() => [{ setStats: stats(0) }, assistantEnd, { sleep: 40 }]), assistantEnd, ...settle] },
+      { statsThrottleMs: 10 },
+      { maxTokens: 1 },
+    );
+    expect(await start().outcome).toMatchObject({ status: 'completed' });
+    expect(events.filter((e) => e.kind === 'warning')).toHaveLength(1);
+    const noBaseline = live({ failStatsFirst: 1, turn: [turnStart, { setStats: stats(9000) }, assistantEnd, { sleep: 100 }, assistantEnd, ...settle] }, { statsThrottleMs: 10 }, { maxTokens: 1 });
+    mkdirSync(path.join(noBaseline.root, '.agents', 'subzero', 'sessions'), { recursive: true });
+    writeFileSync(path.join(noBaseline.root, '.agents', 'subzero', 'sessions', '2026-11-03_sz-abcdef.jsonl'), JSON.stringify({ kind: 'prompt', message: 'x', usage: stats(100) }) + '\n');
+    const resumed = await noBaseline.driver.port.resume!(request(noBaseline.root, noBaseline.agent, 'x'), 'again', () => {}).outcome;
+    expect(resumed).toMatchObject({ status: 'completed' });
+  });
+
+  it('starts the idle clock at spawn, so a pi that is slow to answer get_state fails before any prompt', async () => {
+    const { start, fake, events } = live({ stateDelay: 900 }, {}, { idleTimeout: 0.3 });
+    const outcome = await start().outcome;
+    expect(outcome).toMatchObject({ status: 'failed', failureKind: 'idle_timeout' });
+    expect(outcome.message).toContain('last active tool: none');
+    expect(events.some((e) => e.kind === 'prompt_sent')).toBe(false);
+    expect(commandsSent(fake.log())).not.toContain('prompt');
+  });
+
+  it('an agent with none of the limits runs as it did, and a response of its own never counts as activity', async () => {
+    const { start } = live({ turn: [turnStart, { sleep: 300 }, assistantEnd, ...settle] });
+    expect(await start().outcome).toMatchObject({ status: 'completed' });
   });
 });

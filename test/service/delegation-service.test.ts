@@ -478,6 +478,33 @@ describe('DelegationService', () => {
     await until(() => !isAlive(fake.log()[0].pid));
   });
 
+  it('covers R9: time queued behind the parallel limit counts toward no limit', async () => {
+    const yaml = DEFAULT_YAML.replace('    skills: [alpha, beta]\n    tools: [read, write]\n    timeout: 30\n', '    skills: [alpha, beta]\n    tools: [read, write]\n    timeout: 30\n    idle_timeout: 0.6\n');
+    const root = makeProject(yaml);
+    const busy = [
+      { emit: { type: 'turn_start' } },
+      { stream: { everyMs: 100, forMs: 1200 } },
+      { emit: { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], stopReason: 'stop' } } },
+      { emit: { type: 'turn_end', message: {}, toolResults: [] } },
+      { emit: { type: 'agent_end', messages: [], willRetry: false } },
+      { emit: { type: 'agent_settled' } },
+    ];
+    const fake = fakePiEnv({ turn: busy });
+    const svc = new DelegationService({
+      env: { SUBZERO_PROJECT_DIR: root },
+      warn: () => {},
+      kernel: piKernel({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir() }).kernel,
+    });
+    const first = await svc.delegate({ agent: 'helper', briefText: 'one', parentSessionId: 'A' }, { wait: false });
+    const second = await svc.delegate({ agent: 'helper', briefText: 'two', parentSessionId: 'A' }, { wait: false });
+    expect(second.kind).toBe('queued');
+    const taskId = (reply: DelegateReply) => (reply.kind === 'result' ? reply.result.taskId : reply.taskId);
+    // The second task waits about 1.3 s, more than twice its idle limit, and still runs to the end.
+    for (const reply of [first, second]) {
+      expect(await svc.waitFor(taskId(reply), 20_000)).toMatchObject({ kind: 'result', result: { status: 'completed' } });
+    }
+  }, 30_000);
+
   it('runs a delegation end to end on the fake pi', async () => {
     const root = makeProject();
     const fake = fakePiEnv();
