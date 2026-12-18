@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AgentRequiredError, LoadError, MissingAgentFileError, ProjectDisabledError, TierError, UnknownAgentError, UnresolvedRootError } from '../../src/config/agent-config.js';
-import { unavailableUsage, type ChildPort, type StarterTools } from '../../src/core/types.js';
+import { unavailableUsage, type ChildPort, type LiveStatus, type StarterTools } from '../../src/core/types.js';
 import { DelegationService, EmptyBriefError, renderBrief, type DelegateReply } from '../../src/service/delegation-service.js';
 import { describeTaskReply, formatResult } from '../../src/service/status-text.js';
 import { TaskStore } from '../../src/store/task-store.js';
@@ -2028,5 +2028,95 @@ describe('DelegationService settle listener', () => {
     await until(() => reports.some((r) => r.turn === 2));
     expect(reports.filter((r) => r.turn === 2)).toHaveLength(1);
     expect(reports.find((r) => r.turn === 2)).toMatchObject({ taskId, result: { status: 'cancelled' } });
+  });
+});
+
+describe('DelegationService live status', () => {
+  const status = (piTurns: number): LiveStatus => ({
+    piTurns,
+    activeTool: { tool: 'bash', startedAt: new Date().toISOString() },
+    lastEventAt: new Date().toISOString(),
+    tokens: 1234,
+    contextPercent: 40,
+    updatedAt: new Date().toISOString(),
+  });
+  const ids = (reply: DelegateReply) => (reply.kind === 'result' ? reply.result.taskId : reply.taskId);
+  const PROBE = { probe: { startTime: (pid: number) => (pid === process.pid ? 'now' : pid === 4242 ? 'other' : null) }, owner: { pid: process.pid, startTime: 'now' } };
+
+  it('covers AE7: collect and list carry the live status of a running task, null before any, and none after it settles', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const reply = await svc.delegate({ agent: 'helper', briefText: 'work', parentSessionId: 'A' }, { wait: false });
+    const taskId = ids(reply);
+    await until(() => started.length === 1);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    expect(await svc.collect(taskId, { mark: false })).toMatchObject({ kind: 'running', live: null });
+    expect((await svc.list('A'))[0]).toMatchObject({ status: 'running', live: null });
+    started[0]!.emit({ kind: 'live_status', status: status(3) });
+    expect(await svc.collect(taskId, { mark: false })).toMatchObject({ kind: 'running', live: { piTurns: 3 } });
+    expect((await svc.list('A'))[0]).toMatchObject({ live: { piTurns: 3 } });
+    expect(describeTaskReply(await svc.collect(taskId, { mark: false }), undefined, { collect: 'await', cancel: 'cancel' })).toMatch(/; bash for \d+s, pi turn 3, last event \d+s ago, tokens 1234, context 40%$/);
+    started[0]!.settle({ lastAssistantText: 'done' });
+    await svc.waitFor(taskId, 5000);
+    expect((await svc.list('A'))[0]).not.toHaveProperty('live');
+    const settled = await svc.collect(taskId, { mark: false });
+    if (settled.kind !== 'result') throw new Error('expected a result');
+    expect(formatResult(settled.result)).not.toMatch(/pi turn/);
+  });
+
+  it('gives a queued task, a settled task and an abandoned task that still holds a live status no live part', async () => {
+    const root = makeProject();
+    const { port, started } = manualPort();
+    const svc = service(root, port);
+    await svc.start();
+    const dead = new TaskStore(root, { owner: { pid: 999_999, startTime: 'then' } });
+    dead.createTaskRecord({ taskId: 'sz-deadaa', agent: { name: 'helper' } as never, brief: 'b', createdAt: new Date().toISOString() });
+    dead.appendEvent('sz-deadaa', { kind: 'prompt_sent' }, 1);
+    dead.writeStartTime('sz-deadaa', new Date().toISOString(), 1);
+    dead.writeLive('sz-deadaa', 1, status(9));
+    const done = ids(await svc.delegate({ agent: 'helper', briefText: 'quick', parentSessionId: 'A' }, { wait: false }));
+    await until(() => started.length === 1);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle();
+    await svc.waitFor(done, 5000);
+    const rows = await svc.list();
+    expect(rows.find((row) => row.taskId === 'sz-deadaa')).toMatchObject({ status: 'abandoned' });
+    for (const row of rows) expect(row, row.taskId).not.toHaveProperty('live');
+  });
+
+  it('covers AE7: a running task of another process carries its live status, and its age grows from the stored time', async () => {
+    const root = makeProject();
+    const other = new TaskStore(root, { warn: () => {}, owner: { pid: 4242, startTime: 'other' } });
+    const agent = (await import('../../src/config/agent-config.js')).getAgent(root, 'helper');
+    other.createTaskRecord({ taskId: 'sz-runnng', agent, brief: 'b', model: agent.model, parentSessionId: 'A', createdAt: new Date().toISOString() });
+    other.appendEvent('sz-runnng', { kind: 'prompt_sent' }, 1);
+    other.writeStartTime('sz-runnng', new Date().toISOString(), 1);
+    const { port } = manualPort();
+    const svc = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, warn: () => {}, kernel: kernelWithPort(port), store: PROBE });
+    expect(await svc.collect('sz-runnng', { mark: false })).toMatchObject({ kind: 'other_process', live: null });
+    other.writeLive('sz-runnng', 1, { ...status(7), lastEventAt: new Date(Date.now() - 600_000).toISOString() });
+    const reply = await svc.collect('sz-runnng', { mark: false });
+    expect(reply).toMatchObject({ kind: 'other_process', live: { piTurns: 7 } });
+    expect(describeTaskReply(reply, undefined, { collect: 'await', cancel: 'cancel' })).toMatch(/last event 10m0\ds ago \(tool still running, no output\)/);
+    expect((await svc.list('A'))[0]).toMatchObject({ taskId: 'sz-runnng', live: { piTurns: 7 } });
+  });
+
+  it('leaves the rows of listLiveSession and the completion notice without a live part', async () => {
+    const { port, started } = manualPort();
+    const svc = service(makeProject(), port);
+    const first = ids(await svc.delegate({ agent: 'helper', briefText: 'one', parentSessionId: 'A' }, { wait: false }));
+    const second = ids(await svc.delegate({ agent: 'helper', briefText: 'two', parentSessionId: 'A' }, { wait: false }));
+    await until(() => started.length >= 1);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.emit({ kind: 'live_status', status: status(2) });
+    const rows = await svc.listLiveSession('A');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row).not.toHaveProperty('live');
+    const notice = await svc.notice(first, 'completed', 'A', 'subzero_await');
+    expect(notice).toContain(second);
+    expect(notice).not.toMatch(/pi turn|live status/);
+    started[0]!.settle();
+    await until(() => started.length === 2);
+    started[1]!.settle();
   });
 });

@@ -5,7 +5,7 @@
 // here, so that no front end imports another front end for it.
 import type { StarterResult } from '../config/agent-config.js';
 import { isTaskId } from '../core/ids.js';
-import { isUnavailable, type AttachInvocation, type DomainEvent, type FailureKind, type LeftoverProcess, type LeftoverReport, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
+import { isUnavailable, type AttachInvocation, type DomainEvent, type FailureKind, type LeftoverProcess, type LeftoverReport, type LiveStatus, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
 import type { CollectReply, ContinueReply, DelegateReply, DiscardReply, TaskListing } from './delegation-service.js';
 
 /** The running or queued status a collect reply ends in, or undefined when none of its turns is unsettled. */
@@ -86,10 +86,10 @@ function describeReply(reply: DelegateReply | CollectReply, view: { agent: strin
   }
   if (reply.kind === 'not_found') return `${id} · no such task`;
   const line = reply.kind === 'started' || reply.kind === 'running'
-    ? formatStatusLine({ state: 'running', startedAt: reply.startedAt }, now)
+    ? formatStatusLine({ state: 'running', startedAt: reply.startedAt, ...(reply.kind === 'running' && reply.live !== undefined ? { live: reply.live } : {}) }, now)
     : reply.kind === 'queued'
       ? formatStatusLine({ state: 'queued', model: reply.model, ...(reply.place !== undefined ? { place: reply.place } : {}) }, now)
-      : formatStatusLine(statusFacts({ ...(reply.startedAt !== undefined ? { startedAt: reply.startedAt } : {}), ...(reply.model !== undefined ? { model: reply.model } : {}) }), now);
+      : formatStatusLine(statusFacts({ ...(reply.startedAt !== undefined ? { startedAt: reply.startedAt } : {}), ...(reply.model !== undefined ? { model: reply.model } : {}), ...(reply.live !== undefined ? { live: reply.live } : {}) }), now);
   if (reply.kind === 'started' || reply.kind === 'queued') return `${lead} · ${line}; collect it with ${tools.collect} or cancel it with ${tools.cancel}`;
   if (reply.kind === 'other_process') return `${lead} · ${line}; it belongs to another process, so it cannot be collected or cancelled here`;
   return `${lead} · ${line}`;
@@ -252,11 +252,12 @@ export function formatResult(result: Result): string {
 /** What a reader knows of a task that has no result yet. */
 export type StatusFacts =
   | { state: 'queued'; model?: string; place?: number }
-  | { state: 'running'; startedAt: string };
+  /** `live`: undefined when the reader did not look, null when it looked and found none. */
+  | { state: 'running'; startedAt: string; live?: LiveStatus | null };
 
 /** A task with a start time is running; a task without one has not launched, whatever its stored status says. */
-export function statusFacts(task: { startedAt?: string; model?: string; queuePlace?: number }): StatusFacts {
-  if (task.startedAt !== undefined) return { state: 'running', startedAt: task.startedAt };
+export function statusFacts(task: { startedAt?: string; model?: string; queuePlace?: number; live?: LiveStatus | null }): StatusFacts {
+  if (task.startedAt !== undefined) return { state: 'running', startedAt: task.startedAt, ...(task.live !== undefined ? { live: task.live } : {}) };
   return {
     state: 'queued',
     ...(task.model !== undefined ? { model: task.model } : {}),
@@ -264,10 +265,32 @@ export function statusFacts(task: { startedAt?: string; model?: string; queuePla
   };
 }
 
+/** A last event this old or older gets a neutral note: a silent open tool is not a stuck child. */
+export const QUIET_EVENT_MS = 300_000;
+
+/** An age in ms from an ISO time, or undefined when the time does not parse. */
+function ageOf(iso: string, now: number): string | undefined {
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? undefined : formatElapsed(now - time);
+}
+
+/** The live part of a running task's status line: its tool, turn count, last event, tokens and context, the one place its grammar lives. */
+export function formatLiveStatus(live: LiveStatus, now = Date.now()): string {
+  const tool = live.activeTool === undefined ? 'no tool running' : `${live.activeTool.tool} for ${ageOf(live.activeTool.startedAt, now) ?? 'unavailable'}`;
+  const lastEvent = Date.parse(live.lastEventAt);
+  const quiet = !Number.isNaN(lastEvent) && now - lastEvent >= QUIET_EVENT_MS;
+  const note = !quiet ? '' : live.activeTool === undefined ? ' (no recent events)' : ' (tool still running, no output)';
+  const age = ageOf(live.lastEventAt, now);
+  const context = isUnavailable(live.contextPercent) ? 'unavailable' : `${Math.round(live.contextPercent)}%`;
+  return `${tool}, pi turn ${live.piTurns}, last event ${age === undefined ? 'unavailable' : `${age} ago${note}`}, tokens ${show(live.tokens)}, context ${context}`;
+}
+
 /** The status line of a task with no result: queued with its place and no clock, or running with its start time. */
 export function formatStatusLine(facts: StatusFacts, now = Date.now()): string {
   if (facts.state === 'running') {
-    return `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
+    const line = `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
+    if (facts.live === undefined) return line;
+    return `${line}; ${facts.live === null ? 'no live status reported yet' : formatLiveStatus(facts.live, now)}`;
   }
   const model = facts.model ?? 'unknown';
   // No time waited: a number that grows while the task only waits for a slot reads as a stall.

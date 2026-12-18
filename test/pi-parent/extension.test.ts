@@ -1012,6 +1012,49 @@ describe('pi discard list', () => {
   });
 });
 
+describe('pi live status line', () => {
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+
+  it('covers AE7: subzero_tasks and a subzero_await snapshot show the live part, none-yet before a report', async () => {
+    const root = makeProject(`${TIERED_YAML}await:\n  heartbeat: 0.3\n`);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    const id = idOf(textOf(await run('subagent', { task: 'long job' })));
+    await until(() => runs.length === 1);
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    expect(textOf(await run('subzero_tasks', { task: id }))).toMatch(/; no live status reported yet/);
+    const now = new Date().toISOString();
+    runs[0]!.emit({ kind: 'live_status', status: { piTurns: 2, activeTool: { tool: 'read', startedAt: now }, lastEventAt: now, tokens: 99, contextPercent: 5, updatedAt: now } });
+    const part = /; read for \d+s, pi turn 2, last event \d+s ago, tokens 99, context 5%/;
+    expect(textOf(await run('subzero_tasks', { task: id }))).toMatch(part);
+    expect(textOf(await run('subzero_tasks', {}))).toMatch(part);
+    expect(textOf(await run('subzero_await', { tasks: [id] }))).toMatch(part);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('returns the result of a turn that a limit stopped whole through subzero_await, with its failure line', async () => {
+    const root = makeProject(TIERED_YAML);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    const id = idOf(textOf(await run('subagent', { task: 'long job' })));
+    await until(() => runs.length === 1);
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    runs[0]!.settle({ status: 'failed', failureKind: 'max_turns', message: 'stopped after 5 turns', lastAssistantText: 'partial work' });
+    const text = textOf(await run('subzero_await', { tasks: [id] }));
+    expect(text).toMatch(/failure: max_turns/);
+    expect(text).toContain('partial work');
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+});
+
 describe('pi quiet cancel', () => {
   const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
   const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];

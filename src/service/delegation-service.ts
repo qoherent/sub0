@@ -19,7 +19,7 @@ import {
 } from '../config/agent-config.js';
 import { isTaskId } from '../core/ids.js';
 import { Task, TaskCore, type Turn } from '../core/task-core.js';
-import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type Result, type TaskMeta, type WorkspaceBase, type WorkspaceRecord } from '../core/types.js';
+import { ENDED_STATES, type AttachInvocation, type ChildHostOptionsSource, type ChildRunState, type DomainEvent, type LiveStatus, type Result, type TaskMeta, type WorkspaceBase, type WorkspaceRecord } from '../core/types.js';
 import { Worktrees } from '../workspace/worktree.js';
 import type { Kernel } from '../kernel/kernel.js';
 import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskJson, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
@@ -178,14 +178,16 @@ export type CollectReply =
   | { kind: 'results'; taskId: string; results: TurnResult[]; then?: CollectReply }
   /** The latest turn's result already reached the parent, so a collect for new results has none. */
   | { kind: 'delivered'; taskId: string; turn: number; status: Result['status'] }
-  | { kind: 'running'; taskId: string; startedAt: string }
+  | { kind: 'running'; taskId: string; startedAt: string; live?: LiveStatus | null }
   | ({ kind: 'queued' } & QueuedStatus)
   | { kind: 'abandoned'; taskId: string; workspace?: string }
-  | { kind: 'other_process'; taskId: string; model?: string; enqueuedAt: string; startedAt?: string }
+  | { kind: 'other_process'; taskId: string; model?: string; enqueuedAt: string; startedAt?: string; live?: LiveStatus | null }
   | { kind: 'not_found'; taskId: string };
 
 /** A task as a listing shows it: its record, and its queue place while it is Pending in this process. */
 export interface TaskListing extends TaskView {
+  /** The live status of a running task that has started: null when it has reported none, absent for every other row. */
+  live?: LiveStatus | null;
   queuePlace?: number;
   model?: string;
   tier?: string;
@@ -961,7 +963,7 @@ export class DelegationService {
     const record = store.readTask(taskId);
     if (record === null) return { kind: 'not_found', taskId };
     const latestTurn = record.turns[record.turns.length - 1];
-    const waiting = this.latestStatus(taskId, live, record);
+    const waiting = this.latestStatus(taskId, live, record, store);
     const fresh = record.turns.filter((t) => t.result !== undefined && !store.isCollected(taskId, t.turn));
     if (fresh.length > 0) {
       const results = fresh.map((turn) => this.turnResult(record.turns, turn));
@@ -982,11 +984,11 @@ export class DelegationService {
   }
 
   /** The state of the latest turn when it has no result: running, queued, abandoned or in another process. */
-  private latestStatus(taskId: string, live: Task | undefined, record: TaskRecord): CollectReply | null {
+  private latestStatus(taskId: string, live: Task | undefined, record: TaskRecord, store: TaskStore): CollectReply | null {
     if (record.result !== null) return null;
     if (live !== undefined && live.settledResult === undefined) {
       const reply = this.liveReply(live);
-      return reply.kind === 'started' ? { kind: 'running', taskId, startedAt: reply.startedAt } : reply;
+      return reply.kind === 'started' ? { kind: 'running', taskId, startedAt: reply.startedAt, live: store.readLive(taskId) } : reply;
     }
     if (record.status === 'abandoned') {
       const workspace = this.workspaceText(record.task?.workspace);
@@ -997,7 +999,7 @@ export class DelegationService {
       taskId,
       ...(record.model !== undefined ? { model: record.model } : {}),
       enqueuedAt: record.enqueuedAt,
-      ...(record.startedAt !== undefined ? { startedAt: record.startedAt } : {}),
+      ...(record.startedAt !== undefined ? { startedAt: record.startedAt, live: store.readLive(taskId) } : {}),
     };
   }
 
@@ -1117,16 +1119,18 @@ export class DelegationService {
   }
 
   /** A row as a listing shows it: its queue place while it is Pending in this process, and where its worktree is. */
-  private row(view: TaskView, json: TaskJson | null): TaskListing {
+  private row(view: TaskView, json: TaskJson | null, store?: TaskStore): TaskListing {
     const live = this.registry.get(view.taskId);
     const place = live !== undefined ? this.limiter.place(live.latest) : null;
     const workspace = this.workspaceText(json?.workspace);
-    return { ...view, ...(place !== null ? { queuePlace: place } : {}), ...(workspace !== undefined ? { workspace } : {}) };
+    // Only a running task that has started has a live status, and a reader that passes no store wants none.
+    const status = store !== undefined && view.status === 'running' && view.startedAt !== undefined ? { live: store.readLive(view.taskId) } : {};
+    return { ...view, ...status, ...(place !== null ? { queuePlace: place } : {}), ...(workspace !== undefined ? { workspace } : {}) };
   }
 
   async list(parentSessionId?: string): Promise<TaskListing[]> {
     const { store, views } = await this.views(parentSessionId);
-    return views.map((view) => this.row(view, store.readTaskJson(view.taskId)));
+    return views.map((view) => this.row(view, store.readTaskJson(view.taskId), store));
   }
 
   /** The ids of `ids` that no task in the store has, in order. It reads the index only and marks nothing. */

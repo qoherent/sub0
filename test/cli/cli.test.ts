@@ -119,6 +119,21 @@ describe('Cli', () => {
     expect(out[0]).toMatch(/^sz-[a-z2-7]{6} {2}helper {2}completed {2}\d{4}-/);
   });
 
+  it('covers AE7: the listing shows the live part of a running task, and none-yet before a report', async () => {
+    const root = makeProject();
+    const store = new TaskStore(root);
+    store.createTaskRecord({ taskId: 'sz-runnin', agent: { name: 'helper' } as never, brief: 'b', createdAt: new Date().toISOString() });
+    store.writeStartTime('sz-runnin', new Date().toISOString(), 1);
+    const { run, out } = cli(root);
+    expect(await run('tasks')).toBe(0);
+    expect(out.find((l) => l.startsWith('sz-runnin'))).toMatch(/running, started [^;]*; no live status reported yet/);
+    const now = new Date().toISOString();
+    store.writeLive('sz-runnin', 1, { piTurns: 5, lastEventAt: now, tokens: { unavailable: 'none' }, contextPercent: 30, updatedAt: now });
+    out.length = 0;
+    expect(await run('tasks')).toBe(0);
+    expect(out.find((l) => l.startsWith('sz-runnin'))).toMatch(/; no tool running, pi turn 5, last event \d+s ago, tokens unavailable, context 30%/);
+  });
+
   it('lists a task with no start time as queued, not launched, and one with a start time as running', async () => {
     const root = makeProject();
     const store = new TaskStore(root);
