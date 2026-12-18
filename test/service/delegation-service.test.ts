@@ -1140,6 +1140,23 @@ describe('DelegationService continue', () => {
     });
   });
 
+  it('covers R3: a continuation hands the child the containment limits the task was created with', async () => {
+    const limits = (n: number | null) => (n === null ? '' : `    idle_timeout: ${n * 10}\n    max_turns: ${n}\n    max_tokens: ${n * 1000}\n`);
+    const yamlWith = (n: number | null) => DEFAULT_YAML.replace('    skills: [alpha, beta]\n    tools: [read, write]\n    timeout: 30\n', `    skills: [alpha, beta]\n    tools: [read, write]\n    timeout: 30\n${limits(n)}`);
+    const { root, svc, taskId, started } = await settledTask({ yaml: yamlWith(5) });
+    expect(started[0]!.request.agent).toMatchObject({ idleTimeout: 50, maxTurns: 5, maxTokens: 5000 });
+    for (const edited of [9, null]) {
+      writeFileSync(path.join(root, '.agents', 'subzero.yaml'), yamlWith(edited));
+      const before = started.length;
+      await svc.continue({ taskId, message: 'again', parentSessionId: 'A' }, { wait: false });
+      await until(() => started.length === before + 1);
+      expect(started[before]!.request.agent).toMatchObject({ idleTimeout: 50, maxTurns: 5, maxTokens: 5000 });
+      started[before]!.emit({ kind: 'prompt_sent' });
+      started[before]!.settle();
+      await until(() => svc.store.readTask(taskId)?.status === 'completed');
+    }
+  });
+
   it('names an unknown task id in the error of a continuation', async () => {
     const { svc } = await settledTask();
     await expect(svc.continue({ taskId: 'sz-nosuch', message: 'm', parentSessionId: 'A' }, { wait: false })).rejects.toThrow(/sz-nosuch/);

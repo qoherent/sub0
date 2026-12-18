@@ -18,6 +18,7 @@ import {
   loadChildHostOptions,
   MissingAgentFileError,
   parseCatalog,
+  PLACEHOLDER_STARTER_AGENTS,
   ProjectDisabledError,
   resolveAgent,
   resolveProjectRoot,
@@ -113,6 +114,61 @@ describe('AgentConfig load', () => {
     for (const value of ['-1', 'null', 'slow']) {
       expect(() => loadAgentFile(project(VALID.replace('timeout: 10', `timeout: ${value}`)))).toThrow(/agent "a": timeout/);
     }
+  });
+
+  describe('containment limits', () => {
+    const KEYS = ['idle_timeout', 'max_turns', 'max_tokens'] as const;
+    const camel = (key: string) => key.replace(/_(\w)/g, (_, c: string) => c.toUpperCase());
+    const withLimit = (key: string, value: string) => VALID + `    ${key}: ${value}\n`;
+
+    it('has none when the entry omits them', () => {
+      const entry = loadAgentFile(project(VALID)).entries.get('a');
+      const def = resolveAgent(loadAgentFile(project(VALID)), 'a');
+      for (const key of KEYS) {
+        expect(entry, key).not.toHaveProperty(camel(key));
+        expect(def, key).not.toHaveProperty(camel(key));
+      }
+    });
+
+    it('resolves valid values onto the definition', () => {
+      const yaml = VALID + '    idle_timeout: 1800\n    max_turns: 100\n    max_tokens: 20000000\n';
+      const def = resolveAgent(loadAgentFile(project(yaml)), 'a');
+      expect(def.idleTimeout).toBe(1800);
+      expect(def.maxTurns).toBe(100);
+      expect(def.maxTokens).toBe(20000000);
+    });
+
+    it('accepts a fractional idle_timeout', () => {
+      expect(resolveAgent(loadAgentFile(project(withLimit('idle_timeout', '0.5'))), 'a').idleTimeout).toBe(0.5);
+    });
+
+    it.each(['0', '-1', '"5"', '.inf', '.nan', 'null', 'true'])('rejects idle_timeout: %s', (value) => {
+      expect(() => loadAgentFile(project(withLimit('idle_timeout', value)))).toThrow(
+        /^agent "a": idle_timeout must be a positive number of seconds/,
+      );
+    });
+
+    it.each(['1.5', '0', '-2', '"3"', 'null', 'true', '.inf', '2.5e20'])('rejects max_turns: %s', (value) => {
+      expect(() => loadAgentFile(project(withLimit('max_turns', value)))).toThrow(
+        /^agent "a": max_turns must be a positive whole number/,
+      );
+    });
+
+    it.each(['2.5e20', '0.5', '0', '-1', '"9"', 'null', 'false'])('rejects max_tokens: %s', (value) => {
+      expect(() => loadAgentFile(project(withLimit('max_tokens', value)))).toThrow(
+        /^agent "a": max_tokens must be a positive whole number/,
+      );
+    });
+
+    it('still rejects an unknown key next to the three', () => {
+      const yaml = VALID + '    idle_timeout: 5\n    max_turns: 5\n    max_tokens: 5\n    colour: red\n';
+      expect(() => loadAgentFile(project(yaml))).toThrow(/^agent "a": unknown key "colour"/);
+    });
+
+    it('carries the limits of general and fallback entries too', () => {
+      const yaml = GENERAL + '    max_turns: 7\n';
+      expect(resolveAgent(loadAgentFile(project(VALID + yaml)), 'general').maxTurns).toBe(7);
+    });
   });
 
   it('rejects a skill missing from the skills map, naming agent and skill', () => {
@@ -415,6 +471,13 @@ describe('AgentConfig starter entries', () => {
       expect(getAgent(root, 'general').timeout).toBeUndefined();
       expect(getAgent(root, 'fallback').timeout).toBeUndefined();
       expect(readFileSync(agentFileOf(root), 'utf8')).not.toMatch(/timeout:/);
+    }
+  });
+  it('never writes a containment limit into a starter entry', () => {
+    for (const timeout of [undefined, 60]) {
+      const root = makeProject('models: { tiers: {} }\nagents: {}\n');
+      addStarterEntries(root, { ...SPEC, timeout });
+      expect(readFileSync(agentFileOf(root), 'utf8')).not.toMatch(/idle_timeout|max_turns|max_tokens/);
     }
   });
   it('adds starter entries to empty and flow-style maps while retaining existing entries', () => {
@@ -976,6 +1039,14 @@ describe('AgentConfig global file', () => {
     expect(getRouting(root)).toEqual({ hook: true });
     expect(listAgentNames(root)).toEqual(['general', 'fallback']);
     expect(listAgentNames(projectWith(`skills:\n  alpha: ./skills/alpha\nagents:\n${VALID}`)).sort()).toEqual(['a', 'fallback', 'general']);
+  });
+
+  it('gives a built-in agent none of the containment limits', () => {
+    withGlobal(GLOBAL_TIERS);
+    for (const name of ['general', 'fallback']) {
+      const def = resolveAgent(loadAgentFile(projectWith(null), { starterAgents: PLACEHOLDER_STARTER_AGENTS }), name);
+      for (const key of ['idleTimeout', 'maxTurns', 'maxTokens']) expect(def, `${name} ${key}`).not.toHaveProperty(key);
+    }
   });
 
   it('lists the described agents in file order and leaves out general and fallback (the agent list)', () => {

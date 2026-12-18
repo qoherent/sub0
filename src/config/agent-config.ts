@@ -64,6 +64,12 @@ export interface AgentEntry {
   workspace?: Workspace;
   /** Seconds from spawn to settlement; time spent Pending does not count. */
   timeout?: number;
+  /** Seconds the child may send no pi event of any kind. Absent: no idle limit. */
+  idleTimeout?: number;
+  /** Most pi turns (model rounds) one subzero turn may run. Absent: no limit. */
+  maxTurns?: number;
+  /** Most tokens one subzero turn may use, as the usage line measures them. Absent: no limit. */
+  maxTokens?: number;
   /** The entry's own tier, when it names one. */
   tier?: string;
   /** Per-tier overrides of host, model and thinking, for this agent only. */
@@ -105,6 +111,12 @@ export interface AgentDefinition {
   workspace?: Workspace;
   /** Seconds from spawn to settlement; time spent Pending does not count. */
   timeout?: number;
+  /** Seconds the child may send no pi event of any kind. Absent: no idle limit. */
+  idleTimeout?: number;
+  /** Most pi turns (model rounds) one subzero turn may run. Absent: no limit. */
+  maxTurns?: number;
+  /** Most tokens one subzero turn may use, as the usage line measures them. Absent: no limit. */
+  maxTokens?: number;
   /** Most child runs one process runs at once on this model, or null for no limit. */
   parallel: number | null;
 }
@@ -274,7 +286,7 @@ export function modelEndpoint(model: string): string {
 }
 
 const TIER_KEYS = ['host', 'model', 'thinking'] as const;
-const AGENT_KEYS = ['description', 'skills', 'tools', 'extensions', 'workspace', 'timeout', 'tier', 'tiers'];
+const AGENT_KEYS = ['description', 'skills', 'tools', 'extensions', 'workspace', 'timeout', 'idle_timeout', 'max_turns', 'max_tokens', 'tier', 'tiers'];
 const ROUTING_KEYS = ['hook', 'generic_agents'];
 
 const agentSchema = z.object({
@@ -282,6 +294,9 @@ const agentSchema = z.object({
   skills: z.array(z.string().min(1)).default([]),
   tools: z.array(z.string().min(1)).min(1, 'needs at least one tool'),
   timeout: z.number().positive().optional(),
+  idle_timeout: z.number().positive().finite().optional(),
+  max_turns: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  max_tokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   tier: z.string().min(1).optional(),
 });
 
@@ -779,6 +794,15 @@ function validateAgent(
   if (raw.timeout !== undefined && (typeof raw.timeout !== 'number' || !(raw.timeout > 0))) {
     throw new LoadError(`${label}: timeout must be a positive number of seconds`);
   }
+  if (raw.idle_timeout !== undefined && (typeof raw.idle_timeout !== 'number' || !Number.isFinite(raw.idle_timeout) || !(raw.idle_timeout > 0))) {
+    throw new LoadError(`${label}: idle_timeout must be a positive number of seconds`);
+  }
+  for (const key of ['max_turns', 'max_tokens'] as const) {
+    const value = raw[key];
+    if (value !== undefined && (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)) {
+      throw new LoadError(`${label}: ${key} must be a positive whole number`);
+    }
+  }
 
   const extensions = validateExtensionNames(label, raw.extensions);
   const workspace = validateWorkspace(label, raw.workspace);
@@ -829,6 +853,9 @@ function validateAgent(
     extensions,
     ...(workspace !== undefined ? { workspace } : {}),
     ...(def.timeout !== undefined ? { timeout: def.timeout } : {}),
+    ...(def.idle_timeout !== undefined ? { idleTimeout: def.idle_timeout } : {}),
+    ...(def.max_turns !== undefined ? { maxTurns: def.max_turns } : {}),
+    ...(def.max_tokens !== undefined ? { maxTokens: def.max_tokens } : {}),
     ...(def.tier !== undefined ? { tier: def.tier } : {}),
     overrides,
   };
@@ -900,6 +927,9 @@ export function resolveAgent(catalog: AgentCatalog, name: string | undefined, op
     extensions: entry.extensions,
     ...(entry.workspace !== undefined ? { workspace: entry.workspace } : {}),
     ...(entry.timeout !== undefined ? { timeout: entry.timeout } : {}),
+    ...(entry.idleTimeout !== undefined ? { idleTimeout: entry.idleTimeout } : {}),
+    ...(entry.maxTurns !== undefined ? { maxTurns: entry.maxTurns } : {}),
+    ...(entry.maxTokens !== undefined ? { maxTokens: entry.maxTokens } : {}),
     parallel: catalog.limits.get(resolved.model) ?? null,
   };
 }
