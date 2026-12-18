@@ -38,12 +38,15 @@ export function formatDiscardBatch(replies: readonly DiscardReply[]): string {
   return [`discard: ${discarded} discarded, ${replies.length - discarded} not discarded`, ...replies.map(describeDiscardReply)].join('\n');
 }
 
-export type StatusFilter = 'default' | 'running' | 'settled' | 'all';
+/** The values a caller may give `subzero_tasks` as its status. */
+export const STATUS_VALUES = ['running', 'settled', 'all'] as const;
+export type StatusFilter = 'default' | (typeof STATUS_VALUES)[number];
 
 /** The status argument of `subzero_tasks`: none, one of the three values, or an error that names them. */
 export function parseStatusFilter(value: unknown): { filter: StatusFilter } | { error: string } {
   if (value === undefined) return { filter: 'default' };
-  if (value === 'running' || value === 'settled' || value === 'all') return { filter: value };
+  const known = STATUS_VALUES.find((status) => status === value);
+  if (known !== undefined) return { filter: known };
   return { error: 'status must be "running", "settled" or "all"' };
 }
 

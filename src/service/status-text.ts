@@ -266,7 +266,7 @@ export function statusFacts(task: { startedAt?: string; model?: string; queuePla
 }
 
 /** A last event this old or older gets a neutral note: a silent open tool is not a stuck child. */
-export const QUIET_EVENT_MS = 300_000;
+const QUIET_EVENT_MS = 300_000;
 
 /** An age in ms from an ISO time, or undefined when the time does not parse. */
 function ageOf(iso: string, now: number): string | undefined {
@@ -279,7 +279,8 @@ export function formatLiveStatus(live: LiveStatus, now = Date.now()): string {
   const tool = live.activeTool === undefined ? 'no tool running' : `${live.activeTool.tool} for ${ageOf(live.activeTool.startedAt, now) ?? 'unavailable'}`;
   const lastEvent = Date.parse(live.lastEventAt);
   const quiet = !Number.isNaN(lastEvent) && now - lastEvent >= QUIET_EVENT_MS;
-  const note = !quiet ? '' : live.activeTool === undefined ? ' (no recent events)' : ' (tool still running, no output)';
+  const silence = live.activeTool === undefined ? ' (no recent events)' : ' (tool still running, no output)';
+  const note = quiet ? silence : '';
   const age = ageOf(live.lastEventAt, now);
   const context = isUnavailable(live.contextPercent) ? 'unavailable' : `${Math.round(live.contextPercent)}%`;
   return `${tool}, pi turn ${live.piTurns}, last event ${age === undefined ? 'unavailable' : `${age} ago${note}`}, tokens ${show(live.tokens)}, context ${context}`;

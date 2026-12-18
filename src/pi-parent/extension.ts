@@ -13,7 +13,7 @@ import { parsePriority } from '../service/priority.js';
 import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
-import { formatDiscardBatch, formatTaskListing, heartbeatHeadline, parseStatusFilter, stillRunningClause } from './replies.js';
+import { formatDiscardBatch, formatInterval, formatTaskListing, heartbeatHeadline, parseStatusFilter, STATUS_VALUES, stillRunningClause } from './replies.js';
 import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
 import { clashWarning, SessionWidget } from './ui.js';
@@ -26,7 +26,7 @@ const describe = (reply: Parameters<typeof describeTaskReply>[0]) =>
 const TASKS_DESCRIPTION = 'List this session\'s running and queued tasks with what each is doing now, and count the settled ones; or give task to inspect one task. Give status to choose the list: running (running and queued), settled, or all (newest first).';
 const STATUS_DESCRIPTION = 'running: running and queued tasks. settled: tasks that have ended. all: every task, newest first. Omit it for running and queued tasks and a count of the settled ones. Not with task.';
 const AWAIT_DESCRIPTION =
-  'Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends; call this tool again if you need their results before finishing the turn. A message the user types ends either wait and the children keep running. The wait also returns after a fixed interval, 10 minutes unless configured, with the results that are ready and a status line for each task still running; that is routine, no task is stopped, and you may call this tool again to keep waiting.';
+  `Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends; call this tool again if you need their results before finishing the turn. A message the user types ends either wait and the children keep running. The wait also returns after a fixed interval, ${formatInterval(AWAIT_HEARTBEAT_DEFAULT)} unless configured, with the results that are ready and a status line for each task still running; that is routine, no task is stopped, and you may call this tool again to keep waiting.`;
 const WAIT_FOR_DESCRIPTION = 'all (the default): wait until every named task has a result. any: return as soon as one named task has a result that was not collected before.';
 const IDLE_ANY_NOTE = 'note: no named task can produce a new result (each one was collected, belongs to another process or was abandoned), so this call did not wait';
 const hasResult = (reply: CollectReply) => reply.kind === 'result' || reply.kind === 'results';
@@ -401,7 +401,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     name: 'subzero_tasks', label: 'Subzero tasks', description: TASKS_DESCRIPTION,
     parameters: Type.Object({
       task: Type.Optional(Type.String()),
-      status: Type.Optional(Type.String({ enum: ['running', 'settled', 'all'], description: STATUS_DESCRIPTION })),
+      status: Type.Optional(Type.String({ enum: [...STATUS_VALUES], description: STATUS_DESCRIPTION })),
     }),
     async execute(_id, args) {
       return respond(async () => {
