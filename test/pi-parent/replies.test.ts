@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatInterval, heartbeatHeadline, stillRunningClause } from '../../src/pi-parent/replies.js';
+import { formatDiscardBatch, formatInterval, heartbeatHeadline, stillRunningClause } from '../../src/pi-parent/replies.js';
 
 describe('pi coordinator replies', () => {
   it('words the still-running clause neutrally, with its count', () => {
@@ -36,5 +36,19 @@ describe('pi coordinator replies', () => {
   it('heartbeat headline reads singular and none counts', () => {
     expect(heartbeatHeadline({ seconds: 20, results: 0, running: 1 })).toMatch(/no result is given below; 1 task is still running/);
     expect(heartbeatHeadline({ seconds: 20, results: 2, running: 1 })).toContain('2 results are given below');
+  });
+
+  it('formats a discard list as a count line and one line for each id, in the order given', () => {
+    const text = formatDiscardBatch([
+      { kind: 'discarded', taskId: 'sz-aaaaaa', steps: ['removed worktree', 'deleted branch'] },
+      { kind: 'refused', taskId: 'sz-bbbbbb', reason: 'task sz-bbbbbb is still running' },
+      { kind: 'discarded', taskId: 'sz-cccccc', steps: ['removed worktree'] },
+    ]);
+    expect(text.split('\n')).toEqual([
+      'discard: 2 discarded, 1 not discarded',
+      'task: sz-aaaaaa · discarded: removed worktree; deleted branch',
+      'task: sz-bbbbbb · not discarded: task sz-bbbbbb is still running',
+      'task: sz-cccccc · discarded: removed worktree',
+    ]);
   });
 });

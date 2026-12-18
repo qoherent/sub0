@@ -8,12 +8,12 @@ import { TIER_WORDS } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { Result } from '../core/types.js';
 import type { Kernel } from '../kernel/kernel.js';
-import type { CollectReply, DelegationService, TaskListing } from '../service/delegation-service.js';
+import type { CollectReply, DelegationService, DiscardReply, TaskListing } from '../service/delegation-service.js';
 import { parsePriority } from '../service/priority.js';
 import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, listingStatus, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
-import { heartbeatHeadline, stillRunningClause } from './replies.js';
+import { formatDiscardBatch, heartbeatHeadline, stillRunningClause } from './replies.js';
 import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
 import { clashWarning, SessionWidget } from './ui.js';
@@ -433,15 +433,30 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   });
   pi.registerTool({
     name: 'subzero_discard', label: 'Discard a subzero worktree',
-    description: 'Remove the worktree and branch of a finished worktree task of this session. It refuses a running task, a branch whose commits the HEAD of the project root does not reach (a squash or rebase merge is not seen as merged) and a worktree with uncommitted changes, unless force is true. Force loses those commits and changes for good.',
-    parameters: Type.Object({ task: Type.String(), force: Type.Optional(Type.Boolean()) }),
+    description: 'Remove the worktree and branch of a finished worktree task of this session. Give one task id, or a list of ids to clean up several in one call: each id is checked and reported on its own line, and a refusal of one does not stop the others. It refuses a running task, a branch whose commits the HEAD of the project root does not reach (a squash or rebase merge is not seen as merged) and a worktree with uncommitted changes, unless force is true; force applies to every id of the call. Force loses those commits and changes for good.',
+    parameters: Type.Object({ task: Type.Union([Type.String(), Type.Array(Type.String())]), force: Type.Optional(Type.Boolean()) }),
     async execute(_id, args) {
       return respond(async () => {
         const svc = getService();
-        await checkTaskIds(svc, 'task', [args.task], true);
-        const reply = await svc.discard({ taskId: args.task, ...(args.force === true ? { force: true } : {}), parentSessionId: sessionId });
-        if (reply.kind === 'refused') throw new Error(describeDiscardReply(reply));
-        return describeDiscardReply(reply);
+        const list = Array.isArray(args.task);
+        const asked = (list ? args.task : [args.task]) as string[];
+        if (asked.length === 0) throw new Error('discard needs at least one task id');
+        await checkTaskIds(svc, 'task', asked, !list);
+        const discard = (taskId: string) => svc.discard({ taskId, ...(args.force === true ? { force: true } : {}), parentSessionId: sessionId });
+        if (!list) {
+          const reply = await discard(asked[0]!);
+          if (reply.kind === 'refused') throw new Error(describeDiscardReply(reply));
+          return describeDiscardReply(reply);
+        }
+        // One after another: every discard takes git locks in the project root. A refusal or a failure is a line, not the end.
+        const replies: DiscardReply[] = [];
+        for (const taskId of uniqueIds(asked)) {
+          try { replies.push(await discard(taskId)); }
+          catch (err) { replies.push({ kind: 'refused', taskId, reason: (err as Error).message }); }
+        }
+        const text = formatDiscardBatch(replies);
+        if (replies.every((reply) => reply.kind === 'refused')) throw new Error(text);
+        return text;
       });
     },
   });

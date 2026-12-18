@@ -1,4 +1,6 @@
 // @sigil implements design/pi-extension.sigil PiExtension (coordinator replies)
+import type { DiscardReply } from '../service/delegation-service.js';
+import { describeDiscardReply } from '../service/status-text.js';
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
@@ -28,4 +30,10 @@ export function heartbeatHeadline(counts: { seconds: number; results: number; ru
     + `${given}; ${running} ${plural(running, 'task is', 'tasks are')} still running. `
     + 'Long compute, compile or training steps can run without output, so check a status line before you cancel a task. '
     + 'Call subzero_await again to keep waiting, subzero_continue to steer a task, or subzero_cancel to stop one.';
+}
+
+/** What a discard of a list of ids answers: how many were discarded, then one line for each id in the order given. */
+export function formatDiscardBatch(replies: readonly DiscardReply[]): string {
+  const discarded = replies.filter((reply) => reply.kind === 'discarded').length;
+  return [`discard: ${discarded} discarded, ${replies.length - discarded} not discarded`, ...replies.map(describeDiscardReply)].join('\n');
 }

@@ -868,6 +868,150 @@ describe('pi subzero_continue and early end of a wait', () => {
   });
 });
 
+describe('pi discard list', () => {
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+
+  async function setup() {
+    const root = makeProject(WITH_BUILDER);
+    commitAll(root);
+    const { port, started } = manualPort({ resume: true });
+    const fake = fakePi(root);
+    const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => service);
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    /** A worktree task whose child wrote a file; settled unless `settle` is false. */
+    const built = async (settle = true): Promise<string> => {
+      const index = started.length;
+      const taskId = idOf(textOf(await run('subagent', { task: `build ${index}`, agent: 'builder', async: true })));
+      await until(() => started.length === index + 1);
+      const child = started[index]!;
+      child.emit({ kind: 'run_started', launchSpec: { command: ['pi'], cwd: child.request.workingDirectory!, envNames: [], version: '1', skillFolders: [], thinkingLevel: 'low' } });
+      child.emit({ kind: 'prompt_sent' });
+      writeFileSync(path.join(child.request.workingDirectory!, `out${index}.txt`), 'built\n');
+      if (settle) {
+        child.settle();
+        await service.waitFor(taskId, 5000);
+      }
+      return taskId;
+    };
+    const branches = (id: string) => git(root, 'branch', '--list', `subzero/${id}`);
+    return { root, started, fake, service, run, built, branches };
+  }
+
+  it('covers the stop condition: pi validator accepts a string and a list of strings for task, and rejects a map and a list with a map', async () => {
+    const h = await setup();
+    const tool = h.fake.tools.get('subzero_discard')!;
+    const validate = (task: unknown) => validateToolArguments(tool, { type: 'toolCall', id: 'd', name: tool.name, arguments: { task } as ToolCall['arguments'] });
+    expect(validate('sz-aaaaaa')).toEqual({ task: 'sz-aaaaaa' });
+    expect(validate(['sz-aaaaaa', 'sz-bbbbbb'])).toEqual({ task: ['sz-aaaaaa', 'sz-bbbbbb'] });
+    expect(validate([])).toEqual({ task: [] });
+    // pi turns a number into text, which the id check then refuses; a map or a list that holds one never passes.
+    expect(() => validate({ id: 'sz-aaaaaa' })).toThrow();
+    expect(() => validate(['sz-aaaaaa', { id: 'sz-bbbbbb' }])).toThrow();
+  });
+
+  it('covers AE4: eleven ids with one still running discard ten, refuse one, are not an error, and keep going past the refusal', async () => {
+    const h = await setup();
+    const ids: string[] = [];
+    for (let i = 0; i < 10; i++) ids.push(await h.built());
+    const running = await h.built(false);
+    const order = [...ids.slice(0, 5), running, ...ids.slice(5)];
+    const reply = await h.run('subzero_discard', { task: order, force: true });
+    expect(reply).not.toHaveProperty('isError');
+    const lines = textOf(reply).split('\n');
+    expect(lines[0]).toBe('discard: 10 discarded, 1 not discarded');
+    expect(lines.slice(1).map((line) => /sz-[a-z2-7]{6}/.exec(line)![0])).toEqual(order);
+    expect(lines[6]).toMatch(/not discarded/);
+    expect(lines.filter((line) => /· discarded/.test(line))).toHaveLength(10);
+    for (const id of ids) expect(h.branches(id)).toBe('');
+    expect(h.branches(running)).not.toBe('');
+    h.started[10]!.settle();
+    await h.service.shutdown(50);
+  });
+
+  it('applies force to every id of the call: both unmerged tasks are refused without it and discarded with it', async () => {
+    const h = await setup();
+    const ids = [await h.built(), await h.built()];
+    const refused = await h.run('subzero_discard', { task: ids });
+    expect(refused).toMatchObject({ isError: true });
+    expect(textOf(refused).split('\n')[0]).toBe('discard: 0 discarded, 2 not discarded');
+    for (const id of ids) expect(h.branches(id)).not.toBe('');
+    const forced = await h.run('subzero_discard', { task: ids, force: true });
+    expect(textOf(forced).split('\n')[0]).toBe('discard: 2 discarded, 0 not discarded');
+    for (const id of ids) expect(h.branches(id)).toBe('');
+  });
+
+  it('fails the whole call at the position of a malformed or unknown id, repeats no value and discards nothing', async () => {
+    const h = await setup();
+    const id = await h.built();
+    const malformed = await h.run('subzero_discard', { task: [id, 'garbage value', id], force: true });
+    expect(malformed).toMatchObject({ isError: true });
+    expect(textOf(malformed)).toContain('invalid task id at task[1]');
+    expect(textOf(malformed)).not.toContain('garbage');
+    const unknown = await h.run('subzero_discard', { task: [id, 'sz-aaaaaa'], force: true });
+    expect(unknown).toMatchObject({ isError: true });
+    expect(textOf(unknown)).toContain('unknown task id at task[1]');
+    expect(h.branches(id)).not.toBe('');
+  });
+
+  it('fails an empty list, discards a repeated id once, and gives the list reply for a list of one', async () => {
+    const h = await setup();
+    const empty = await h.run('subzero_discard', { task: [] });
+    expect(empty).toMatchObject({ isError: true });
+    expect(textOf(empty)).toMatch(/at least one task id/);
+    const id = await h.built();
+    const twice = textOf(await h.run('subzero_discard', { task: [id, id], force: true }));
+    expect(twice.split('\n')).toHaveLength(2);
+    expect(twice.split('\n')[0]).toBe('discard: 1 discarded, 0 not discarded');
+    const other = await h.built();
+    expect(textOf(await h.run('subzero_discard', { task: [other], force: true })).split('\n')[0]).toBe('discard: 1 discarded, 0 not discarded');
+  });
+
+  it('keeps the reply of a single string id, with a refusal as an error', async () => {
+    const h = await setup();
+    const id = await h.built();
+    const refused = await h.run('subzero_discard', { task: id });
+    expect(refused).toMatchObject({ isError: true });
+    expect(textOf(refused)).toMatch(/^task: sz-[a-z2-7]{6} · not discarded: /);
+    expect(textOf(await h.run('subzero_discard', { task: id, force: true }))).toMatch(/^task: sz-[a-z2-7]{6} · discarded/);
+  });
+
+  it('turns an exception from one discard into its own line and still runs the rest', async () => {
+    const h = await setup();
+    const ids = [await h.built(), await h.built(), await h.built()];
+    const real = h.service.discard.bind(h.service);
+    vi.spyOn(h.service, 'discard').mockImplementation(async (options) => {
+      if (options.taskId === ids[1]) throw new Error('git exploded');
+      return real(options);
+    });
+    const reply = await h.run('subzero_discard', { task: ids, force: true });
+    const lines = textOf(reply).split('\n');
+    expect(lines[0]).toBe('discard: 2 discarded, 1 not discarded');
+    expect(lines[2]).toBe(`task: ${ids[1]} · not discarded: git exploded`);
+    expect(h.branches(ids[0]!)).toBe('');
+    expect(h.branches(ids[2]!)).toBe('');
+  });
+
+  it('refuses a task of another session on its own line while the others proceed', async () => {
+    const h = await setup();
+    const mine = await h.built();
+    const theirs = await h.service.delegate({ briefText: 'theirs', parentSessionId: 'an-earlier-session', agent: 'builder' }, { wait: false });
+    if (theirs.kind === 'result') throw new Error('expected live task');
+    await until(() => h.started.length === 2);
+    writeFileSync(path.join(h.started[1]!.request.workingDirectory!, 'theirs.txt'), 'x\n');
+    h.started[1]!.settle();
+    await h.service.waitFor(theirs.taskId, 5000);
+    const reply = textOf(await h.run('subzero_discard', { task: [theirs.taskId, mine], force: true }));
+    const lines = reply.split('\n');
+    expect(lines[0]).toBe('discard: 1 discarded, 1 not discarded');
+    expect(lines[1]).toBe(`task: ${theirs.taskId} · not discarded: this task belongs to another conversation`);
+    expect(h.branches(mine)).toBe('');
+    expect(h.branches(theirs.taskId)).not.toBe('');
+  });
+});
+
 describe('pi quiet cancel', () => {
   const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
   const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
