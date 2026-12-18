@@ -25,6 +25,7 @@ import {
   isSameFile,
   isThinkingLevel,
   LoadError,
+  AWAIT_HEARTBEAT_DEFAULT,
   PLACEHOLDER_STARTER_AGENTS,
   projectIsGlobal,
   ProjectDisabledError,
@@ -359,7 +360,7 @@ function viewOf(l: Layers, scope: SetupScope, global: string | null, project: st
 }
 
 function emptyCatalog(agentFile: string): AgentCatalog {
-  return { agentFile, entries: new Map(), tiers: new Map(), routing: { hook: true }, requireAgent: false, limits: new Map(), legacyEndpoints: [], childHostOptions: {} };
+  return { agentFile, entries: new Map(), tiers: new Map(), routing: { hook: true }, awaitSettings: { heartbeat: AWAIT_HEARTBEAT_DEFAULT }, requireAgent: false, limits: new Map(), legacyEndpoints: [], childHostOptions: {} };
 }
 
 function dependentsOf(catalog: AgentCatalog, tier: string): string[] {

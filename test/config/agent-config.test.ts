@@ -8,6 +8,7 @@ import {
   buildCatalog,
   configuredTierNames,
   getAgent,
+  getAwaitSettings,
   getRouting,
   globalFile,
   requiresAgent,
@@ -16,6 +17,7 @@ import {
   listAgentNames,
   loadAgentFile,
   loadChildHostOptions,
+  AWAIT_HEARTBEAT_DEFAULT,
   MissingAgentFileError,
   parseCatalog,
   PLACEHOLDER_STARTER_AGENTS,
@@ -437,6 +439,31 @@ describe('AgentConfig model tiers', () => {
     expect(getRouting(root)).toEqual({ hook: false, genericAgents: ['general-purpose', 'helper'] });
     expect(() => loadAgentFile(makeProject(`skills:\n  alpha: ./skills/alpha\n${TIERS}routing:\n  hook: nope\nagents:\n${VALID}`))).toThrow(/routing/);
   });
+
+  it('reads the await heartbeat back as given, and 600 seconds by default', () => {
+    expect(AWAIT_HEARTBEAT_DEFAULT).toBe(600);
+    expect(getAwaitSettings(project(VALID))).toEqual({ heartbeat: 600 });
+    expect(getAwaitSettings(project(VALID, 'await:\n  heartbeat: 90\n'))).toEqual({ heartbeat: 90 });
+    expect(getAwaitSettings(project(VALID, 'await:\n  heartbeat: 0.3\n'))).toEqual({ heartbeat: 0.3 });
+    expect(getAwaitSettings(project(VALID, 'await:\n  heartbeat: 2147483\n'))).toEqual({ heartbeat: 2147483 });
+    expect(getAwaitSettings(project(VALID, 'await:\n'))).toEqual({ heartbeat: 600 });
+  });
+
+  it.each(['0', '-5', '"60"', '.inf', '.nan', 'null', 'true', '2147484'])('refuses the await heartbeat %s', (value) => {
+    expect(() => loadAgentFile(project(VALID, `await:\n  heartbeat: ${value}\n`))).toThrow(
+      'await: heartbeat must be a positive number of seconds, at most 2147483',
+    );
+  });
+
+  it('refuses an await block that is not a map or holds another key', () => {
+    expect(() => loadAgentFile(project(VALID, 'await: 5\n'))).toThrow('await: must be a map');
+    expect(() => loadAgentFile(project(VALID, 'await: [1]\n'))).toThrow('await: must be a map');
+    expect(() => loadAgentFile(project(VALID, 'await:\n  interval: 5\n'))).toThrow('await: unknown key "interval"');
+  });
+
+  it('throws from getAwaitSettings when the project file does not load, as the other lookups do', () => {
+    expect(() => getAwaitSettings(project(VALID, 'await: 5\n'))).toThrow('await: must be a map');
+  });
 });
 
 const SPEC: StarterSpec = {
@@ -752,7 +779,7 @@ describe('AgentConfig global file', () => {
     expect(load(root).limits.has('unused/model')).toBe(false);
     // Agents in that one file are refused as the global layer refuses them, not read as a project layer.
     writeFileSync(shared, `${GLOBAL_TIERS}agents:\n${GENERAL}${FALLBACK}`);
-    expect(errorOf(() => load(root)).message).toMatch(/the global file holds only models.tiers, models.parallel, routing and hosts, not "agents"/);
+    expect(errorOf(() => load(root)).message).toMatch(/the global file holds only models.tiers, models.parallel, routing, await and hosts, not "agents"/);
   });
 
   it('refuses to add starter entries to a project file that is the global file, writing nothing', () => {
@@ -873,6 +900,21 @@ describe('AgentConfig global file', () => {
     expect(load(projectWith('routing:\n  hook: false\n')).routing).toEqual({ hook: false, genericAgents: ['general-purpose'] });
     expect(load(projectWith(null)).routing).toEqual({ hook: true, genericAgents: ['general-purpose'] });
     expect(load(projectWith('routing:\n  generic_agents: [other]\n')).routing).toEqual({ hook: true, genericAgents: ['other'] });
+  });
+
+  it('merges the await block by key: a project value replaces the global one, and a project with none inherits it', () => {
+    withGlobal(`${GLOBAL_TIERS}await:\n  heartbeat: 1800\n`);
+    expect(load(projectWith('await:\n  heartbeat: 90\n')).awaitSettings).toEqual({ heartbeat: 90 });
+    expect(load(projectWith(null)).awaitSettings).toEqual({ heartbeat: 1800 });
+    withGlobal(GLOBAL_TIERS);
+    expect(load(projectWith(null)).awaitSettings).toEqual({ heartbeat: 600 });
+  });
+
+  it('accepts the await block in the global file and still refuses any other unknown key there', () => {
+    withGlobal(`${GLOBAL_TIERS}await:\n  heartbeat: 60\n`);
+    expect(load(projectWith(null)).awaitSettings).toEqual({ heartbeat: 60 });
+    withGlobal(`${GLOBAL_TIERS}waiting:\n  heartbeat: 60\n`);
+    expect(errorOf(() => load(projectWith(null))).message).toMatch(/models.tiers, models.parallel, routing, await and hosts, not "waiting"/);
   });
 
   it('drops an inherited limit no merged model uses, but a project-written one still errors', () => {
@@ -998,7 +1040,7 @@ describe('AgentConfig global file', () => {
 
     it('names hosts among the keys the global file holds', () => {
       withDefaultGlobal(`${GLOBAL_TIERS}agents: {}\n`);
-      expect(errorOf(() => load(projectWith(null))).message).toMatch(/models.tiers, models.parallel, routing and hosts, not "agents"/);
+      expect(errorOf(() => load(projectWith(null))).message).toMatch(/models.tiers, models.parallel, routing, await and hosts, not "agents"/);
       withDefaultGlobal(`${GLOBAL_TIERS}pi:\n  extensions: []\n`);
       expect(errorOf(() => load(projectWith(null))).message).toMatch(/not "pi"/);
     });
