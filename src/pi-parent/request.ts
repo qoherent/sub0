@@ -30,7 +30,7 @@ export function mapPiRequest(request: PiRequest, tiers: readonly string[] | (() 
     return { error: 'subzero isolation is not supported yet; isolation and fork requests cannot run. The worktree field chooses a worktree workspace instead.' };
   }
   if (request.action !== undefined || Object.keys(request).some((key) => key.startsWith('workflow'))) {
-    return { error: 'Use subzero_tasks, subzero_await or subzero_cancel to manage tasks.' };
+    return { error: 'To manage tasks use subzero_tasks (list or inspect), subzero_await (collect results), subzero_continue (send a follow-up message to a task), subzero_cancel or subzero_discard; subagent only starts a task' };
   }
   if (request.base !== undefined && typeof request.base !== 'string') return { error: 'base must be text' };
   if (request.base !== undefined && request.worktree === false) {

@@ -868,6 +868,108 @@ describe('pi subzero_continue and early end of a wait', () => {
   });
 });
 
+describe('pi quiet cancel', () => {
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+  const stopNotices = (fake: ReturnType<typeof fakePi>) =>
+    (fake.messages as [{ customType: string; content: string }, unknown][]).filter(([message]) => message.customType === 'subzero-stopped').map(([message]) => message.content);
+
+  async function session(count = 3) {
+    const root = makeProject(TIERED_YAML);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+      fake.tools.get(name)!.execute('call', args, signal, undefined, fake.context as any);
+    const ids = (await Promise.all(Array.from({ length: count }, (_, i) => run('subagent', { task: `job ${i}` })))).map((reply) => idOf(textOf(reply)));
+    await until(() => runs.length === count);
+    return { runs, fake, run, ids };
+  }
+
+  it('covers AE6: the coordinator own subzero_cancel of one task sends no stopped notice, and /subzero cancel <id> sends one', async () => {
+    const { fake, run, ids } = await session(2);
+    expect(textOf(await run('subzero_cancel', { task: ids[0] }))).toMatch(/status: cancelled/);
+    expect(stopNotices(fake)).toEqual([]);
+    await fake.command('subzero', `cancel ${ids[1]}`);
+    expect(stopNotices(fake)).toHaveLength(1);
+    expect(stopNotices(fake)[0]).toContain(ids[1]);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('cancels every task for a subzero_cancel with no id, with no notices, and still reports the count and tells the user', async () => {
+    const { runs, fake, run } = await session(3);
+    expect(textOf(await run('subzero_cancel', {}))).toBe('3 tasks cancelled');
+    expect(runs.map((r) => r.cancelled)).toEqual([true, true, true]);
+    expect(stopNotices(fake)).toEqual([]);
+    expect(fake.notifications).toContainEqual(expect.stringContaining('3 subzero tasks cancelled'));
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('still sends one notice for each task when Escape aborts the turn', async () => {
+    const { fake, ids } = await session(3);
+    await fake.emit('agent_settled', { aborted: true });
+    expect(stopNotices(fake)).toHaveLength(3);
+    for (const id of ids) expect(stopNotices(fake).filter((notice) => notice.includes(id))).toHaveLength(1);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('leaves the notices of an Escape stop in place when a subzero_cancel joins it', async () => {
+    const { fake, run, ids } = await session(2);
+    const escape = fake.emit('agent_settled', { aborted: true });
+    const reply = await run('subzero_cancel', {});
+    await escape;
+    expect(textOf(reply)).toBe('2 tasks cancelled');
+    expect(stopNotices(fake)).toHaveLength(2);
+    for (const id of ids) expect(stopNotices(fake).filter((notice) => notice.includes(id))).toHaveLength(1);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('cancels nothing and sends no notice for a task that already settled', async () => {
+    const { runs, fake, run, ids } = await session(1);
+    runs[0]!.settle({ lastAssistantText: 'done' });
+    await until(() => fake.messages.length === 1);
+    const before = fake.messages.length;
+    await run('subzero_cancel', { task: ids[0] });
+    expect(runs[0]!.cancelled).toBe(false);
+    expect(stopNotices(fake)).toEqual([]);
+    expect(fake.messages).toHaveLength(before);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('shows a cleanup warning of a cancelled worktree task in the tool result, which carries no notice', async () => {
+    const root = makeProject(TIERED_YAML);
+    let finish!: (value: any) => void;
+    const port: ChildPort = { start: () => ({
+      outcome: new Promise((resolve) => { finish = resolve; }),
+      cancel: () => finish({ lastAssistantText: null, status: 'cancelled', message: 'cleanup failed: worktree remains', usage: unavailableUsage('cancelled') }),
+    }) };
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const id = idOf(textOf(await fake.tools.get('subagent')!.execute('call', { task: 'x' }, undefined, undefined, fake.context as any)));
+    await until(() => typeof finish === 'function');
+    const reply = await fake.tools.get('subzero_cancel')!.execute('call', { task: id }, undefined, undefined, fake.context as any);
+    expect(textOf(reply)).toContain('cleanup failed: worktree remains');
+    expect(stopNotices(fake)).toEqual([]);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers R11: a management field on subagent gets an error that names every tool, and starts no task', async () => {
+    const root = makeProject(TIERED_YAML);
+    const { port, started } = manualPort();
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    for (const extra of [{ action: 'continue' }, { action: 'status' }, { workflow: 'x' }]) {
+      const reply = await fake.tools.get('subagent')!.execute('call', { task: 'x', ...extra }, undefined, undefined, fake.context as any);
+      expect(reply).toMatchObject({ isError: true });
+      for (const tool of ['subzero_continue', 'subzero_tasks', 'subzero_await', 'subzero_cancel', 'subzero_discard']) expect(textOf(reply)).toContain(tool);
+    }
+    expect(started).toHaveLength(0);
+  });
+});
+
 describe('pi await heartbeat', () => {
   const STEER = { type: 'input', text: 'x', source: 'interactive', streamingBehavior: 'steer' };
   const textOf = (reply: { content: { type: string; text?: string }[] }) => {

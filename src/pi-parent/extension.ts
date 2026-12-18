@@ -135,14 +135,14 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     try { return result(await fn()); }
     catch (err) { return result((err as Error).message, true); }
   };
-  const stopSession = (svc: DelegationService, ctx: ExtensionContext): Promise<Awaited<ReturnType<DelegationService['cancelSession']>>> => {
+  const stopSession = (svc: DelegationService, ctx: ExtensionContext, quiet = false): Promise<Awaited<ReturnType<DelegationService['cancelSession']>>> => {
     if (stopping) return stopping;
     const activeSession = session;
     stopping = (async () => {
       const cancelled = await svc.cancelSession(sessionId);
       if (cancelled.count && !activeSession.closed) {
-        // The parent model gets one stop notice for each stopped task on its next turn.
-        for (const taskId of cancelled.taskIds) sendStopped(pi, await svc.notice(taskId, 'cancelled', sessionId, names.collect));
+        // The parent model gets one stop notice for each stopped task on its next turn, unless its own cancel call made the stop.
+        if (!quiet) for (const taskId of cancelled.taskIds) sendStopped(pi, await svc.notice(taskId, 'cancelled', sessionId, names.collect));
         if (ctx.hasUI) ctx.ui.notify(`${cancelled.count} subzero tasks cancelled${cancelWarnings(cancelled.warnings)}`);
       }
       return cancelled;
@@ -422,16 +422,12 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       return respond(async () => {
         const svc = getService();
         if (args.task === undefined) {
-          const cancelled = await stopSession(svc, ctx);
+          // The coordinator asked for this stop, and its result reaches it in this tool result: no stopped notice.
+          const cancelled = await stopSession(svc, ctx, true);
           return `${cancelled.count} tasks cancelled${cancelWarnings(cancelled.warnings)}`;
         }
         if (typeof args.task !== 'string' || !isTaskId(args.task)) throw new Error(invalidTaskIdText('task'));
-        const wasLive = (await svc.listLiveSession(sessionId)).some((task) => task.taskId === args.task);
-        const reply = await svc.cancel(args.task);
-        if (wasLive && reply.kind === 'result' && reply.result.status === 'cancelled' && !session.closed) {
-          sendStopped(pi, await svc.notice(args.task, 'cancelled', sessionId, names.collect));
-        }
-        return describe(reply);
+        return describe(await svc.cancel(args.task));
       });
     },
   });

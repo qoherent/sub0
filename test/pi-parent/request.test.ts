@@ -31,6 +31,12 @@ describe('pi subagent request', () => {
     }
     expect(mapPiRequest({ task: 'x', action: 'status' }, ['medium'], 'session')).toMatchObject({ error: expect.stringMatching(/subzero_tasks/) });
   });
+  it('covers R11: the management-field error names every tool, whatever the action', () => {
+    const text = 'To manage tasks use subzero_tasks (list or inspect), subzero_await (collect results), subzero_continue (send a follow-up message to a task), subzero_cancel or subzero_discard; subagent only starts a task';
+    for (const extra of [{ action: 'continue' }, { action: 'status' }, { action: 'list' }, { workflow: 'x' }, { workflow_name: 'x' }]) {
+      expect(mapPiRequest({ task: 'x', ...extra }, ['medium'], 'session')).toEqual({ error: text });
+    }
+  });
   it('AE7: refuses a priority that is none of the three levels, naming them', () => {
     expect(mapPiRequest({ task: 'x', priority: 'urgent' }, ['medium'], 'session')).toEqual({ error: expect.stringMatching(/low, normal, high/) });
   });
