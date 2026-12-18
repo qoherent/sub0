@@ -110,17 +110,28 @@ async function stillRuns(inspector: ProcessInspector, target: ProcessInfo): Prom
   return now !== null && !now.state.startsWith('Z') && now.startTime === target.startTime;
 }
 
+/** How many times the cleanup looks again for tagged processes that appeared after the first look. */
+const RESCAN_ROUNDS = 3;
+
+/** Two readings of one process agree on this; a reused PID does not. */
+const identityOf = (info: ProcessInfo): string => `${info.pid}:${info.startTime}`;
+
 /**
  * Kill what was found: SIGTERM first, so a long job can write its checkpoint and release its devices, then
  * SIGKILL to what is still there after the grace. Each signal goes to one PID, never a group, after a check that
- * the PID still names the process that was found. Returns the processes that are gone and those still running.
+ * the PID still names the process that was found. A process that cannot be signalled but still runs is reported
+ * running. Then, up to RESCAN_ROUNDS times, `rescan` looks again for tagged processes that were not found at
+ * first, such as a replacement worker a leftover supervisor started when another worker died; each gets SIGKILL
+ * at once, since what started it is gone. Returns the processes that are gone and those still running.
  */
 export async function killLeftovers(
   inspector: ProcessInspector,
   found: readonly Leftover[],
   graceMs: number,
+  rescan?: () => Promise<Leftover[]>,
 ): Promise<{ killed: Leftover[]; running: Leftover[] }> {
   const signalled: Leftover[] = [];
+  const refused: Leftover[] = [];
   // A PID reused between the scan and now is somebody else's.
   const same = await Promise.all(found.map((target) => stillRuns(inspector, target.info)));
   for (const target of found.filter((_, i) => same[i])) {
@@ -128,7 +139,8 @@ export async function killLeftovers(
       inspector.signal(target.info.pid, 'SIGTERM');
       signalled.push(target);
     } catch {
-      // Gone already, or not ours to signal: nothing was killed.
+      // Gone already, or not ours to signal. Only a process that still runs is worth reporting.
+      if (await stillRuns(inspector, target.info)) refused.push(target);
     }
   }
   let alive = await waitUntilGone(inspector, signalled, graceMs);
@@ -137,12 +149,32 @@ export async function killLeftovers(
     try {
       inspector.signal(target.info.pid, 'SIGKILL');
     } catch {
-      // It went between the check and the signal.
+      // It went between the check and the signal, or it cannot be signalled and stays in the running list.
     }
   }
   alive = await waitUntilGone(inspector, alive, KILL_WAIT_MS);
+
+  const known = new Set(found.map((target) => identityOf(target.info)));
+  for (let round = 0; rescan !== undefined && round < RESCAN_ROUNDS; round += 1) {
+    const fresh = (await rescan().catch(() => [])).filter((target) => !known.has(identityOf(target.info)));
+    if (fresh.length === 0) break;
+    const hit: Leftover[] = [];
+    for (const target of fresh) {
+      known.add(identityOf(target.info));
+      if (!(await stillRuns(inspector, target.info))) continue;
+      try {
+        inspector.signal(target.info.pid, 'SIGKILL');
+        signalled.push(target);
+        hit.push(target);
+      } catch {
+        if (await stillRuns(inspector, target.info)) refused.push(target);
+      }
+    }
+    alive = [...alive, ...(await waitUntilGone(inspector, hit, KILL_WAIT_MS))];
+  }
+
   const survivors = new Set(alive);
-  return { killed: signalled.filter((t) => !survivors.has(t)), running: alive };
+  return { killed: signalled.filter((t) => !survivors.has(t)), running: [...alive, ...refused] };
 }
 
 /** The targets that still run after up to `ms`, polling often so a quick exit ends the wait at once. */

@@ -1215,9 +1215,10 @@ class PiChildRun {
     try {
       const inspector = this.options.processes ?? new SystemProcesses();
       const worktree = workingDirectory !== undefined && path.resolve(workingDirectory) !== path.resolve(projectRoot) ? realPathOf(workingDirectory) : undefined;
-      const found = await findLeftovers(inspector, { taskId, excludePids: [process.pid, this.child.pid], ...(worktree !== undefined ? { worktree } : {}) });
+      const query = { taskId, excludePids: [process.pid, this.child.pid], ...(worktree !== undefined ? { worktree } : {}) };
+      const found = await findLeftovers(inspector, query);
       if (!kill) return buildReport([], found);
-      const { killed, running } = await killLeftovers(inspector, found, this.options.leftoverGraceMs ?? LEFTOVER_GRACE_MS);
+      const { killed, running } = await killLeftovers(inspector, found, this.options.leftoverGraceMs ?? LEFTOVER_GRACE_MS, () => findLeftovers(inspector, query));
       return buildReport(killed, running);
     } catch (err) {
       this.emit({ kind: 'warning', message: bounded(`could not look for leftover processes: ${(err as Error).message}`) });

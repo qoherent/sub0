@@ -246,6 +246,61 @@ describe('leftovers: killing', () => {
     const machine = fake([]);
     expect((await killLeftovers(machine.inspector, [target(info(55))], 100)).killed).toEqual([]);
   });
+
+  it('reports a process it was not allowed to signal as still running, and one that vanished as nothing', async () => {
+    const machine = fake([info(56), info(57)]);
+    const signal = machine.inspector.signal;
+    machine.inspector.signal = (pid, sig) => {
+      if (pid === 56) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      if (pid === 57) {
+        machine.alive.delete(57);
+        throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+      }
+      signal(pid, sig);
+    };
+    const result = await killLeftovers(machine.inspector, [target(info(56)), target(info(57))], 100);
+    expect(result.running.map((r) => r.info.pid)).toEqual([56]);
+    expect(result.killed).toEqual([]);
+  });
+
+  it('looks again and kills a replacement worker that started after the first look', async () => {
+    const machine = fake([info(60)]);
+    const replacement = info(61);
+    // The first worker's exit starts the replacement, as a supervisor would.
+    const signal = machine.inspector.signal;
+    machine.inspector.signal = (pid, sig) => {
+      signal(pid, sig);
+      if (pid === 60) machine.alive.set(61, { ...replacement });
+    };
+    const rescan = async () => [...machine.alive.values()].filter((p) => p.pid >= 60).map(target);
+    const result = await killLeftovers(machine.inspector, [target(info(60))], 200, rescan);
+    expect(machine.sent).toEqual([[60, 'SIGTERM'], [61, 'SIGKILL']]);
+    expect(result.killed.map((k) => k.info.pid).sort()).toEqual([60, 61]);
+    expect(result.running).toEqual([]);
+  });
+
+  it('stops looking again after a bounded number of rounds when workers keep coming back', async () => {
+    const machine = fake([info(70)]);
+    let next = 71;
+    const rescan = async () => {
+      const worker = info(next);
+      next += 1;
+      machine.alive.set(worker.pid, { ...worker });
+      return [target(worker)];
+    };
+    const result = await killLeftovers(machine.inspector, [target(info(70))], 100, rescan);
+    // The original and three rounds of one worker each: never an endless chase.
+    expect(result.killed.map((k) => k.info.pid)).toEqual([70, 71, 72, 73]);
+    expect(machine.sent.filter(([, s]) => s === 'SIGKILL')).toHaveLength(3);
+  });
+
+  it('survives a rescan that fails, with what it already killed', async () => {
+    const machine = fake([info(80)]);
+    const result = await killLeftovers(machine.inspector, [target(info(80))], 100, async () => {
+      throw new Error('ps failed');
+    });
+    expect(result.killed.map((k) => k.info.pid)).toEqual([80]);
+  });
 });
 
 describe('leftovers: the report', () => {
