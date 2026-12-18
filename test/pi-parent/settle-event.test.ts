@@ -75,4 +75,12 @@ describe('settle event', () => {
     expect(event).not.toHaveProperty('message');
     expect(event).not.toHaveProperty('workspace');
   });
+
+  it('carries the failure kind of a limit trip and no leftovers', () => {
+    const leftovers = { killed: [{ pid: 9, command: 'pytest', memoryKb: 1 }], running: [] };
+    const event = settleEvent(report({ status: 'failed', failureKind: 'idle_timeout', message: 'idle_timeout 5s: no pi event for 6s', leftovers }));
+    expect(event).toMatchObject({ version: 1, status: 'failed', failureKind: 'idle_timeout', message: 'idle_timeout 5s: no pi event for 6s' });
+    expect(JSON.stringify(event)).not.toContain('leftover');
+    expect(JSON.stringify(event)).not.toContain('pytest');
+  });
 });

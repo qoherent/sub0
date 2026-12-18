@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { FailureKind } from '../../src/core/types.js';
 import { badTaskIdAt, completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatResult, formatStatusLine, invalidTaskIdText, listingStatus, sessionTasksText, statusFacts, stopNotice, uniqueIds, unknownTaskIdText } from '../../src/service/status-text.js';
 
 describe('status text', () => {
@@ -209,6 +210,52 @@ describe('status text', () => {
       expect(invalidTaskIdText('task')).not.toContain('\n');
       expect(unknownTaskIdText('tasks[0]')).toBe('unknown task id at tasks[0]; no task has that id');
       expect(unknownTaskIdText('tasks[0]', ['sz-aaaaaa'])).toBe("unknown task id at tasks[0]; no task has that id\nthis session's tasks, newest first: sz-aaaaaa");
+    });
+  });
+
+  describe('failure advice and leftovers', () => {
+    const base = { taskId: 'sz-aaaaaa', agent: 'builder', status: 'failed' as const, summary: 'partial' };
+    const KINDS: FailureKind[] = ['timeout', 'crashed', 'error', 'skill_mismatch', 'idle_timeout', 'max_turns', 'max_tokens'];
+
+    it('R12: each limit kind prints the failure and one advice line, and the older kinds print what they always did', () => {
+      for (const kind of ['idle_timeout', 'max_turns', 'max_tokens'] as const) {
+        const text = formatResult({ ...base, failureKind: kind, message: `${kind} 5: seen` });
+        expect(text.split('\n')[0]).toBe(`task: sz-aaaaaa · builder · status: failed · failure: ${kind}`);
+        expect(text).toContain('note: the run was stopped by a limit of its agent; its session and worktree are kept');
+        expect(text.indexOf('message:')).toBeLessThan(text.indexOf('note:'));
+      }
+      for (const kind of ['timeout', 'crashed', 'error', 'skill_mismatch'] as const) {
+        expect(formatResult({ ...base, failureKind: kind })).not.toContain('note:');
+      }
+    });
+
+    it('prints a line for every failure kind without throwing', () => {
+      for (const kind of KINDS) expect(formatResult({ ...base, failureKind: kind })).toContain(`failure: ${kind}`);
+    });
+
+    it('AE6 and AE7: prints a killed block and a running block, each cut by its own and-more line', () => {
+      const proc = (pid: number, extra = {}) => ({ pid, command: `pytest -x tests/${pid}`, memoryKb: 3.5 * 1024 * 1024, ...extra });
+      const text = formatResult({
+        ...base,
+        status: 'cancelled',
+        leftovers: {
+          killed: [proc(86908), proc(86909, { byWorkingDirectory: true })],
+          killedMore: 2,
+          running: [{ pid: 7, command: 'node server.js', memoryKb: 210 * 1024 }],
+          runningMore: 1,
+        },
+      });
+      const lines = text.split('\n');
+      expect(lines).toContain('killed leftover: pid 86908 · pytest -x tests/86908 · 3.5 GB');
+      expect(lines).toContain('killed leftover: pid 86909 · pytest -x tests/86909 · 3.5 GB (matched by working directory)');
+      expect(lines).toContain('and 2 more');
+      expect(lines).toContain('still running (not killed): pid 7 · node server.js · 210 MB');
+      expect(lines).toContain('and 1 more');
+      expect(lines.indexOf('and 2 more')).toBeLessThan(lines.indexOf('still running (not killed): pid 7 · node server.js · 210 MB'));
+    });
+
+    it('prints no leftover line for a result with none', () => {
+      expect(formatResult({ ...base, status: 'completed' })).not.toMatch(/leftover|still running/);
     });
   });
 });

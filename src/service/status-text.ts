@@ -5,7 +5,7 @@
 // here, so that no front end imports another front end for it.
 import type { StarterResult } from '../config/agent-config.js';
 import { isTaskId } from '../core/ids.js';
-import { isUnavailable, type AttachInvocation, type DomainEvent, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
+import { isUnavailable, type AttachInvocation, type DomainEvent, type FailureKind, type LeftoverProcess, type LeftoverReport, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
 import type { CollectReply, ContinueReply, DelegateReply, DiscardReply, TaskListing } from './delegation-service.js';
 
 /** The running or queued status a collect reply ends in, or undefined when none of its turns is unsettled. */
@@ -197,13 +197,45 @@ function workspaceLines(workspace: WorkspaceFacts): string[] {
   return lines;
 }
 
+/** The advice line of a failure kind, when it has one. A kind missing from the map is a type error. */
+const FAILURE_ADVICE: Record<FailureKind, string | undefined> = {
+  timeout: undefined,
+  crashed: undefined,
+  error: undefined,
+  skill_mismatch: undefined,
+  idle_timeout: 'the run was stopped by a limit of its agent; its session and worktree are kept, so continue the task or start a new one from its branch',
+  max_turns: 'the run was stopped by a limit of its agent; its session and worktree are kept, so continue the task or start a new one from its branch',
+  max_tokens: 'the run was stopped by a limit of its agent; its session and worktree are kept, so continue the task or start a new one from its branch',
+};
+
+/** Resident memory as a person reads it: `3.5 GB` or `210 MB`. */
+export function formatMemory(kb: number): string {
+  const mb = kb / 1024;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
+}
+
+/** The leftover lines of a result: each killed process, each still running, and a line for what a capped list left out. */
+function leftoverLines(report: LeftoverReport): string[] {
+  const entry = (label: string, p: LeftoverProcess) =>
+    `${label}: pid ${p.pid} · ${p.command} · ${formatMemory(p.memoryKb)}${p.byWorkingDirectory === true ? ' (matched by working directory)' : ''}`;
+  return [
+    ...report.killed.map((p) => entry('killed leftover', p)),
+    ...(report.killedMore ? [`and ${report.killedMore} more`] : []),
+    ...report.running.map((p) => entry('still running (not killed)', p)),
+    ...(report.runningMore ? [`and ${report.runningMore} more`] : []),
+  ];
+}
+
 /** The task id comes first so it survives compaction of the parent's history. */
 export function formatResult(result: Result): string {
   const head = [`task: ${result.taskId}`, ...(result.turn !== undefined ? [`turn ${result.turn}`] : []), result.agent, `status: ${result.status}`];
   if (result.failureKind !== undefined) head.push(`failure: ${result.failureKind}`);
   const lines = [head.join(' · ')];
   if (result.message !== undefined) lines.push(`message: ${result.message}`);
+  const advice = result.failureKind !== undefined ? FAILURE_ADVICE[result.failureKind] : undefined;
+  if (advice !== undefined) lines.push(`note: ${advice}`);
   if (result.workspace !== undefined) lines.push(...workspaceLines(result.workspace));
+  if (result.leftovers !== undefined) lines.push(...leftoverLines(result.leftovers));
   if (result.heldNotDelivered !== undefined) {
     lines.push(`note: ${result.heldNotDelivered} follow-up message${result.heldNotDelivered === 1 ? '' : 's'} held for this turn did not reach the child`);
   }

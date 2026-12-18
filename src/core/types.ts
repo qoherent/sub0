@@ -7,7 +7,10 @@ import type { AgentDefinition, ThinkingLevel, Workspace } from '../config/agent-
 export type ChildRunState = 'Pending' | 'Starting' | 'Live' | 'Settled' | 'Failed' | 'Cancelled';
 export const ENDED_STATES: ReadonlySet<ChildRunState> = new Set(['Settled', 'Failed', 'Cancelled']);
 
-export type FailureKind = 'timeout' | 'crashed' | 'error' | 'skill_mismatch';
+export type FailureKind = 'timeout' | 'crashed' | 'error' | 'skill_mismatch' | 'idle_timeout' | 'max_turns' | 'max_tokens';
+
+/** The failure kinds that a limit of the agent definition set, as opposed to a fault of the run. */
+export const LIMIT_FAILURE_KINDS: readonly FailureKind[] = ['idle_timeout', 'max_turns', 'max_tokens'];
 export type ResultStatus = 'completed' | 'truncated' | 'failed' | 'cancelled';
 
 /** A measure the driver could not report. It is never written as zero. */
@@ -65,6 +68,38 @@ export interface LaunchSpec {
  */
 export type DeliveryOutcome = 'queued' | 'steered' | 'new_turn' | 'not_delivered';
 
+/** What a child driver reports of a running turn. A figure the driver cannot report is unavailable. */
+export interface LiveStatus {
+  /** pi turns (model rounds) started in this subzero turn. */
+  piTurns: number;
+  /** The earliest-started tool still open, with its start time as an ISO time. */
+  activeTool?: { tool: string; startedAt: string };
+  /** When the driver last heard any event from the child, as an ISO time. At most one report interval old. */
+  lastEventAt: string;
+  tokens: Measure;
+  contextPercent: Measure;
+  updatedAt: string;
+}
+
+/** One process a child run left behind. The command is already cut and cleaned. */
+export interface LeftoverProcess {
+  pid: number;
+  command: string;
+  memoryKb: number;
+  /** Matched by its working directory, since its environment could not be read. */
+  byWorkingDirectory?: true;
+}
+
+/** What a child run left behind when it ended: killed on a stop, still running after a settle. Entries are capped. */
+export interface LeftoverReport {
+  killed: LeftoverProcess[];
+  /** How many killed processes the capped list leaves out. */
+  killedMore?: number;
+  running: LeftoverProcess[];
+  /** How many running processes the capped list leaves out. */
+  runningMore?: number;
+}
+
 export type DomainEvent =
   | { kind: 'brief'; text: string }
   | { kind: 'run_started'; launchSpec: LaunchSpec }
@@ -82,6 +117,8 @@ export type DomainEvent =
   | { kind: 'tool_activity'; phase: 'start' | 'end'; tool: string; path?: string; isError?: boolean }
   | { kind: 'agent_message'; text: string }
   | { kind: 'turn_settled' }
+  /** A throttled report of the running turn. It goes to the turn file and never to the event log. */
+  | { kind: 'live_status'; status: LiveStatus }
   | { kind: 'retrying'; attempt?: number }
   | { kind: 'warning'; message: string }
   | { kind: 'stderr_tail'; text: string }
@@ -149,6 +186,8 @@ export interface Result {
   heldNotDelivered?: number;
   /** Where the work of a worktree task is, and what became of it. */
   workspace?: WorkspaceFacts;
+  /** The processes the child run left behind, when it left any or the driver reported a scan. */
+  leftovers?: LeftoverReport;
 }
 
 /** What a child driver reports when a child run ends. */
@@ -162,6 +201,8 @@ export interface ChildOutcome {
   sessionFile?: string;
   /** Steering messages the child accepted but had not read when its run settled, in order. */
   unreadSteers?: string[];
+  /** The processes the run left behind: killed when a stop ended it, still running when it settled. */
+  leftovers?: LeftoverReport;
 }
 
 /**

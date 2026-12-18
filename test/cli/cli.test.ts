@@ -503,6 +503,27 @@ writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NA
   });
 });
 
+describe('Cli limit trips', () => {
+  it('prints the failure kind and the advice line of a task that a limit stopped', async () => {
+    const root = makeProject();
+    const { port, started } = manualPort();
+    const out: string[] = [];
+    const done = runCli(['run', '--agent', 'helper', 'go'], { out: (t) => out.push(t), err: () => {} }, {
+      env: { SUBZERO_PROJECT_DIR: root },
+      warn: () => {},
+      interactive: false,
+      kernel: kernelWithPort(port),
+    });
+    await until(() => started.length === 1);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle({ status: 'failed', failureKind: 'max_turns', message: 'max_turns 3: pi turn 4 started; last active tool: edit', lastAssistantText: null });
+    await done;
+    const text = out.join('\n');
+    expect(text).toMatch(/^task: sz-[a-z2-7]{6} · helper · status: failed · failure: max_turns\nmessage: max_turns 3: pi turn 4 started/);
+    expect(text).toContain('note: the run was stopped by a limit of its agent; its session and worktree are kept');
+  });
+});
+
 describe('Cli worktrees', () => {
   const YAML =
     DEFAULT_YAML +

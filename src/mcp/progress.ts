@@ -50,6 +50,8 @@ export class ProgressReporter {
   }
 
   onEvent(event: DomainEvent): void {
+    // A live status is a throttled report, not activity: the line keeps its last real one.
+    if (event.kind === 'live_status') return;
     this.update(describeEvent(event));
   }
 

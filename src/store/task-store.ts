@@ -26,7 +26,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import type { AgentDefinition } from '../config/agent-config.js';
-import type { DomainEvent, LaunchSpec, Result, ResultStatus, TaskMeta, WorkspaceRecord } from '../core/types.js';
+import type { DomainEvent, LaunchSpec, LiveStatus, Result, ResultStatus, TaskMeta, WorkspaceRecord } from '../core/types.js';
 
 export type TaskStatus = 'running' | ResultStatus | 'abandoned';
 
@@ -62,6 +62,8 @@ export interface TurnFile {
   /** When the caller released its child run. */
   startedAt?: string;
   stopReason?: StopReason;
+  /** The latest live status of the running turn; dropped when the result is written. */
+  live?: LiveStatus;
   /** The exact result the parent received; absent while the turn runs. */
   result?: Result;
 }
@@ -200,6 +202,8 @@ export interface TaskRecordWriter {
   /** Record when the child run of a turn was released, for a reader in any process. */
   writeStartTime(taskId: string, startedAt: string, turn?: number): void;
   writeStopReason(taskId: string, turn: number, reason: StopReason): void;
+  /** Keep the latest live status of a running turn in its turn file. Nothing changes once the turn has a result. */
+  writeLive(taskId: string, turn: number, status: LiveStatus): void;
   /** Mark that a turn is released with the brief as its prompt. */
   writeBriefPrompt(taskId: string, turn: number): void;
   /** Mark that the stop of a turn was reported to the parent model. A marker is never removed. */
@@ -400,6 +404,19 @@ export class TaskStore implements TaskRecordWriter {
     this.updateTurn(taskId, turn, (file) => ({ ...file, stopReason: reason }));
   }
 
+  writeLive(taskId: string, turn: number, status: LiveStatus): void {
+    this.updateTurn(taskId, turn, (file) => (file.result !== undefined ? file : { ...file, live: status }));
+  }
+
+  /**
+   * The live status of the latest turn of a task, in any process, while that turn has no result. A turn whose
+   * owner died keeps its last status and has no result, so a reader shows it only for a task that is running.
+   */
+  readLive(taskId: string): LiveStatus | null {
+    const latest = this.latestTurn(taskId);
+    return latest !== null && latest.result === undefined ? (latest.live ?? null) : null;
+  }
+
   writeBriefPrompt(taskId: string, turn: number): void {
     this.updateTurn(taskId, turn, (file) => ({ ...file, briefPrompt: true }));
   }
@@ -589,7 +606,7 @@ export class TaskStore implements TaskRecordWriter {
   /** Write the result in one step, and only then the index line that gives its status. */
   writeResult(taskId: string, result: Result, extra: { sessionFile?: string; turn?: number } = {}): void {
     const turn = extra.turn ?? result.turn ?? 1;
-    this.updateTurn(taskId, turn, (file) => ({ ...file, result }), true);
+    this.updateTurn(taskId, turn, ({ live: _live, ...file }) => ({ ...file, result }), true);
     const first = this.readLatest().get(taskId);
     this.appendIndex({
       taskId,

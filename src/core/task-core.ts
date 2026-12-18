@@ -110,6 +110,8 @@ export class Turn {
   private undelivered: string[] = [];
   /** A cancel was asked for: a run that still settles cleanly opens no next turn. */
   private cancelRequested = false;
+  /** The first failed write of a live status was warned about, and the rest are not. */
+  private liveWarned = false;
   /** Held messages handed to turn steering whose answer has not come back yet. */
   private readonly unanswered = new Set<{ message: string }>();
   /** Steering messages are sent one at a time, so a late message never overtakes a held one. */
@@ -347,6 +349,17 @@ export class Turn {
 
   private handleEvent(event: DomainEvent): void {
     if (this.finalResult !== undefined) return;
+    if (event.kind === 'live_status') {
+      // A running turn's status lives in its turn file: a five-hour run would add thousands of log lines.
+      try {
+        this.task.core.store.writeLive(this.task.taskId, this.number, event.status);
+      } catch (err) {
+        if (!this.liveWarned) this.task.core.warn(`could not record the live status of ${this.task.taskId}: ${(err as Error).message}`);
+        this.liveWarned = true;
+      }
+      for (const listener of this.eventListeners) listener(event);
+      return;
+    }
     try {
       this.task.core.store.appendEvent(this.task.taskId, event, this.number);
       // The launch spec goes into the task record as it is, unread.
@@ -447,6 +460,7 @@ export class Turn {
     }
     if ((outcome.status === 'failed' || outcome.status === 'cancelled') && outcome.message !== undefined) result.message = outcome.message;
     if (this.startedMs !== null) result.durationMs = Date.now() - this.startedMs;
+    if (outcome.leftovers !== undefined) result.leftovers = outcome.leftovers;
     return result;
   }
 
