@@ -741,3 +741,43 @@ These were decided one at a time with the user while planning area C of the `pi-
     - **Best-of-N needs distinct keys.** A caller that wants the same brief run several times on the same model gets
       suppression unless it passes distinct keys; the notice says so and the key is the way out.
     Plan: [plans/2026-12-04-1730-feat-require-agent-guard-and-active-task-dedup-plan.md](plans/2026-12-04-1730-feat-require-agent-guard-and-active-task-dedup-plan.md).
+
+## Decisions for child containment (2026-12)
+
+72. **Opt-in containment limits and a sweep of the processes a child leaves behind.** This adds three optional limits
+    next to decision 67's optional `timeout`, and changes neither it nor the rest of decision 43.
+    - **Three optional agent keys.** `idle_timeout` (seconds), `max_turns` and `max_tokens`. An agent that omits one has
+      no such limit; built-in and generated agents carry none, and no setup path writes a value. A value that is not
+      positive, not finite, or (for the two counts) not a whole number fails to load with the agent named. They are
+      frozen with the task, so a continuation keeps the values the task was created with. Chosen over a default-on
+      `idle_timeout` and over defaults for all three: a slow local model can spend many minutes prefilling a long
+      context, and a surprise kill costs more than the one setup line.
+    - **`idle_timeout` resets on any pi event.** Streamed tool output and model deltas count, so only a silent child
+      trips it. It starts at spawn, so queue time never counts, and a steer does not touch it. Chosen over resetting on
+      tool and settle events only, and over a cap on a single tool call: a noisy but healthy test run must survive.
+      pi sends nothing during prefill or the model call of a compaction, so a short value can trip there; the docs say so.
+    - **The budgets are per turn.** `max_turns` counts pi turns (model rounds) at `turn_start`; `max_tokens` is the
+      turn's tokens as the `usage: tokens` line measures them, read from pi's `get_session_stats` after each finished
+      message, cache reads included. Both start at zero on each new turn and a steer does not reset them. Chosen over
+      a per-task total and over restarting on a steer: a steered runaway must still trip. A figure pi cannot supply
+      leaves `max_tokens` unenforced with a warning, never a wrong trip.
+    - **A trip fails the run with its own failure kind** (`idle_timeout`, `max_turns`, `max_tokens`) and keeps the session
+      and any worktree, so the coordinator can continue the task or start from its branch. Chosen over reusing
+      `timeout` and over killing only the hung tool: the coordinator must tell hung, ran too long and spent too much
+      apart. The settle event stays at version 1 and gains the three values.
+    - **Leftover processes.** A child run carries a new variable, `SUBZERO_RUN_TASK=<task id>`. It is not one of the
+      three identity variables (decision 63's contract that the driver never reads those stays true, and a terminal
+      attach to a task is never mistaken for its run); the attach command and every other pi process never set it.
+      After pi has exited, a cancel, a trip, a `timeout` or a crash sends `SIGTERM` to every process that still carries
+      the tag, `SIGKILL` after a short grace, by PID and after a start-time recheck, and the result names what it
+      killed. A normal settle kills nothing and lists what still runs, with PID, command and memory. Chosen over killing
+      on every end and over never killing: a settled builder may have started a process on purpose, and a stopped one
+      must not leave 15 GB behind.
+    - **macOS limit.** `ps -E` shows the environment of the user's own processes except Apple-signed binaries, so a
+      leftover `/bin/sh` or `sleep` is not attributable. In a worktree task only, an unreadable process whose parent is
+      PID 1 and whose working directory is inside the worktree is matched and marked. A shared workspace has no such
+      fallback.
+    - **Live status.** The driver emits a throttled `live_status` event with the pi-turn count, the active tool, the
+      time of the last event and the tokens and context percent. It is written to the running turn's file and never
+      to `events.jsonl`, for the coordinator view to read.
+    Plan: [plans/2026-12-18-1728-feat-child-containment-plan.md](plans/2026-12-18-1728-feat-child-containment-plan.md).

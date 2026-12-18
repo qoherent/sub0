@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Opt-in containment for a runaway child: an agent may set `idle_timeout`, `max_turns` and `max_tokens`, each off unless set, and a run that passes one fails as `idle_timeout`, `max_turns` or `max_tokens` with its session and worktree kept. A cancelled or limit-stopped run now kills the processes it left behind, even ones reparented away from pi, and a settled run lists them. The settle event stays at version 1 and its `failureKind` gains the three values.
+
 ## 0.2.0-preview.2
 
 - `waitAny` no longer reports a false idle reply when a task settles between its first read and its wait; the result is returned.

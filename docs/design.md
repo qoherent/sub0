@@ -356,7 +356,7 @@ defaults:                    # agent defaults; host, model and thinking come onl
   permissions: read-only     # read-only | workspace-write | full  (what it may do there; D8)
   timeout: 1800              # example value. Spike: optional, in seconds, wall-clock from spawn to settlement,
                              # including skill verification; time spent Pending does not count.
-                             # An idle limit (`idle:`) is v0.2.
+                             # An idle limit is the agent key `idle_timeout`; see decision 72.
   process: exit              # exit (kill when the task ends) | keep (stay alive for follow-ups, ttl)
   record: keep               # keep (host session + run record kept) | none (nothing written)
   retention: 30d

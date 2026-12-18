@@ -169,9 +169,15 @@ component DelegationService {
     task id
     first, then the agent, the turn number from turn 2 on, the task status and
     the failure kind when there is one. Lines follow for the message when there is
-    one, the summary, with
+    one, a note line for a failure kind that a limit set, which says that the
+    session and any worktree are kept so that the task can be continued or
+    started again from its branch, the summary, with
     (empty) for an empty summary, and the usage with the duration when
-    the result holds usage. A notice goes on the line after the first one, so
+    the result holds usage, then, when the result holds a leftover report,
+    one line for each process the child driver killed and for each one still
+    running, with its id, its cut command and its memory, and one line for the
+    rest of each list when entries were left out. A notice goes on the line
+    after the first one, so
     the task id still comes first. A result whose held follow-up messages opened a
     new turn ends with one line that says so.
 

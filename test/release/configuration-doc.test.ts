@@ -291,9 +291,41 @@ describe('docs/configuration.md', () => {
   });
 
   it('names every key of a tier, an agent, and the routing block', () => {
-    for (const key of ['host', 'model', 'thinking', 'description', 'tools', 'timeout', 'skills', 'tier', 'tiers', 'hook', 'generic_agents', 'parallel', 'enabled', 'require_agent']) {
+    for (const key of ['host', 'model', 'thinking', 'description', 'tools', 'timeout', 'idle_timeout', 'max_turns', 'max_tokens', 'skills', 'tier', 'tiers', 'hook', 'generic_agents', 'parallel', 'enabled', 'require_agent']) {
       expect(DOC, key).toContain(`\`${key}\``);
     }
+  });
+
+  describe('containing a runaway child', () => {
+    const KINDS = ['idle_timeout', 'max_turns', 'max_tokens'];
+
+    it('says the limits are off unless set, per turn, and that max_tokens counts cache reads', () => {
+      const text = flat(sectionOfDoc('Containing a runaway child'));
+      expect(text).toContain('All of them are off unless you set them');
+      expect(text).toContain('a delivered steering message does not reset them');
+      expect(text).toContain('so `max_tokens` counts cache reads');
+      expect(text).toContain('A child at 491K context spends about 0.5M tokens a round');
+      expect(text).toContain('PYTHONUNBUFFERED=1');
+    });
+
+    it('names the three failure kinds in the settle-event row and the troubleshooting table', () => {
+      const event = flat(sectionOfDoc('The settle event (pi)'));
+      const errors = flat(sectionOfDoc('Errors you may see'));
+      for (const kind of KINDS) {
+        expect(event, kind).toContain(`\`${kind}\``);
+        expect(errors, kind).toContain(`\`failure: ${kind}\``);
+      }
+    });
+
+    it('documents each validation message', () => {
+      expect(DOC).toContain('`<agent>: idle_timeout must be a positive number of seconds`');
+      expect(DOC).toContain('`<agent>: max_turns must be a positive whole number`');
+      expect(DOC).toContain('`<agent>: max_tokens must be a positive whole number`');
+    });
+
+    it('tells an extension that a run carries one more internal variable', () => {
+      expect(flat(sectionOfDoc('What a child run tells an extension'))).toContain('`SUBZERO_RUN_TASK`');
+    });
   });
 
   describe('Not supported yet', () => {

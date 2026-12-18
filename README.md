@@ -254,6 +254,7 @@ agents:
     skills: [file-facts]     # names from the skills map; leave out for no skills
     tools: [read, grep, find, ls]
     timeout: 120             # optional execution limit, in seconds
+    # idle_timeout, max_turns and max_tokens are optional too, and off unless set
     tier: medium             # optional; without it the agent runs on medium
 ```
 
@@ -369,7 +370,8 @@ Limits:
   there.
 - **Time.** When configured, each new turn gets the agent's full `timeout`, and each steering
   message that reaches a running child restarts it. Nothing caps the total time
-  of a task.
+  of a task. The optional `idle_timeout`, `max_turns` and `max_tokens` limits are
+  per turn too, and a steering message does not reset them.
 - **A new turn queues like any other.** It waits for the `parallel` limit of its
   model as the agent file holds it then, and a model with no limit runs
   unlimited.

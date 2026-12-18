@@ -55,7 +55,8 @@ component AgentConfig {
     so the merged configuration must hold it.
 
     An agent entry has a *description*, the names of its skills, a *tool list*
-    and may have a *timeout*. It may list the names of *named extensions* for its
+    and may have a *timeout*, an *idle timeout*, a *turn limit* and a
+    *token limit*. It may list the names of *named extensions* for its
     children, and may name a model tier as its own tier and hold a
     *tier override* for any model tier. The entries named general and fallback
     have
@@ -69,7 +70,8 @@ component AgentConfig {
     An *agent definition* is one agent entry resolved at one model tier: the
     tier that the request names, or else the entry's own tier, or else the
     medium tier. It has the description, the skills, the tool list and the
-    timeout of the entry, and the child host, the model and the thinking level
+    timeout, idle timeout, turn limit and token limit of the entry, whichever it
+    has, and the child host, the model and the thinking level
     of that model tier after the entry's tier override for it. It is named
     after the entry, and named <entry>:<tier> when the request names a
     model tier. It also keeps the *entry name*, the name of the entry alone,
@@ -99,6 +101,17 @@ component AgentConfig {
     delivered into that child run, and does not run while the child run is
     Pending.
 
+    An idle timeout is an optional positive number of seconds that limits how
+    long a child run may send no event of any kind. A turn limit is an optional
+    positive whole number that limits the model rounds of the pi child run of
+    one turn, and a token limit is an optional positive whole number that
+    limits the tokens that one turn uses, cache reads included. An entry that
+    omits one has no such limit, so none applies by default, and an agent
+    definition keeps the limits of its entry, whichever it has, so that a task
+    keeps the limits it was created with. The built-in agents, the starter
+    entries and the init write none of them. Each limit is independent of the
+    timeout, and the first to stop a child run wins.
+
     The merged configuration must hold an entry named general, the
     *general agent*, which takes work that names no agent or names general, and
     whose tool list and timeout tiered work uses. It must also hold an entry
@@ -114,7 +127,7 @@ component AgentConfig {
     for a general agent and the built-in fallback agent has the tool list that
     only reads, both from the starter tools that the caller gives for the child
     host of the medium tier, as the init with a model writes them. A built-in
-    agent has no skills or timeout, and an entry of the
+    agent has no skills, timeout or other limit, and an entry of the
     agents map with the same name replaces it. The medium tier, the general agent
     and the fallback agent that
     the init with a model adds to the agent file are the *starter entries*.
@@ -393,6 +406,12 @@ component AgentConfig {
     An agent entry must be rejected, naming it, when its present timeout is not
     a positive number of seconds.
 
+    An agent entry must be rejected, naming it, when its present idle timeout
+    is not a positive number of seconds, or when its present turn limit or
+    token limit is not a positive whole number that fits a safe integer,
+    whether it is null, a string, a boolean, zero, negative, fractional or
+    not finite.
+
     An agent entry that names a skill missing from the skills map must be
     rejected with the agent and the skill both named.
 
@@ -635,7 +654,8 @@ component AgentConfig {
     model tier,
     at its own tier or at the medium tier, and provide the agent definition
     with its child host, its model, its thinking level, its tool list, its
-    timeout, its model with the parallel limit of that model or none, and
+    timeout, its idle timeout, turn limit and token limit when the entry has
+    them, its model with the parallel limit of that model or none, and
     every skill folder resolved to an absolute folder. Fill each
     built-in agent from the starter tools that the caller gives, so that the
     general agent and the fallback agent resolve in a project that holds neither.

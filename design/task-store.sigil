@@ -2,7 +2,7 @@
 @design/task-core.sigil from TaskCore import {
   task, task id, child run, child run state, domain event, result, launch spec,
     enqueue time, start time, child session, child driver, turn, turn number,
-    follow-up message,
+    follow-up message, live report,
 }
 @design/delegation-service.sigil from DelegationService import { queued task }
 @design/agent-config.sigil from AgentConfig import {
@@ -48,6 +48,10 @@ component TaskStore {
     earlier version wrote it, is read as the turn file of turn 1. A turn
     whose result has reached the parent model has a *collected marker*, the
     empty file turns/<turn number>.collected beside its turn file.
+
+    The turn file of a running turn also holds the latest live report of its
+    child run. Writing the result of the turn drops it, and a turn that holds
+    a result has none. A reader shows it only for a task that is running.
 
     A task record also keeps the model of its task and the time the task was
     created, which is the enqueue time of turn 1, from its first write, and
@@ -234,7 +238,11 @@ component TaskStore {
     its owner process, and write and read the collected marker of each turn,
     so that every process reads which turns reached the parent model.
 
-    Append each domain event to the event log of its task.
+    Append each domain event to the event log of its task, and keep the live
+    report of a running turn in its turn file instead, replacing the previous
+    one. Write it only while the turn holds no result, and give it back to a
+    reader in any process for the latest turn of a task while that turn has no
+    result.
 
     Provide the model, the enqueue time and the start time of each
     task record to a reader in any process, and the owner process of each

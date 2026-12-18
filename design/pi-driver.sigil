@@ -4,11 +4,12 @@
     child working directory,
     starter tools, prerequisites check, model listing, model check,
     follow-up message, steering message, turn steering, session resume, turn,
-    unread steering message,
+    unread steering message, live report, leftover report,
 }
 @design/agent-config.sigil from AgentConfig import {
   agent definition, skill folder, project root, timeout, thinking level,
-  tool list, general agent, fallback agent, child host options,
+  tool list, general agent, fallback agent, child host options, idle timeout,
+  turn limit, token limit,
 }
 @design/task-store.sigil from TaskStore import {
   task record, sessions folder, driver files,
@@ -113,6 +114,22 @@ component PiDriver {
     while the child run is live, and at agent_settled report each steering message
     that pi still holds as queued as an unread steering message, because pi makes
     its last queue check before it emits agent_settled, which ends that flow.
+
+    While the child run is live, note the time of each pi event, the tools
+    that are open, the count of model rounds and the latest tokens and context
+    use, which it asks pi for after each finished message, and report them as
+    a live report when they change, at most every few seconds. When the agent
+    definition has an idle timeout, a turn limit or a token limit, stop the
+    child run on the first that is passed, as a failed run whose failure kind
+    is idle_timeout, max_turns or max_tokens and whose message names the
+    limit, the value seen and the last active tool, which ends that flow.
+
+    When a child run ends, wait for pi to exit and then look for the processes
+    that carry the run tag of the task and still run. When the child run was
+    cancelled, timed out, hit a limit or crashed, send each SIGTERM, wait a
+    short grace, send SIGKILL to those still running and report what it
+    killed. When it settled, kill none and report each that still runs, as a
+    leftover report, which ends that flow.
   }
 
   constraints {
@@ -185,7 +202,14 @@ component PiDriver {
     of the attach command, from the inherited environment, the variables of a
     child run and the identity if given. The launch spec keeps the names of the
     three variables with the other names and never their values. The driver
-    never reads the three variables as input. Their names and meanings are a
+    never reads the three variables as input. It also gives the child run of a
+    task one more variable, SUBZERO_RUN_TASK, set to the task id, which no
+    other pi process of the driver and no attach command carries and which the
+    driver removes from the environment it inherited. Only the driver reads
+    it, to tell the processes of that task from others, and it is not one of
+    the three identity variables, so that a terminal attached to the task never
+    looks like its run. The launch spec keeps its name too, and a pi extension
+    must not rely on it. Their names and meanings are a
     stable contract for the authors of a pi extension, so that a later integrity
     token can be added without renaming them. The name of the agent entry is
     a key of the agent file, which the repository chooses as free text, so a
@@ -244,6 +268,12 @@ component PiDriver {
     recorded once, and a cancel that arrives after the child run has settled
     changes nothing.
 
+    The status of a child run that the driver ends because of an idle
+    timeout, a turn limit or a token limit must come from that stop and not
+    from the stop reason of its last assistant message, and its failure kind
+    is idle_timeout, max_turns or max_tokens. The first termination wins, as
+    for a timeout, and all of these limits are independent of the timeout.
+
     A child run settles only at agent_settled, never at agent_end.
 
     A pi event of an unrecognized type must be logged and ignored, and the
@@ -259,6 +289,15 @@ component PiDriver {
     each time the driver delivers a steering message into that child run, and
     it must not count the time that the child run waited Pending for its
     caller.
+
+    The idle clock of an idle timeout starts when the driver spawns the child
+    run, and the time the child run waits Pending does not count. Any pi event
+    of any kind restarts it, and the delivery of a steering message does not.
+    The count of model rounds and the tokens used are those of the turn, they
+    start at zero for each new turn, and a steering message does not reset
+    them. The tokens are measured as the usage of the result measures them,
+    and a limit whose figure cannot be measured never stops a run and is said
+    to be unmeasurable.
 
     A steering message counts as delivered when pi accepts the steer command
     before agent_settled with no stop pending, whether pi answers queued or
@@ -306,6 +345,16 @@ component PiDriver {
     to five seconds, then close stdin, then send SIGTERM and then SIGKILL to
     the
     process group. No process of the group may remain, including a grandchild.
+    After pi has exited, the same stops and a limit and a crash must then
+    send SIGTERM to each process that still carries the run tag of the task,
+    even one that was reparented away from pi, and SIGKILL to those that stay
+    after a short grace. The driver must signal each by its own id, after it
+    checked that the process still has the start time it had when it was
+    found, and must never signal a process that does not carry the tag of the
+    task, a process of another user, or itself and its ancestors. A
+    process whose environment cannot be read is matched only for a worktree
+    task, when its parent is the init process and its working directory is
+    inside that worktree.
 
     The driver must not unref a child run or let it outlive its process: the
     child run starts as the leader of its own process group only so that the
@@ -355,6 +404,17 @@ component PiDriver {
     child run
     settles only at agent_settled.
 
+    A child run whose tool prints nothing for longer than the idle timeout
+    fails as idle_timeout naming that tool, and one that prints a line each
+    minute does not. A turn that starts a model round beyond the turn limit
+    fails as max_turns, a continuation counts from zero, and a steering
+    message sent at round 90 leaves the count at 90.
+
+    A child run that starts a process in the background which outlives its
+    shell, and is then cancelled, ends with that process killed and named
+    in its report. One that settles with such a process still running kills
+    nothing and lists it.
+
     A message of a child run that contains U+2028 is delivered as one record,
     and a
     multi-byte UTF-8 character split across two stdout chunks decodes
@@ -379,7 +439,9 @@ component PiDriver {
     Hand each domain event of a live child run to the caller as it happens,
     with
     the tool name and its target path in the domain event of each tool
-    activity.
+    activity, and its live report while it runs. Report the leftover report of
+    a child run with its outcome, and fail a child run on the idle timeout,
+    the turn limit or the token limit of its agent definition.
 
     Build the attach command from the launch spec of a task, without --mode rpc
     and without --session, so that the child session can be reopened in the pi
