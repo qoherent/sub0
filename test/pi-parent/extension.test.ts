@@ -589,7 +589,7 @@ describe('pi subzero_continue and early end of a wait', () => {
     expect(returned).toBe(false);
     runs[1]!.settle({ lastAssistantText: 'quick one' });
     const text = textOf(await pending);
-    expect(text).toMatch(/^any: 1 of 3 named tasks have a result; 2 still running and will report by completion notice/);
+    expect(text).toMatch(/^any: 1 of 3 named tasks have a result; 2 still running: call subzero_await again if you need their results before finishing this turn/);
     expect(text).toContain('quick one');
     expect(text.match(/status: running|running/g)!.length).toBeGreaterThanOrEqual(2);
     expect(runs.map((r) => r.cancelled)).toEqual([false, false, false]);
@@ -865,6 +865,244 @@ describe('pi subzero_continue and early end of a wait', () => {
     expect(description).toMatch(/subzero_await/);
     expect(description).toMatch(/when the user gives information that a running or finished task needs, subzero_continue sends that task a follow-up message, written self-contained/i);
     await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+});
+
+describe('pi await heartbeat', () => {
+  const STEER = { type: 'input', text: 'x', source: 'interactive', streamingBehavior: 'steer' };
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => {
+    const content = reply.content[0];
+    if (!content || content.type !== 'text') throw new Error('expected text');
+    return content.text!;
+  };
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+  const completions = (fake: ReturnType<typeof fakePi>) =>
+    (fake.messages as [{ customType: string; content: string }, unknown][]).filter(([message]) => message.customType === 'subzero-completion').map(([message]) => message.content);
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function session(heartbeat: number | null) {
+    const root = makeProject(heartbeat === null ? TIERED_YAML : `${TIERED_YAML}await:\n  heartbeat: ${heartbeat}\n`);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+      fake.tools.get(name)!.execute('call', args, signal, undefined, fake.context as any);
+    const start = async (...tasks: string[]) => {
+      const ids = (await Promise.all(tasks.map((task) => run('subagent', { task })))).map((reply) => idOf(textOf(reply)));
+      await until(() => runs.length === tasks.length);
+      for (const r of runs) r.emit({ kind: 'prompt_sent' });
+      return ids;
+    };
+    return { root, runs, fake, run, start };
+  }
+
+  it('covers AE1: returns a snapshot after the interval, stops nothing, and a second await waits another interval', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const [id] = await start('long job');
+    let returned = false;
+    const first = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await sleep(100);
+    expect(returned).toBe(false);
+    const text = textOf(await first);
+    expect(text).toMatch(/^heartbeat:/);
+    expect(text).toMatch(/routine/);
+    for (const tool of ['subzero_await', 'subzero_continue', 'subzero_cancel']) expect(text).toContain(tool);
+    expect(text).toContain(`task: ${id}`);
+    expect(text).toMatch(/running, started/);
+    expect(runs[0]!.cancelled).toBe(false);
+    returned = false;
+    const second = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await sleep(100);
+    expect(returned).toBe(false);
+    expect(textOf(await second)).toMatch(/^heartbeat:/);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE2: returns a finished task whole next to the status line of one still running, and collects it', async () => {
+    const { runs, fake, run, start } = await session(0.5);
+    const ids = await start('one', 'two');
+    const pending = run('subzero_await', { tasks: ids });
+    await sleep(100);
+    runs[0]!.settle({ lastAssistantText: 'the finished answer' });
+    const text = textOf(await pending);
+    expect(text).toMatch(/^heartbeat:/);
+    expect(text).toContain('1 result is given below');
+    expect(text).toContain('the finished answer');
+    expect(text).toContain(`task: ${ids[1]}`);
+    expect(text).toMatch(/running, started/);
+    expect(textOf(await run('subzero_await', { tasks: [ids[0]!], wait_for: 'any' }))).toMatch(/note: no named task can produce a new result/);
+    expect(textOf(await run('subzero_tasks', { task: ids[0] }))).toContain('completed');
+    await sleep(100);
+    expect(completions(fake).filter((notice) => notice.startsWith(`task ${ids[0]} `))).toEqual([]);
+    runs[1]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers R4: a task that settles after the heartbeat sends one completion notice, and none while a second await runs', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const [first, second] = await start('one', 'two');
+    expect(textOf(await run('subzero_await', { tasks: [first, second] }))).toMatch(/^heartbeat:/);
+    expect(completions(fake)).toEqual([]);
+    runs[0]!.settle({ lastAssistantText: 'one is done' });
+    await until(() => completions(fake).length === 1);
+    await sleep(150);
+    expect(completions(fake)).toHaveLength(1);
+    expect(completions(fake)[0]).toContain(first);
+    const waiting = run('subzero_await', { tasks: [second!] });
+    await sleep(50);
+    runs[1]!.settle({ lastAssistantText: 'two is done' });
+    expect(textOf(await waiting)).toContain('two is done');
+    await sleep(200);
+    expect(completions(fake).filter((notice) => notice.startsWith(`task ${second} `))).toEqual([]);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('returns the heartbeat text, not the any headline, when a wait_for any wait has no result at the interval', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const ids = await start('one', 'two');
+    const text = textOf(await run('subzero_await', { tasks: ids, wait_for: 'any' }));
+    expect(text).toMatch(/^heartbeat:/);
+    expect(text).not.toMatch(/^any:/);
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('lets a typed message win over the heartbeat, with no heartbeat text', async () => {
+    const { runs, fake, run, start } = await session(0.5);
+    const [id] = await start('long job');
+    const pending = run('subzero_await', { tasks: [id] });
+    await sleep(50);
+    await fake.emit('input', STEER);
+    const text = textOf(await pending);
+    expect(text).toMatch(/you sent a message, so this call stopped waiting/);
+    expect(text).not.toMatch(/heartbeat/);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('returns plainly, with no heartbeat text, when every task settles before the interval', async () => {
+    const { runs, fake, run, start } = await session(0.4);
+    const ids = await start('one', 'two');
+    const pending = run('subzero_await', { tasks: ids });
+    await sleep(50);
+    runs[0]!.settle({ lastAssistantText: 'a' });
+    runs[1]!.settle({ lastAssistantText: 'b' });
+    const text = textOf(await pending);
+    expect(text).not.toMatch(/heartbeat/);
+    expect(text).toMatch(/a[\s\S]*b/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE5: an any wait that returns early says how many are still running and to await again, never not to', async () => {
+    const { runs, fake, run, start } = await session(null);
+    const ids = await start('one', 'two', 'three');
+    const pending = run('subzero_await', { tasks: ids, wait_for: 'any' });
+    await sleep(30);
+    runs[1]!.settle({ lastAssistantText: 'quick one' });
+    const text = textOf(await pending);
+    expect(text).toContain('2 still running: call subzero_await again if you need their results before finishing this turn');
+    expect(text).not.toMatch(/do not await/);
+    for (const tool of fake.tools.values()) expect(tool.description).not.toMatch(/do not await/);
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers R2: the await tool has no interval parameter, and the description names the fixed interval', async () => {
+    const { fake } = await session(null);
+    const tool = fake.tools.get('subzero_await')!;
+    expect(Object.keys((tool.parameters as { properties: object }).properties)).toEqual(['tasks', 'wait_for']);
+    expect(tool.description).toMatch(/fixed interval, 10 minutes unless configured/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('waits past a short test with no await block, so no heartbeat comes before 600 seconds', async () => {
+    const { runs, fake, run, start } = await session(null);
+    const [id] = await start('long job');
+    let returned = false;
+    const pending = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await sleep(400);
+    expect(returned).toBe(false);
+    runs[0]!.settle({ lastAssistantText: 'late' });
+    expect(textOf(await pending)).toContain('late');
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('keeps waiting with the default interval when the agent file stops loading after the session started', async () => {
+    const { root, runs, fake, run, start } = await session(0.3);
+    const [id] = await start('long job');
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'await: 5\n');
+    let returned = false;
+    const pending = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await sleep(500);
+    expect(returned).toBe(false);
+    runs[0]!.settle({ lastAssistantText: 'late' });
+    expect(textOf(await pending)).toContain('late');
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('leaves no timer behind after a call ends by result, by typed message, by heartbeat or by an abort', async () => {
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const beats = new Set<unknown>();
+    const cleared = new Set<unknown>();
+    const set = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      const handle = realSet(fn, ms, ...rest);
+      if (ms === 777_000 || ms === 300) beats.add(handle);
+      return handle;
+    }) as typeof setTimeout);
+    const clear = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((handle: Parameters<typeof clearTimeout>[0]) => {
+      cleared.add(handle);
+      return realClear(handle);
+    }) as typeof clearTimeout);
+    try {
+      const long = await session(777);
+      let [id] = await long.start('long job');
+      const byResult = long.run('subzero_await', { tasks: [id] });
+      await sleep(30);
+      long.runs[0]!.settle({ lastAssistantText: 'done' });
+      await byResult;
+      expect(beats.size).toBe(1);
+      expect([...beats].every((h) => cleared.has(h))).toBe(true);
+      await long.fake.emit('session_shutdown', { reason: 'quit' });
+
+      beats.clear(); cleared.clear();
+      const typed = await session(777);
+      [id] = await typed.start('long job');
+      const byTyping = typed.run('subzero_await', { tasks: [id] });
+      await sleep(30);
+      await typed.fake.emit('input', STEER);
+      await byTyping;
+      expect(beats.size).toBe(1);
+      expect([...beats].every((h) => cleared.has(h))).toBe(true);
+      typed.runs[0]!.settle();
+      await typed.fake.emit('session_shutdown', { reason: 'quit' });
+
+      beats.clear(); cleared.clear();
+      const aborted = await session(777);
+      [id] = await aborted.start('long job');
+      const controller = new AbortController();
+      const byAbort = aborted.run('subzero_await', { tasks: [id] }, controller.signal);
+      await sleep(30);
+      controller.abort();
+      await byAbort;
+      expect(beats.size).toBe(1);
+      expect([...beats].every((h) => cleared.has(h))).toBe(true);
+      await aborted.fake.emit('session_shutdown', { reason: 'quit' });
+
+      beats.clear(); cleared.clear();
+      const beat = await session(0.3);
+      [id] = await beat.start('long job');
+      expect(textOf(await beat.run('subzero_await', { tasks: [id] }))).toMatch(/^heartbeat:/);
+      expect(beats.size).toBe(1);
+      expect([...beats].every((h) => cleared.has(h))).toBe(true);
+      beat.runs[0]!.settle();
+      await beat.fake.emit('session_shutdown', { reason: 'quit' });
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
   });
 });
 

@@ -2,7 +2,7 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
-import { configuredTierNames, describedAgents, requiresAgent } from '../config/agent-config.js';
+import { AWAIT_HEARTBEAT_DEFAULT, configuredTierNames, describedAgents, getAwaitSettings, requiresAgent } from '../config/agent-config.js';
 import { AGENT_PARAM_DESCRIPTION, agentListText, DEFAULT_AGENT_SENTENCE } from '../config/agent-list.js';
 import { TIER_WORDS } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
@@ -13,6 +13,7 @@ import { parsePriority } from '../service/priority.js';
 import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, listingStatus, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
+import { heartbeatHeadline, stillRunningClause } from './replies.js';
 import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
 import { clashWarning, SessionWidget } from './ui.js';
@@ -25,7 +26,7 @@ const describe = (reply: Parameters<typeof describeTaskReply>[0]) =>
 const formatSessionListing = (tasks: TaskListing[]) =>
   tasks.length ? tasks.map((task) => `${task.taskId} · ${task.agent} · ${listingStatus(task)}`).join('\n') : 'no tasks';
 const AWAIT_DESCRIPTION =
-  'Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends, so do not await them again. A message the user types ends either wait and the children keep running.';
+  'Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends; call this tool again if you need their results before finishing the turn. A message the user types ends either wait and the children keep running. The wait also returns after a fixed interval, 10 minutes unless configured, with the results that are ready and a status line for each task still running; that is routine, no task is stopped, and you may call this tool again to keep waiting.';
 const WAIT_FOR_DESCRIPTION = 'all (the default): wait until every named task has a result. any: return as soon as one named task has a result that was not collected before.';
 const IDLE_ANY_NOTE = 'note: no named task can produce a new result (each one was collected, belongs to another process or was abandoned), so this call did not wait';
 const hasResult = (reply: CollectReply) => reply.kind === 'result' || reply.kind === 'results';
@@ -35,7 +36,7 @@ function anyHeadline(replies: CollectReply[]): string {
   const running = replies.filter((reply) => !hasResult(reply) && pendingOf(reply) !== undefined).length;
   const rest = replies.length - have - running;
   return `any: ${have} of ${replies.length} named tasks have a result`
-    + (running > 0 ? `; ${running} still running and will report by completion notice, so do not await them again` : '')
+    + (running > 0 ? `; ${stillRunningClause(running)}` : '')
     + (rest > 0 ? `; ${rest} cannot be waited on here (see their status lines)` : '');
 }
 const DISCARD_USAGE = 'Usage: /subzero discard <id> [--force]';
@@ -108,6 +109,11 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       const notice = await svc.notice(taskId, settled.status, parentSessionId, names.collect, turn);
       if (!activeSession.closed) sendCompletion(pi, notice);
     }).catch(() => {});
+  };
+  /** The seconds a subzero_await waits before it returns a snapshot, read for each call; 600 when the agent file does not load. */
+  const heartbeatSeconds = (): number => {
+    try { return getAwaitSettings(projectRoot).heartbeat; }
+    catch { return AWAIT_HEARTBEAT_DEFAULT; }
   };
   const getService = () => {
     if (!service) throw new Error('subzero session has not started');
@@ -304,19 +310,28 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         if (signal?.aborted) abort();
         else signal?.addEventListener('abort', abort, { once: true });
         const typing = startWait();
+        // The heartbeat ends the wait through the same signal path as a typed message, and cancels nothing.
+        const beat = new AbortController();
+        const seconds = heartbeatSeconds();
+        const timer = setTimeout(() => beat.abort(), seconds * 1000);
         let returned!: () => void;
         const call = new Promise<void>((resolve) => (returned = resolve));
         for (const id of ids) awaiting.set(id, (awaiting.get(id) ?? new Set()).add(call));
         try {
           let replies: CollectReply[];
           let idle = false;
-          if (any) ({ replies, idle } = await svc.waitAny(ids, { until: typing.until }));
-          else replies = await Promise.all(ids.map((id) => svc.waitFor(id, undefined, { until: typing.until })));
+          const until = AbortSignal.any([typing.until, beat.signal]);
+          if (any) ({ replies, idle } = await svc.waitAny(ids, { until }));
+          else replies = await Promise.all(ids.map((id) => svc.waitFor(id, undefined, { until })));
+          const unfinished = replies.filter((reply) => pendingOf(reply) !== undefined).length;
+          // A heartbeat: the timer fired, no message was typed and a named task is unfinished. An any wait that has a result is not one.
+          const heartbeat = beat.signal.aborted && !typing.ended() && unfinished > 0 && !(any && (idle || replies.some(hasResult)));
           let text = replies.map(describe).join('\n\n');
-          if (any) text = `${idle ? IDLE_ANY_NOTE : anyHeadline(replies)}\n\n${text}`;
+          if (heartbeat) text = `${heartbeatHeadline({ seconds, results: replies.filter(hasResult).length, running: unfinished })}\n\n${text}`;
+          else if (any) text = `${idle ? IDLE_ANY_NOTE : anyHeadline(replies)}\n\n${text}`;
           if (typing.ended()) text += `\n\n${TYPED_NOTE}`;
-          // A task that is still running reports by completion notice: after a typed message, and after an any wait that returned early.
-          if (typing.ended() || (any && !idle)) {
+          // A task that is still running reports by completion notice: after a typed message, a heartbeat, and an any wait that returned early.
+          if (typing.ended() || heartbeat || (any && !idle)) {
             for (const reply of replies) {
               const pending = pendingOf(reply);
               if (pending !== undefined) {
@@ -327,6 +342,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
           }
           return text;
         } finally {
+          clearTimeout(timer);
           signal?.removeEventListener('abort', abort);
           typing.done();
           for (const id of ids) {
