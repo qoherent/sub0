@@ -57,9 +57,10 @@ describe('PiDriver', () => {
     const outcome = await start().outcome;
     expect(outcome).toMatchObject({ status: 'completed', lastAssistantText: 'Done: wrote the answer.' });
     expect(outcome.usage.totalTokens).toBe(1500);
-    expect(commandsSent(fake.log())).toEqual(['get_state', 'get_commands', 'prompt', 'get_last_assistant_text', 'get_session_stats']);
+    // The live usage read after the finished message comes before the two reads at settle.
+    expect(commandsSent(fake.log())).toEqual(['get_state', 'get_commands', 'prompt', 'get_session_stats', 'get_last_assistant_text', 'get_session_stats']);
     expect(fake.log().find((l) => l.command === 'prompt').message).toBe('the brief');
-    expect(events.map((e) => e.kind)).toEqual(['run_started', 'skills_verified', 'prompt_sent', 'agent_message', 'turn_settled', 'run_exited']);
+    expect(events.filter((e) => e.kind !== 'live_status').map((e) => e.kind)).toEqual(['run_started', 'skills_verified', 'prompt_sent', 'agent_message', 'turn_settled', 'run_exited']);
     const spec = (events[0] as Extract<DomainEvent, { kind: 'run_started' }>).launchSpec;
     expect(spec.cwd).toBe(root);
     expect(spec.envNames).toEqual(['PI_OFFLINE', 'PI_TELEMETRY', 'SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT']);
@@ -989,5 +990,187 @@ if (process.argv.includes('--version')) console.log('0.87.0');
     const starts = fake.log().filter((l) => l.argv);
     expect(starts).toHaveLength(2);
     for (const start of starts) expect(start.argv).not.toContain(egg);
+  });
+});
+
+describe('PiDriver live capture', () => {
+  const settle = [{ emit: { type: 'turn_end', message: {}, toolResults: [] } }, { emit: { type: 'agent_end', messages: [], willRetry: false } }, { emit: { type: 'agent_settled' } }];
+  const assistantEnd = { emit: { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'x' }], stopReason: 'stop' } } };
+  const stats = (total: number, percent?: number | null) => ({
+    tokens: { input: total, output: 0, cacheRead: 0, cacheWrite: 0, total },
+    cost: 0,
+    ...(percent === undefined ? {} : { contextUsage: percent === null ? null : { tokens: total, contextWindow: 131072, percent } }),
+  });
+  const liveOf = (events: DomainEvent[]) => events.filter((e): e is Extract<DomainEvent, { kind: 'live_status' }> => e.kind === 'live_status').map((e) => e.status);
+  const statsReads = (fake: { log(): any[] }) => fake.log().filter((l) => l.command === 'get_session_stats').length;
+
+  function live(scenario: Record<string, unknown>, options: Partial<PiDriverOptions> = {}, patch: Partial<AgentDefinition> = {}) {
+    const root = makeProject();
+    const fake = fakePiEnv(scenario);
+    const driver = new PiDriver({ piCommand: FAKE_PI_COMMAND, env: fake.env, piAgentDir: tempDir(), abortWaitMs: 300, killWaitMs: 300, log: () => {}, ...options });
+    const agent = { ...getAgent(root, 'helper'), ...patch };
+    const events: DomainEvent[] = [];
+    return { root, fake, driver, agent, events, start: () => driver.start(request(root, agent, 'brief'), (e) => events.push(e)) };
+  }
+
+  it('R13: reports the active tool, its start and the turn count, and moves lastEventAt with the events', async () => {
+    const { start, events } = live(
+      {
+        turn: [
+          { emit: { type: 'agent_start' } },
+          { emit: { type: 'turn_start' } },
+          { emit: { type: 'tool_execution_start', toolCallId: 't1', toolName: 'bash', args: { command: 'pytest' } } },
+          { stream: { everyMs: 40, forMs: 400, toolCallId: 't1' } },
+          { emit: { type: 'tool_execution_end', toolCallId: 't1', toolName: 'bash', isError: false } },
+          ...settle,
+        ],
+      },
+      { liveIntervalMs: 80 },
+    );
+    await start().outcome;
+    const statuses = liveOf(events);
+    expect(statuses.length).toBeGreaterThanOrEqual(3);
+    const inTool = statuses.filter((s) => s.activeTool?.tool === 'bash');
+    expect(inTool.length).toBeGreaterThanOrEqual(2);
+    expect(inTool[0]).toMatchObject({ piTurns: 1, activeTool: { tool: 'bash' } });
+    expect(Date.parse(inTool[0]!.activeTool!.startedAt)).toBeLessThanOrEqual(Date.parse(inTool[0]!.lastEventAt));
+    const times = statuses.map((s) => Date.parse(s.lastEventAt));
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+    expect(times.at(-1)!).toBeGreaterThan(times[0]!);
+  });
+
+  it('follows the stats of a turn in progress and ends on the figure of the usage line', async () => {
+    const { start, events } = live(
+      {
+        stats: stats(9000, 2),
+        turn: [
+          { emit: { type: 'turn_start' } },
+          { setStats: stats(4000, 1) },
+          assistantEnd,
+          { sleep: 120 },
+          { setStats: stats(9000, 2) },
+          assistantEnd,
+          { sleep: 200 },
+          ...settle,
+        ],
+      },
+      { liveIntervalMs: 20, statsThrottleMs: 30 },
+    );
+    const outcome = await start().outcome;
+    const tokens = liveOf(events).map((s) => s.tokens);
+    expect(tokens).toContain(4000);
+    expect(tokens.at(-1)).toBe(9000);
+    expect(outcome.usage.totalTokens).toBe(9000);
+    expect(liveOf(events).at(-1)!.contextPercent).toBe(2);
+  });
+
+  it('subtracts the baseline of a resumed run', async () => {
+    const { driver, agent, root, events } = live(
+      {
+        launches: [{ stats: stats(1500, 1) }, { stats: stats(6000, 2), turn: [{ emit: { type: 'turn_start' } }, { setStats: stats(4000, 2) }, assistantEnd, { sleep: 150 }, ...settle] }],
+      },
+      { liveIntervalMs: 20, statsThrottleMs: 30 },
+    );
+    await driver.start(request(root, agent, 'brief'), () => {}).outcome;
+    const outcome = await driver.port.resume!(request(root, agent, 'brief'), 'again', (e) => events.push(e)).outcome;
+    // The session holds 1500 + 4000 while the turn runs, so the turn's tokens are 4000 less the baseline 1500.
+    expect(liveOf(events).map((s) => s.tokens)).toContain(4000);
+    expect(outcome.usage.totalTokens).toBe(6000);
+  });
+
+  it('folds a burst of finished messages into at most two stats reads', async () => {
+    const { start, fake } = live({ turn: [{ emit: { type: 'turn_start' } }, ...Array.from({ length: 10 }, () => assistantEnd), { sleep: 400 }, ...settle] }, { statsThrottleMs: 150 });
+    await start().outcome;
+    // Two reads while the turn ran, and the one at settle.
+    const log = fake.log();
+    const beforeSettle = log.slice(0, log.findIndex((l) => l.command === 'get_last_assistant_text')).filter((l) => l.command === 'get_session_stats');
+    expect(beforeSettle).toHaveLength(2);
+    expect(statsReads(fake)).toBe(3);
+  });
+
+  it('keeps the last good figure when a read fails, and marks tokens unavailable after three failures in a row', async () => {
+    const { start, events } = live(
+      {
+        stats: stats(900),
+        turn: [{ emit: { type: 'turn_start' } }, { setStats: stats(700) }, assistantEnd, { sleep: 80 }, { failStats: true }, assistantEnd, { sleep: 80 }, assistantEnd, { sleep: 80 }, assistantEnd, { sleep: 150 }, ...settle],
+      },
+      { liveIntervalMs: 10, statsThrottleMs: 20 },
+      { maxTokens: 99999 },
+    );
+    await start().outcome;
+    const tokens = liveOf(events).map((s) => s.tokens);
+    expect(tokens).toContain(700);
+    const afterFailures = tokens.at(-1);
+    expect(afterFailures).toMatchObject({ unavailable: expect.any(String) });
+    // The failures that came first kept the last good value; no wrong figure appeared, and no figure came back.
+    expect(tokens.filter((t) => typeof t === 'number').every((t) => t === 700)).toBe(true);
+    expect(tokens.slice(tokens.lastIndexOf(700) + 1).every((t) => typeof t !== 'number')).toBe(true);
+    expect(events.filter((e) => e.kind === 'warning' && /max_tokens cannot be measured/.test(e.message))).toHaveLength(1);
+  });
+
+  it('marks tokens unavailable with one warning when the baseline of a resumed run could not be read', async () => {
+    // The fake answers its first stats read of this launch with an error: the baseline.
+    const second = live({ failStatsFirst: 1, turn: [{ emit: { type: 'turn_start' } }, assistantEnd, { sleep: 100 }, ...settle] }, { liveIntervalMs: 20, statsThrottleMs: 20 }, { maxTokens: 5000 });
+    mkdirSync(path.join(second.root, '.agents', 'subzero', 'sessions'), { recursive: true });
+    writeFileSync(path.join(second.root, '.agents', 'subzero', 'sessions', '2026-11-03_sz-abcdef.jsonl'), JSON.stringify({ kind: 'prompt', message: 'x', usage: stats(100) }) + '\n');
+    await second.driver.port.resume!(request(second.root, second.agent, 'brief'), 'again', (e) => second.events.push(e)).outcome;
+    expect(liveOf(second.events).at(-1)!.tokens).toMatchObject({ unavailable: expect.any(String) });
+    expect(second.events.filter((e) => e.kind === 'warning' && /max_tokens cannot be measured/.test(e.message))).toHaveLength(1);
+  });
+
+  it('marks tokens unavailable when a model reports a total of zero over three assistant messages', async () => {
+    const { start, events } = live(
+      { stats: stats(0), turn: [{ emit: { type: 'turn_start' } }, ...[1, 2, 3, 4].flatMap(() => [{ setStats: stats(0) }, assistantEnd, { sleep: 60 }]), ...settle] },
+      { liveIntervalMs: 10, statsThrottleMs: 10 },
+      { maxTokens: 5000 },
+    );
+    await start().outcome;
+    expect(liveOf(events).at(-1)!.tokens).toMatchObject({ unavailable: expect.any(String) });
+    expect(events.filter((e) => e.kind === 'warning' && /max_tokens cannot be measured/.test(e.message))).toHaveLength(1);
+  });
+
+  it('writes no warning for tokens that cannot be measured when the agent has no max_tokens', async () => {
+    const { start, events } = live({ stats: stats(0), turn: [{ emit: { type: 'turn_start' } }, ...[1, 2, 3, 4].flatMap(() => [{ setStats: stats(0) }, assistantEnd, { sleep: 60 }]), ...settle] }, { liveIntervalMs: 10, statsThrottleMs: 10 });
+    await start().outcome;
+    expect(liveOf(events).at(-1)!.tokens).toMatchObject({ unavailable: expect.any(String) });
+    expect(events.some((e) => e.kind === 'warning')).toBe(false);
+  });
+
+  it('leaves the context percent unavailable when contextUsage is omitted or null', async () => {
+    for (const percent of [undefined, null]) {
+      const { start, events } = live({ stats: stats(10), turn: [{ emit: { type: 'turn_start' } }, { setStats: stats(10, percent) }, assistantEnd, { sleep: 120 }, ...settle] }, { liveIntervalMs: 10, statsThrottleMs: 10 });
+      await start().outcome;
+      expect(liveOf(events).at(-1)!.contextPercent).toMatchObject({ unavailable: expect.any(String) });
+      expect(liveOf(events).at(-1)!.tokens).toBe(10);
+    }
+  });
+
+  it('reports at most once per interval with a trailing report', async () => {
+    const noisy = { turn: [{ emit: { type: 'turn_start' } }, { stream: { everyMs: 10, forMs: 600 } }, ...settle] };
+    const fast = live(noisy, { liveIntervalMs: 100 });
+    await fast.start().outcome;
+    expect(liveOf(fast.events).length).toBeGreaterThanOrEqual(4);
+    const slow = live(noisy, { liveIntervalMs: 400 });
+    await slow.start().outcome;
+    // The first change at once, one more after 400 ms, and the trailing report is dropped with the run.
+    expect(liveOf(slow.events).length).toBeGreaterThanOrEqual(2);
+    expect(liveOf(slow.events).length).toBeLessThanOrEqual(3);
+  });
+
+  it('emits no live status after the run ended, whether it settled, was cancelled or crashed', async () => {
+    const turn = [{ emit: { type: 'turn_start' } }, { stream: { everyMs: 10, forMs: 150 } }];
+    const settled = live({ turn: [...turn, ...settle] }, { liveIntervalMs: 15 });
+    await settled.start().outcome;
+    const cancelled = live({ turn: [...turn, { hang: true }] }, { liveIntervalMs: 15 });
+    const run = cancelled.start();
+    await until(() => liveOf(cancelled.events).length > 0);
+    run.cancel();
+    await run.outcome;
+    const crashed = live({ turn: [...turn, { exit: 3 }] }, { liveIntervalMs: 15 });
+    await crashed.start().outcome;
+    const counts = [settled, cancelled, crashed].map((r) => liveOf(r.events).length);
+    await realDelay(200);
+    expect([settled, cancelled, crashed].map((r) => liveOf(r.events).length)).toEqual(counts);
+    for (const r of [settled, cancelled, crashed]) expect(r.events.at(-1)!.kind).toBe('run_exited');
   });
 });

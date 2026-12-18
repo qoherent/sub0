@@ -35,6 +35,7 @@ import {
   type Unavailable,
 } from '../core/types.js';
 import { attachAssignments, attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf, type PiExtensions } from './launch.js';
+import { RunActivity } from './activity.js';
 import { missingSkills, prepareOverlay } from './overlay.js';
 import { PiRpcClient, type PiEvent, type PiResponse } from './rpc-client.js';
 
@@ -59,10 +60,21 @@ export interface PiDriverOptions {
   listTimeoutMs?: number;
   /** How long a model check waits for the model to answer. */
   checkTimeoutMs?: number;
+  /** The most often a running child run reports a live status. Default 5 seconds. */
+  liveIntervalMs?: number;
+  /** The most often the driver asks pi for session stats while a turn runs. Default 1 second. */
+  statsThrottleMs?: number;
   log?: (message: string) => void;
 }
 
 const MESSAGE_LIMIT = 300;
+const LIVE_INTERVAL_MS = 5000;
+const STATS_THROTTLE_MS = 1000;
+/** How long one mid-turn read of pi's session stats may take, and how many in a row may fail or answer nothing. */
+const STATS_READ_MS = 10_000;
+const STATS_FAILURES_ALLOWED = 3;
+/** Finished assistant messages that may pass with a total of zero before tokens count as not measurable. */
+const ZERO_USAGE_MESSAGES = 3;
 const STDERR_TAIL_LIMIT = 4000;
 const MAX_TIMER_MS = 2_147_483_647;
 const LIST_TIMEOUT_MS = 30_000;
@@ -555,6 +567,17 @@ class PiChildRun {
   private readonly deliveredSteers: string[] = [];
   private steeringQueue: string[] = [];
   private unreadSteers: string[] = [];
+  /** What the child is doing, noted from every pi event. */
+  private readonly activity = new RunActivity();
+  private liveTimer: NodeJS.Timeout | null = null;
+  private lastLiveAt = Number.NEGATIVE_INFINITY;
+  private statsTimer: NodeJS.Timeout | null = null;
+  private statsInFlight = false;
+  private statsAgain = false;
+  private lastStatsAt = Number.NEGATIVE_INFINITY;
+  private statsFailures = 0;
+  private assistantMessages = 0;
+  private tokensUnavailable = false;
 
   /** `resumeMessage` is the follow-up message of a resumed session; a fresh run sends the brief. */
   constructor(
@@ -639,6 +662,8 @@ class PiChildRun {
       this.finished = true;
       this.triggerEnded();
       if (this.timer !== null) clearTimeout(this.timer);
+      if (this.liveTimer !== null) clearTimeout(this.liveTimer);
+      if (this.statsTimer !== null) clearTimeout(this.statsTimer);
       this.signalGroup('SIGKILL'); // no grandchild of the group may remain
     }
   }
@@ -707,6 +732,7 @@ class PiChildRun {
       const stats = await this.race(this.client!.send({ type: 'get_session_stats' }));
       if (stats.kind !== 'value') return this.interrupted(stats.kind);
       this.baseline = stats.value.success ? (stats.value.data ?? null) : null;
+      if (this.baseline === null) this.markTokensUnavailable('pi did not report the usage before this turn');
     }
 
     const prompt = await this.race(
@@ -716,6 +742,7 @@ class PiChildRun {
         this.promptSent = true;
         this.emit({ kind: 'prompt_sent' });
         this.triggerPromptSent();
+        this.noteLive();
       }),
     );
     if (prompt.kind !== 'value') return this.interrupted(prompt.kind);
@@ -798,9 +825,124 @@ class PiChildRun {
     }
   }
 
+  // ---- live status ---------------------------------------------------------
+
+  /** True while a live report or a stats read still means something: after the prompt, before any end. */
+  private liveRunning(): boolean {
+    return this.promptSent && !this.settledSeen && this.stop === null && !this.finished;
+  }
+
+  /**
+   * Something changed: report a live status now when the interval has passed since the last one, else once the
+   * interval is over (one trailing report carries the end of a burst). The first change after the prompt reports at
+   * once. Cheap when a report is already scheduled or not due.
+   */
+  private noteLive(): void {
+    if (this.liveTimer !== null || !this.liveRunning()) return;
+    const wait = this.lastLiveAt + (this.options.liveIntervalMs ?? LIVE_INTERVAL_MS) - performance.now();
+    if (wait <= 0) {
+      this.emitLive();
+      return;
+    }
+    this.liveTimer = setTimeout(() => {
+      this.liveTimer = null;
+      this.emitLive();
+    }, wait);
+  }
+
+  private emitLive(): void {
+    if (!this.liveRunning()) return;
+    this.lastLiveAt = performance.now();
+    this.emit({ kind: 'live_status', status: this.activity.status() });
+  }
+
+  // ---- live usage ----------------------------------------------------------
+
+  /** The tokens of this turn cannot be measured: say so once, and let no limit trip on them. */
+  private markTokensUnavailable(reason: string): void {
+    if (this.tokensUnavailable) return;
+    this.tokensUnavailable = true;
+    this.activity.setTokens({ unavailable: reason });
+    if (this.request.agent.maxTokens !== undefined) {
+      this.emit({ kind: 'warning', message: `max_tokens cannot be measured for this turn: ${reason}` });
+    }
+  }
+
+  /**
+   * Ask pi for its session stats after a finished message or a compaction: at most one read in flight and at most
+   * one a second, the reads of a burst folding into one trailing read. pi answers while a turn runs because it
+   * reads each stdin line without waiting for the one before.
+   */
+  private requestStats(): void {
+    if (!this.liveRunning()) return;
+    if (this.statsInFlight) {
+      this.statsAgain = true;
+      return;
+    }
+    if (this.statsTimer !== null) return;
+    const wait = this.lastStatsAt + (this.options.statsThrottleMs ?? STATS_THROTTLE_MS) - performance.now();
+    if (wait <= 0) {
+      void this.readStats();
+      return;
+    }
+    this.statsTimer = setTimeout(() => {
+      this.statsTimer = null;
+      void this.readStats();
+    }, wait);
+  }
+
+  private async readStats(): Promise<void> {
+    if (!this.liveRunning() || this.exited) return;
+    this.statsInFlight = true;
+    this.lastStatsAt = performance.now();
+    let stats: any = null;
+    try {
+      const response = await withTimeout(this.client!.send({ type: 'get_session_stats' }), STATS_READ_MS);
+      stats = response?.success ? (response.data ?? null) : null;
+    } catch {
+      stats = null;
+    }
+    this.statsInFlight = false;
+    if (this.liveRunning()) {
+      this.takeStats(stats);
+      this.noteLive();
+    }
+    if (this.statsAgain) {
+      this.statsAgain = false;
+      this.requestStats();
+    }
+  }
+
+  /** Fold one stats answer into the activity: the turn's tokens are pi's total less the baseline. */
+  private takeStats(stats: any): void {
+    const total = stats?.tokens?.total;
+    if (typeof total !== 'number' || !Number.isFinite(total)) {
+      this.statsFailures += 1;
+      if (this.statsFailures >= STATS_FAILURES_ALLOWED) this.markTokensUnavailable('pi did not answer the stats reads of this turn');
+      return;
+    }
+    this.statsFailures = 0;
+    const percent = stats?.contextUsage?.percent;
+    this.activity.setContextPercent(typeof percent === 'number' && Number.isFinite(percent) ? percent : { unavailable: 'pi did not report context use' });
+    if (this.tokensUnavailable) return;
+    const before = this.baseline === undefined ? 0 : this.baseline?.tokens?.total;
+    if (typeof before !== 'number' || !Number.isFinite(before)) {
+      this.markTokensUnavailable('pi did not report the usage before this turn');
+      return;
+    }
+    if (total === 0 && this.assistantMessages >= ZERO_USAGE_MESSAGES) {
+      this.markTokensUnavailable('the provider reports no usage');
+      return;
+    }
+    this.activity.setTokens(total - before);
+  }
+
   // ---- pi events → domain events -----------------------------------------
 
   private onPiEvent(event: PiEvent): void {
+    // Any record but a matched response is activity, and noting it is a field write: no timer, no I/O.
+    this.activity.onEvent(event);
+    this.noteLive();
     switch (event.type) {
       case 'tool_execution_start': {
         const target = targetPath(event.args);
@@ -829,7 +971,9 @@ class PiChildRun {
       }
       case 'message_end': {
         const message = event.message;
+        this.requestStats();
         if (message?.role === 'assistant') {
+          this.assistantMessages += 1;
           this.lastAssistant = message;
           const text = this.textBuffer || assistantText(message);
           if (text) this.emit({ kind: 'agent_message', text });
@@ -839,6 +983,9 @@ class PiChildRun {
       }
       case 'turn_end':
         this.emit({ kind: 'turn_settled' });
+        return;
+      case 'compaction_end':
+        this.requestStats();
         return;
       case 'auto_retry_start':
         this.emit({ kind: 'retrying', ...(typeof event.attempt === 'number' ? { attempt: event.attempt } : {}) });
