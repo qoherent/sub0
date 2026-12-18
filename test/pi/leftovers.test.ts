@@ -85,6 +85,27 @@ describe('leftovers: the machine', () => {
     expect(await inspector.probe(2_000_000)).toBeNull();
     void execFileSync;
   });
+
+  it('reads the process table under a non-English locale', async () => {
+    const saved = { LC_ALL: process.env.LC_ALL, LANG: process.env.LANG };
+    process.env.LC_ALL = 'de_DE.UTF-8';
+    process.env.LANG = 'de_DE.UTF-8';
+    try {
+      const inspector = new SystemProcesses();
+      const me = (await inspector.list()).find((r) => r.pid === process.pid);
+      expect(me).toBeDefined();
+      expect(await inspector.probe(process.pid)).toEqual({ state: expect.any(String), startTime: me!.startTime });
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it('gives up on a ps or lsof call that outlasts its limit, so a hung one cannot hold a run open', async () => {
+    await expect(new SystemProcesses(1).list()).rejects.toThrow();
+  });
 });
 
 // ---- the platform-neutral cases, against a fake inspector -----------------------------------------------

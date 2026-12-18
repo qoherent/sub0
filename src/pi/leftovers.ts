@@ -235,10 +235,18 @@ export function parseLsof(text: string): Map<number, string> {
   return dirs;
 }
 
-/** Output of a command that may exit 1 with a partial listing, as `lsof` does for a PID it cannot read. */
-async function outputOf(program: string, args: string[]): Promise<string> {
+/** The longest a `ps` or `lsof` call may take. A hung one, such as `lsof` on a stale mount, must not hold a run open. */
+const COMMAND_TIMEOUT_MS = 10_000;
+
+/**
+ * Output of a command that may exit 1 with a partial listing, as `lsof` does for a PID it cannot read. It runs in
+ * the C locale, so the start time of a process is always printed in the form `PLAIN_ROW` reads, and it is killed
+ * when it outlasts `timeoutMs`.
+ */
+async function outputOf(program: string, args: string[], timeoutMs: number): Promise<string> {
   try {
-    return (await run(program, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })).stdout;
+    const env = { ...process.env, LC_ALL: 'C', LANG: 'C' };
+    return (await run(program, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env, timeout: timeoutMs, killSignal: 'SIGKILL' })).stdout;
   } catch (err) {
     const failed = err as { stdout?: unknown; code?: unknown };
     if (failed.code === 1 && typeof failed.stdout === 'string') return failed.stdout;
@@ -254,14 +262,18 @@ function uid(): string {
 
 /** The inspector of the running machine: `ps`, `lsof` and `/proc`. Throws on a platform it does not read. */
 export class SystemProcesses implements ProcessInspector {
+  constructor(private readonly commandTimeoutMs: number = COMMAND_TIMEOUT_MS) {}
+
   async list(): Promise<ProcessInfo[]> {
     if (!supportedPlatform()) throw new Error(`leftover processes are not looked for on ${process.platform}`);
-    const plainText = outputOf('ps', ['-ww', '-u', uid(), '-o', PLAIN_COLUMNS]);
+    const plainText = outputOf('ps', ['-ww', '-u', uid(), '-o', PLAIN_COLUMNS], this.commandTimeoutMs);
+    const plain = parsePlainRows(await plainText);
+    if (plain.length === 0) throw new Error('ps printed no process row that could be read');
     if (process.platform === 'linux') {
-      return parsePlainRows(await plainText).map((row) => ({ ...row, environment: readProcEnvironment(row.pid) }));
+      return plain.map((row) => ({ ...row, environment: readProcEnvironment(row.pid) }));
     }
-    const extendedText = outputOf('ps', ['-E', '-ww', '-u', uid(), '-o', 'pid=,command=']);
-    return pairWithEnvironment(parsePlainRows(await plainText), parseExtendedRows(await extendedText));
+    const extendedText = outputOf('ps', ['-E', '-ww', '-u', uid(), '-o', 'pid=,command='], this.commandTimeoutMs);
+    return pairWithEnvironment(plain, parseExtendedRows(await extendedText));
   }
 
   async workingDirectories(pids: readonly number[]): Promise<Map<number, string>> {
@@ -276,12 +288,12 @@ export class SystemProcesses implements ProcessInspector {
       }
       return dirs;
     }
-    return pids.length === 0 ? new Map() : parseLsof(await outputOf('lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', pids.join(',')]));
+    return pids.length === 0 ? new Map() : parseLsof(await outputOf('lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', pids.join(',')], this.commandTimeoutMs));
   }
 
   async probe(pid: number): Promise<{ state: string; startTime: string } | null> {
     try {
-      const rows = parsePlainRows(await outputOf('ps', ['-ww', '-p', String(pid), '-o', PLAIN_COLUMNS]));
+      const rows = parsePlainRows(await outputOf('ps', ['-ww', '-p', String(pid), '-o', PLAIN_COLUMNS], this.commandTimeoutMs));
       const row = rows.find((r) => r.pid === pid);
       return row === undefined ? null : { state: row.state, startTime: row.startTime };
     } catch {
