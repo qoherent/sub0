@@ -1,0 +1,18 @@
+{
+  "name": "qoherent",
+  "owner": {
+    "name": "Qoherent"
+  },
+  "description": "Plugins from Qoherent. Each release of a plugin is a zip attached to a tagged GitHub release.",
+  "plugins": [
+    {
+      "name": "subzero",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/qoherent/sub0/releases/download/v0.2.0-preview.3/subzero-0.2.0-preview.3.zip",
+        "sha256": "0e8c4e7837a2ab9428504ee9643570839283039720bcdd1f78010e53ef063872"
+      },
+      "description": "Delegate a skill's work to an isolated pi child on another model, through one MCP tool."
+    }
+  ]
+}
