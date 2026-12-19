@@ -142,8 +142,8 @@ describe('docs/configuration.md', () => {
       expect(() => loadCatalog(projectWith('routing: { hook: true }\n'), { starterAgents: STARTER })).toThrow(LoadError);
     });
 
-    it('holds only models.tiers, models.parallel, routing, hosts.pi.extensions and hosts.pi.named_extensions, and an error names the file and the key', () => {
-      for (const key of ['models.tiers', 'models.parallel', 'routing', 'hosts.pi.extensions', 'hosts.pi.named_extensions']) expect(sectionOfDoc(GLOBAL_SECTION)).toContain(key);
+    it('holds only models.tiers, models.parallel, routing, await, hosts.pi.extensions and hosts.pi.named_extensions, and an error names the file and the key', () => {
+      for (const key of ['models.tiers', 'models.parallel', 'routing', 'await', 'hosts.pi.extensions', 'hosts.pi.named_extensions']) expect(sectionOfDoc(GLOBAL_SECTION)).toContain(key);
       const file = useGlobalConfig('agents:\n  a: { tools: [read], timeout: 5 }\n');
       expect(() => loadCatalog(projectWith(MINIMAL), { starterAgents: STARTER })).toThrow(`not "agents": ${file}`);
       for (const [yaml, fragment] of [
@@ -290,10 +290,96 @@ describe('docs/configuration.md', () => {
     for (const level of THINKING_LEVELS) expect(DOC).toContain(`\`${level}\``);
   });
 
-  it('names every key of a tier, an agent, and the routing block', () => {
-    for (const key of ['host', 'model', 'thinking', 'description', 'tools', 'timeout', 'skills', 'tier', 'tiers', 'hook', 'generic_agents', 'parallel', 'enabled', 'require_agent']) {
+  it('names every key of a tier, an agent, the routing block and the await block', () => {
+    for (const key of ['host', 'model', 'thinking', 'description', 'tools', 'timeout', 'idle_timeout', 'max_turns', 'max_tokens', 'skills', 'tier', 'tiers', 'hook', 'generic_agents', 'parallel', 'enabled', 'require_agent', 'await', 'heartbeat']) {
       expect(DOC, key).toContain(`\`${key}\``);
     }
+  });
+
+  describe('the await block', () => {
+    const AWAIT_SECTION = 'await: how long a pi await waits';
+
+    it('has an example that loads, and the key reads back as the page says', () => {
+      const example = yamlBlocks(AWAIT_SECTION)[0]!;
+      expect(example).toBe('await:\n  heartbeat: 600\n');
+      useGlobalConfig('routing:\n  hook: true\n');
+      expect(loadCatalog(projectWith(MINIMAL + example), { starterAgents: STARTER }).awaitSettings).toEqual({ heartbeat: 600 });
+      expect(loadCatalog(projectWith(MINIMAL), { starterAgents: STARTER }).awaitSettings).toEqual({ heartbeat: 600 });
+    });
+
+    it('states the default, the range, the wider values for long jobs and that the model cannot set it', () => {
+      const text = flat(sectionOfDoc(AWAIT_SECTION));
+      expect(text).toMatch(/\| `heartbeat` \| `600` \|/);
+      expect(text).toContain('The default is 600 seconds, which is 10 minutes.');
+      expect(text).toContain('A positive number, at most `2147483`.');
+      expect(text).toMatch(/a value such as `1800` or `3600`/);
+      expect(text).toContain('The interval is not a tool parameter, so the pi tool call line shows no timeout and the model cannot send one.');
+      expect(text).toContain('It stops nothing.');
+    });
+
+    it("says that Claude Code's await is not affected and that the block merges by key like routing", () => {
+      const text = flat(sectionOfDoc(AWAIT_SECTION));
+      expect(text).toContain("Claude Code's `await` is not affected.");
+      expect(text).toContain('ignores this block');
+      expect(text).toMatch(/merges by key like `routing`: a project value replaces the global one/);
+      expect(DOC).toContain('limits by model id, and routing and `await` by key.');
+      useGlobalConfig('await:\n  heartbeat: 1800\n');
+      expect(loadCatalog(projectWith(MINIMAL), { starterAgents: STARTER }).awaitSettings.heartbeat).toBe(1800);
+      expect(loadCatalog(projectWith(`${MINIMAL}await: { heartbeat: 90 }\n`), { starterAgents: STARTER }).awaitSettings.heartbeat).toBe(90);
+    });
+
+    it('names the three await messages and the updated global keys in the Errors table, as the loader says them', () => {
+      const errors = flat(sectionOfDoc('Errors you may see'));
+      const cases: [string, string][] = [
+        ['await: must be a map', 'await: 5\n'],
+        ['await: unknown key "interval"', 'await: { interval: 5 }\n'],
+        ['await: heartbeat must be a positive number of seconds, at most 2147483', 'await: { heartbeat: 0 }\n'],
+      ];
+      for (const [message, yaml] of cases) {
+        expect(() => loadAgentFile(projectWith(MINIMAL + yaml))).toThrow(message);
+        expect(errors, message).toContain(`\`${message.replace('"interval"', '"<key>"')}\``);
+      }
+      expect(errors).toContain('a key other than `models.tiers`, `models.parallel`, `routing`, `await` and `hosts`');
+      const where = useGlobalConfig('agents: {}\n');
+      expect(() => loadCatalog(projectWith(MINIMAL), { starterAgents: STARTER })).toThrow(/models\.tiers, models\.parallel, routing, await and hosts/);
+      expect(where).toBeTruthy();
+    });
+
+    it('tells the changelog that a global file with await needs this version', () => {
+      expect(CHANGELOG).toMatch(/global file that holds `await` needs this version/);
+    });
+  });
+
+  describe('containing a runaway child', () => {
+    const KINDS = ['idle_timeout', 'max_turns', 'max_tokens'];
+
+    it('says the limits are off unless set, per turn, and that max_tokens counts cache reads', () => {
+      const text = flat(sectionOfDoc('Containing a runaway child'));
+      expect(text).toContain('All of them are off unless you set them');
+      expect(text).toContain('a delivered steering message does not reset them');
+      expect(text).toContain('so `max_tokens` counts cache reads');
+      expect(text).toContain('A child at 491K context spends about 0.5M tokens a round');
+      expect(text).toContain('PYTHONUNBUFFERED=1');
+    });
+
+    it('names the three failure kinds in the settle-event row and the troubleshooting table', () => {
+      const event = flat(sectionOfDoc('The settle event (pi)'));
+      const errors = flat(sectionOfDoc('Errors you may see'));
+      for (const kind of KINDS) {
+        expect(event, kind).toContain(`\`${kind}\``);
+        expect(errors, kind).toContain(`\`failure: ${kind}\``);
+      }
+    });
+
+    it('documents each validation message', () => {
+      expect(DOC).toContain('`<agent>: idle_timeout must be a positive number of seconds`');
+      expect(DOC).toContain('`<agent>: max_turns must be a positive whole number`');
+      expect(DOC).toContain('`<agent>: max_tokens must be a positive whole number`');
+    });
+
+    it('tells an extension that a run carries one more internal variable', () => {
+      expect(flat(sectionOfDoc('What a child run tells an extension'))).toContain('`SUBZERO_RUN_TASK`');
+    });
   });
 
   describe('Not supported yet', () => {

@@ -82,6 +82,25 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** The tiered project plus a `builder` agent whose default workspace is a worktree. */
 const WITH_BUILDER = TIERED_YAML.replace(/^agents:\n/m, 'agents:\n  builder:\n    description: builds in a worktree\n    tier: medium\n    tools: [read, write]\n    timeout: 30\n    workspace: worktree\n');
 
+describe('MCP live status line', () => {
+  it('covers AE7: tasks (list and task forms) and await of an unsettled task show the live part, and none before a report', async () => {
+    const h = await connectManual(TIERED_YAML, 'A');
+    const id = h.idIn(h.textOf(await h.call('delegate', { agent: 'free', brief: 'long job' })));
+    await until(() => h.started.length === 1);
+    h.started[0]!.emit({ kind: 'prompt_sent' });
+    expect(h.textOf(await h.call('tasks', {}))).toMatch(/running, started [^;\n]*; no live status reported yet/);
+    const now = new Date().toISOString();
+    h.started[0]!.emit({ kind: 'live_status', status: { piTurns: 4, activeTool: { tool: 'bash', startedAt: now }, lastEventAt: now, tokens: 777, contextPercent: 12.4, updatedAt: now } });
+    const part = /; bash for \d+s, pi turn 4, last event \d+s ago, tokens 777, context 12%/;
+    expect(h.textOf(await h.call('tasks', {}))).toMatch(part);
+    expect(h.textOf(await h.call('tasks', { task: id }))).toMatch(part);
+    expect(h.textOf(await h.call('await', { tasks: [id], timeout_s: 0 }))).toMatch(part);
+    h.started[0]!.settle();
+    await h.service.waitFor(id, 5000);
+    await h.client.close();
+  });
+});
+
 describe('MCP argument errors', () => {
   it('shows cleanup warnings returned by session cancellation', async () => {
     const h = await connectManual(undefined, 'A');

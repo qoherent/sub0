@@ -254,6 +254,7 @@ agents:
     skills: [file-facts]     # names from the skills map; leave out for no skills
     tools: [read, grep, find, ls]
     timeout: 120             # optional execution limit, in seconds
+    # idle_timeout, max_turns and max_tokens are optional too, and off unless set
     tier: medium             # optional; without it the agent runs on medium
 ```
 
@@ -369,7 +370,8 @@ Limits:
   there.
 - **Time.** When configured, each new turn gets the agent's full `timeout`, and each steering
   message that reaches a running child restarts it. Nothing caps the total time
-  of a task.
+  of a task. The optional `idle_timeout`, `max_turns` and `max_tokens` limits are
+  per turn too, and a steering message does not reset them.
 - **A new turn queues like any other.** It waits for the `parallel` limit of its
   model as the agent file holds it then, and a model with no limit runs
   unlimited.
@@ -388,7 +390,12 @@ marker).
 
 - **pi:** any message typed during the wait ends it. `subzero_await` waits for every task it names by default;
   with `wait_for: "any"` it returns at the first result and reports the others by status line and later by completion
-  notice.
+  notice. After 10 minutes of waiting it also returns a status snapshot (the heartbeat) with every result so far and a
+  line for each running task that shows its active tool, turn count and last-event age. It stops no task, and the
+  model can call `subzero_await` again. The interval is the `await.heartbeat` setting in
+  [the configuration reference](docs/configuration.md#await-how-long-a-pi-await-waits), not a tool parameter.
+  `subzero_tasks` leads with the running and queued tasks and counts the settled ones; `status: "all"` lists every
+  task. Claude Code's `await` is unchanged.
 - **Claude Code:** a hook records your message and the server follows it, for a
   waited `delegate`, `continue` or `await` that the main conversation made. A
   call made inside a Claude Code subagent never ends early, because your message

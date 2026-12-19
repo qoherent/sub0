@@ -242,7 +242,7 @@ describe('pi extension requests', () => {
     expect(collected.content[0]).toMatchObject({ text: expect.stringMatching(/status: completed/) });
     const argv = child.log()[0].argv as string[];
     expect(argv[argv.indexOf('--model') + 1]).toBe('local/qwen');
-    const listed = await fake.tools.get('subzero_tasks')!.execute('tasks', {}, undefined, undefined, fake.context as any);
+    const listed = await fake.tools.get('subzero_tasks')!.execute('tasks', { status: 'all' }, undefined, undefined, fake.context as any);
     expect(listed.content[0]).toMatchObject({ text: expect.stringContaining(taskId!) });
   });
   it('refuses isolation and management fields without starting a child', async () => {
@@ -589,7 +589,7 @@ describe('pi subzero_continue and early end of a wait', () => {
     expect(returned).toBe(false);
     runs[1]!.settle({ lastAssistantText: 'quick one' });
     const text = textOf(await pending);
-    expect(text).toMatch(/^any: 1 of 3 named tasks have a result; 2 still running and will report by completion notice/);
+    expect(text).toMatch(/^any: 1 of 3 named tasks have a result; 2 still running: call subzero_await again if you need their results before finishing this turn/);
     expect(text).toContain('quick one');
     expect(text.match(/status: running|running/g)!.length).toBeGreaterThanOrEqual(2);
     expect(runs.map((r) => r.cancelled)).toEqual([false, false, false]);
@@ -865,6 +865,636 @@ describe('pi subzero_continue and early end of a wait', () => {
     expect(description).toMatch(/subzero_await/);
     expect(description).toMatch(/when the user gives information that a running or finished task needs, subzero_continue sends that task a follow-up message, written self-contained/i);
     await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+});
+
+describe('pi discard list', () => {
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+
+  async function setup() {
+    const root = makeProject(WITH_BUILDER);
+    commitAll(root);
+    const { port, started } = manualPort({ resume: true });
+    const fake = fakePi(root);
+    const service = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => service);
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    /** A worktree task whose child wrote a file; settled unless `settle` is false. */
+    const built = async (settle = true): Promise<string> => {
+      const index = started.length;
+      const taskId = idOf(textOf(await run('subagent', { task: `build ${index}`, agent: 'builder', async: true })));
+      await until(() => started.length === index + 1);
+      const child = started[index]!;
+      child.emit({ kind: 'run_started', launchSpec: { command: ['pi'], cwd: child.request.workingDirectory!, envNames: [], version: '1', skillFolders: [], thinkingLevel: 'low' } });
+      child.emit({ kind: 'prompt_sent' });
+      writeFileSync(path.join(child.request.workingDirectory!, `out${index}.txt`), 'built\n');
+      if (settle) {
+        child.settle();
+        await service.waitFor(taskId, 5000);
+      }
+      return taskId;
+    };
+    const branches = (id: string) => git(root, 'branch', '--list', `subzero/${id}`);
+    return { root, started, fake, service, run, built, branches };
+  }
+
+  it('covers the stop condition: pi validator accepts a string and a list of strings for task, and rejects a map and a list with a map', async () => {
+    const h = await setup();
+    const tool = h.fake.tools.get('subzero_discard')!;
+    const validate = (task: unknown) => validateToolArguments(tool, { type: 'toolCall', id: 'd', name: tool.name, arguments: { task } as ToolCall['arguments'] });
+    expect(validate('sz-aaaaaa')).toEqual({ task: 'sz-aaaaaa' });
+    expect(validate(['sz-aaaaaa', 'sz-bbbbbb'])).toEqual({ task: ['sz-aaaaaa', 'sz-bbbbbb'] });
+    expect(validate([])).toEqual({ task: [] });
+    // pi turns a number into text, which the id check then refuses; a map or a list that holds one never passes.
+    expect(() => validate({ id: 'sz-aaaaaa' })).toThrow();
+    expect(() => validate(['sz-aaaaaa', { id: 'sz-bbbbbb' }])).toThrow();
+  });
+
+  it('covers AE4: eleven ids with one still running discard ten, refuse one, are not an error, and keep going past the refusal', async () => {
+    const h = await setup();
+    const ids: string[] = [];
+    for (let i = 0; i < 10; i++) ids.push(await h.built());
+    const running = await h.built(false);
+    const order = [...ids.slice(0, 5), running, ...ids.slice(5)];
+    const reply = await h.run('subzero_discard', { task: order, force: true });
+    expect(reply).not.toHaveProperty('isError');
+    const lines = textOf(reply).split('\n');
+    expect(lines[0]).toBe('discard: 10 discarded, 1 not discarded');
+    expect(lines.slice(1).map((line) => /sz-[a-z2-7]{6}/.exec(line)![0])).toEqual(order);
+    expect(lines[6]).toMatch(/not discarded/);
+    expect(lines.filter((line) => /· discarded/.test(line))).toHaveLength(10);
+    for (const id of ids) expect(h.branches(id)).toBe('');
+    expect(h.branches(running)).not.toBe('');
+    h.started[10]!.settle();
+    await h.service.shutdown(50);
+  });
+
+  it('applies force to every id of the call: both unmerged tasks are refused without it and discarded with it', async () => {
+    const h = await setup();
+    const ids = [await h.built(), await h.built()];
+    const refused = await h.run('subzero_discard', { task: ids });
+    expect(refused).toMatchObject({ isError: true });
+    expect(textOf(refused).split('\n')[0]).toBe('discard: 0 discarded, 2 not discarded');
+    for (const id of ids) expect(h.branches(id)).not.toBe('');
+    const forced = await h.run('subzero_discard', { task: ids, force: true });
+    expect(textOf(forced).split('\n')[0]).toBe('discard: 2 discarded, 0 not discarded');
+    for (const id of ids) expect(h.branches(id)).toBe('');
+  });
+
+  it('fails the whole call at the position of a malformed or unknown id, repeats no value and discards nothing', async () => {
+    const h = await setup();
+    const id = await h.built();
+    const malformed = await h.run('subzero_discard', { task: [id, 'garbage value', id], force: true });
+    expect(malformed).toMatchObject({ isError: true });
+    expect(textOf(malformed)).toContain('invalid task id at task[1]');
+    expect(textOf(malformed)).not.toContain('garbage');
+    const unknown = await h.run('subzero_discard', { task: [id, 'sz-aaaaaa'], force: true });
+    expect(unknown).toMatchObject({ isError: true });
+    expect(textOf(unknown)).toContain('unknown task id at task[1]');
+    expect(h.branches(id)).not.toBe('');
+  });
+
+  it('fails an empty list, discards a repeated id once, and gives the list reply for a list of one', async () => {
+    const h = await setup();
+    const empty = await h.run('subzero_discard', { task: [] });
+    expect(empty).toMatchObject({ isError: true });
+    expect(textOf(empty)).toMatch(/at least one task id/);
+    const id = await h.built();
+    const twice = textOf(await h.run('subzero_discard', { task: [id, id], force: true }));
+    expect(twice.split('\n')).toHaveLength(2);
+    expect(twice.split('\n')[0]).toBe('discard: 1 discarded, 0 not discarded');
+    const other = await h.built();
+    expect(textOf(await h.run('subzero_discard', { task: [other], force: true })).split('\n')[0]).toBe('discard: 1 discarded, 0 not discarded');
+  });
+
+  it('keeps the reply of a single string id, with a refusal as an error', async () => {
+    const h = await setup();
+    const id = await h.built();
+    const refused = await h.run('subzero_discard', { task: id });
+    expect(refused).toMatchObject({ isError: true });
+    expect(textOf(refused)).toMatch(/^task: sz-[a-z2-7]{6} · not discarded: /);
+    expect(textOf(await h.run('subzero_discard', { task: id, force: true }))).toMatch(/^task: sz-[a-z2-7]{6} · discarded/);
+  });
+
+  it('turns an exception from one discard into its own line and still runs the rest', async () => {
+    const h = await setup();
+    const ids = [await h.built(), await h.built(), await h.built()];
+    const real = h.service.discard.bind(h.service);
+    vi.spyOn(h.service, 'discard').mockImplementation(async (options) => {
+      if (options.taskId === ids[1]) throw new Error('git exploded');
+      return real(options);
+    });
+    const reply = await h.run('subzero_discard', { task: ids, force: true });
+    const lines = textOf(reply).split('\n');
+    expect(lines[0]).toBe('discard: 2 discarded, 1 not discarded');
+    expect(lines[2]).toBe(`task: ${ids[1]} · not discarded: git exploded`);
+    expect(h.branches(ids[0]!)).toBe('');
+    expect(h.branches(ids[2]!)).toBe('');
+  });
+
+  it('refuses a task of another session on its own line while the others proceed', async () => {
+    const h = await setup();
+    const mine = await h.built();
+    const theirs = await h.service.delegate({ briefText: 'theirs', parentSessionId: 'an-earlier-session', agent: 'builder' }, { wait: false });
+    if (theirs.kind === 'result') throw new Error('expected live task');
+    await until(() => h.started.length === 2);
+    writeFileSync(path.join(h.started[1]!.request.workingDirectory!, 'theirs.txt'), 'x\n');
+    h.started[1]!.settle();
+    await h.service.waitFor(theirs.taskId, 5000);
+    const reply = textOf(await h.run('subzero_discard', { task: [theirs.taskId, mine], force: true }));
+    const lines = reply.split('\n');
+    expect(lines[0]).toBe('discard: 1 discarded, 1 not discarded');
+    expect(lines[1]).toBe(`task: ${theirs.taskId} · not discarded: this task belongs to another conversation`);
+    expect(h.branches(mine)).toBe('');
+    expect(h.branches(theirs.taskId)).not.toBe('');
+  });
+});
+
+describe('pi live status line', () => {
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+
+  it('covers AE7: subzero_tasks and a subzero_await snapshot show the live part, none-yet before a report', async () => {
+    const root = makeProject(`${TIERED_YAML}await:\n  heartbeat: 0.3\n`);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    const id = idOf(textOf(await run('subagent', { task: 'long job' })));
+    await until(() => runs.length === 1);
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    expect(textOf(await run('subzero_tasks', { task: id }))).toMatch(/; no live status reported yet/);
+    const now = new Date().toISOString();
+    runs[0]!.emit({ kind: 'live_status', status: { piTurns: 2, activeTool: { tool: 'read', startedAt: now }, lastEventAt: now, tokens: 99, contextPercent: 5, updatedAt: now } });
+    const part = /; read for \d+s, pi turn 2, last event \d+s ago, tokens 99, context 5%/;
+    expect(textOf(await run('subzero_tasks', { task: id }))).toMatch(part);
+    expect(textOf(await run('subzero_tasks', {}))).toMatch(part);
+    expect(textOf(await run('subzero_await', { tasks: [id] }))).toMatch(part);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('returns the result of a turn that a limit stopped whole through subzero_await, with its failure line', async () => {
+    const root = makeProject(TIERED_YAML);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    const id = idOf(textOf(await run('subagent', { task: 'long job' })));
+    await until(() => runs.length === 1);
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    runs[0]!.settle({ status: 'failed', failureKind: 'max_turns', message: 'stopped after 5 turns', lastAssistantText: 'partial work' });
+    const text = textOf(await run('subzero_await', { tasks: [id] }));
+    expect(text).toMatch(/failure: max_turns/);
+    expect(text).toContain('partial work');
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+});
+
+describe('pi task listing', () => {
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+
+  /** A session with `settled` finished tasks and `running` ones still going, the settled ones made oldest first. */
+  async function session(settled: number, running: number, registered: unknown[] = []) {
+    const root = makeProject(TIERED_YAML);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    fake.registeredTools.push(...registered);
+    const svc = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => svc);
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>) => fake.tools.get(name)!.execute('call', args, undefined, undefined, fake.context as any);
+    const done: string[] = [];
+    for (let i = 0; i < settled; i++) {
+      done.push(idOf(textOf(await run('subagent', { task: `old ${i}` }))));
+      await until(() => runs.length === i + 1);
+      runs[i]!.emit({ kind: 'prompt_sent' });
+      runs[i]!.settle();
+      await svc.waitFor(done[i]!, 5000);
+      // Spread the creation times, so newest first has an answer.
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    const going = (await Promise.all(Array.from({ length: running }, (_, i) => run('subagent', { task: `now ${i}` })))).map((reply) => idOf(textOf(reply)));
+    await until(() => runs.length === settled + running);
+    for (const child of runs.slice(settled)) child.emit({ kind: 'prompt_sent' });
+    return { fake, svc, run, runs, done, going };
+  }
+  const rowIds = (text: string) => text.split('\n').flatMap((line) => /^(sz-[a-z2-7]{6}) · /.exec(line)?.[1] ?? []);
+
+  it('covers AE3: 43 tasks, 3 of them running: the default view lists the 3 and counts 40, and each other view lists what it names', async () => {
+    const { fake, run, runs, done, going } = await session(40, 3);
+    const first = textOf(await run('subzero_tasks', {}));
+    expect(rowIds(first).sort()).toEqual([...going].sort());
+    expect(first).toMatch(/running, started [^;\n]*; no live status reported yet/);
+    expect(first.split('\n').at(-1)).toBe('40 settled tasks not listed (40 completed); list them with subzero_tasks status "settled" or "all", or read one with subzero_tasks task <id>');
+    const all = rowIds(textOf(await run('subzero_tasks', { status: 'all' })));
+    expect(all).toHaveLength(43);
+    expect(all.slice(0, 3).sort()).toEqual([...going].sort());
+    expect(all.slice(3)).toEqual([...done].reverse());
+    expect(rowIds(textOf(await run('subzero_tasks', { status: 'settled' })))).toEqual([...done].reverse());
+    const onlyRunning = textOf(await run('subzero_tasks', { status: 'running' }));
+    expect(rowIds(onlyRunning)).toHaveLength(3);
+    expect(onlyRunning).not.toMatch(/settled/);
+    for (const child of runs.slice(40)) child.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('refuses a status that is not one of the three, and a task with a status, before reading anything', async () => {
+    const { fake, svc, run, runs } = await session(0, 1);
+    const list = vi.spyOn(svc, 'list');
+    const collect = vi.spyOn(svc, 'collect');
+    for (const status of ['Running', 'done', '']) {
+      const reply = await run('subzero_tasks', { status });
+      expect(reply).toMatchObject({ isError: true });
+      expect(textOf(reply)).toBe('status must be "running", "settled" or "all"');
+    }
+    const both = await run('subzero_tasks', { task: 'sz-aaaaaa', status: 'all' });
+    expect(both).toMatchObject({ isError: true });
+    expect(textOf(both)).toMatch(/not both/);
+    expect(list).not.toHaveBeenCalled();
+    expect(collect).not.toHaveBeenCalled();
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('says what an empty session and a session with only settled tasks list', async () => {
+    const empty = await session(0, 0);
+    expect(textOf(await empty.run('subzero_tasks', {}))).toBe('no tasks');
+    await empty.fake.emit('session_shutdown', { reason: 'quit' });
+    const settled = await session(1, 0);
+    const lines = textOf(await settled.run('subzero_tasks', {})).split('\n');
+    expect(lines[0]).toBe('no running or queued tasks');
+    expect(lines[1]).toMatch(/^1 settled task not listed \(1 completed\)/);
+    await settled.fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('passes pi\'s argument validator for no arguments, a status and a task', async () => {
+    const { fake, runs } = await session(0, 1);
+    const tool = fake.tools.get('subzero_tasks')!;
+    const validate = (args: Record<string, unknown>) => validateToolArguments(tool, { type: 'toolCall', id: 't', name: tool.name, arguments: args as ToolCall['arguments'] });
+    expect(validate({})).toEqual({});
+    expect(validate({ status: 'all' })).toEqual({ status: 'all' });
+    expect(validate({ task: 'sz-aaaaaa' })).toEqual({ task: 'sz-aaaaaa' });
+    expect(() => validate({ status: 'sometimes' })).toThrow();
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('prints the all view with its live lines for /subzero, and the clash warning line when there is one', async () => {
+    const clash = [{ name: 'subagent', sourceInfo: { path: '/somewhere/pi-subagents/index.js' } }];
+    const { fake, runs, done, going } = await session(1, 1, clash);
+    await fake.command('subzero', '');
+    const listing = fake.notifications.at(-1)!;
+    expect(rowIds(listing)).toEqual([going[0], done[0]]);
+    expect(listing).toMatch(/running, started [^;\n]*; no live status reported yet/);
+    expect(listing.split('\n').at(-1)).toMatch(/pi-subagents or another extension conflicts with subzero/);
+    runs[1]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+});
+
+describe('pi quiet cancel', () => {
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => reply.content[0]!.text!;
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+  const stopNotices = (fake: ReturnType<typeof fakePi>) =>
+    (fake.messages as [{ customType: string; content: string }, unknown][]).filter(([message]) => message.customType === 'subzero-stopped').map(([message]) => message.content);
+
+  async function session(count = 3) {
+    const root = makeProject(TIERED_YAML);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+      fake.tools.get(name)!.execute('call', args, signal, undefined, fake.context as any);
+    const ids = (await Promise.all(Array.from({ length: count }, (_, i) => run('subagent', { task: `job ${i}` })))).map((reply) => idOf(textOf(reply)));
+    await until(() => runs.length === count);
+    return { runs, fake, run, ids };
+  }
+
+  it('covers AE6: the coordinator own subzero_cancel of one task sends no stopped notice, and /subzero cancel <id> sends one', async () => {
+    const { fake, run, ids } = await session(2);
+    expect(textOf(await run('subzero_cancel', { task: ids[0] }))).toMatch(/status: cancelled/);
+    expect(stopNotices(fake)).toEqual([]);
+    await fake.command('subzero', `cancel ${ids[1]}`);
+    expect(stopNotices(fake)).toHaveLength(1);
+    expect(stopNotices(fake)[0]).toContain(ids[1]);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('cancels every task for a subzero_cancel with no id, with no notices, and still reports the count and tells the user', async () => {
+    const { runs, fake, run } = await session(3);
+    expect(textOf(await run('subzero_cancel', {}))).toBe('3 tasks cancelled');
+    expect(runs.map((r) => r.cancelled)).toEqual([true, true, true]);
+    expect(stopNotices(fake)).toEqual([]);
+    expect(fake.notifications).toContainEqual(expect.stringContaining('3 subzero tasks cancelled'));
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('still sends one notice for each task when Escape aborts the turn', async () => {
+    const { fake, ids } = await session(3);
+    await fake.emit('agent_settled', { aborted: true });
+    expect(stopNotices(fake)).toHaveLength(3);
+    for (const id of ids) expect(stopNotices(fake).filter((notice) => notice.includes(id))).toHaveLength(1);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('leaves the notices of an Escape stop in place when a subzero_cancel joins it', async () => {
+    const { fake, run, ids } = await session(2);
+    const escape = fake.emit('agent_settled', { aborted: true });
+    const reply = await run('subzero_cancel', {});
+    await escape;
+    expect(textOf(reply)).toBe('2 tasks cancelled');
+    expect(stopNotices(fake)).toHaveLength(2);
+    for (const id of ids) expect(stopNotices(fake).filter((notice) => notice.includes(id))).toHaveLength(1);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('cancels nothing and sends no notice for a task that already settled', async () => {
+    const { runs, fake, run, ids } = await session(1);
+    runs[0]!.settle({ lastAssistantText: 'done' });
+    await until(() => fake.messages.length === 1);
+    const before = fake.messages.length;
+    await run('subzero_cancel', { task: ids[0] });
+    expect(runs[0]!.cancelled).toBe(false);
+    expect(stopNotices(fake)).toEqual([]);
+    expect(fake.messages).toHaveLength(before);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('shows a cleanup warning of a cancelled worktree task in the tool result, which carries no notice', async () => {
+    const root = makeProject(TIERED_YAML);
+    let finish!: (value: any) => void;
+    const port: ChildPort = { start: () => ({
+      outcome: new Promise((resolve) => { finish = resolve; }),
+      cancel: () => finish({ lastAssistantText: null, status: 'cancelled', message: 'cleanup failed: worktree remains', usage: unavailableUsage('cancelled') }),
+    }) };
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const id = idOf(textOf(await fake.tools.get('subagent')!.execute('call', { task: 'x' }, undefined, undefined, fake.context as any)));
+    await until(() => typeof finish === 'function');
+    const reply = await fake.tools.get('subzero_cancel')!.execute('call', { task: id }, undefined, undefined, fake.context as any);
+    expect(textOf(reply)).toContain('cleanup failed: worktree remains');
+    expect(stopNotices(fake)).toEqual([]);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers R11: a management field on subagent gets an error that names every tool, and starts no task', async () => {
+    const root = makeProject(TIERED_YAML);
+    const { port, started } = manualPort();
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    for (const extra of [{ action: 'continue' }, { action: 'status' }, { workflow: 'x' }]) {
+      const reply = await fake.tools.get('subagent')!.execute('call', { task: 'x', ...extra }, undefined, undefined, fake.context as any);
+      expect(reply).toMatchObject({ isError: true });
+      for (const tool of ['subzero_continue', 'subzero_tasks', 'subzero_await', 'subzero_cancel', 'subzero_discard']) expect(textOf(reply)).toContain(tool);
+    }
+    expect(started).toHaveLength(0);
+  });
+});
+
+describe('pi await heartbeat', () => {
+  const STEER = { type: 'input', text: 'x', source: 'interactive', streamingBehavior: 'steer' };
+  const textOf = (reply: { content: { type: string; text?: string }[] }) => {
+    const content = reply.content[0];
+    if (!content || content.type !== 'text') throw new Error('expected text');
+    return content.text!;
+  };
+  const idOf = (text: string) => /sz-[a-z2-7]{6}/.exec(text)![0];
+  const completions = (fake: ReturnType<typeof fakePi>) =>
+    (fake.messages as [{ customType: string; content: string }, unknown][]).filter(([message]) => message.customType === 'subzero-completion').map(([message]) => message.content);
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function session(heartbeat: number | null) {
+    const root = makeProject(heartbeat === null ? TIERED_YAML : `${TIERED_YAML}await:\n  heartbeat: ${heartbeat}\n`);
+    const { port, runs } = manualPort({ steers: true, resume: true });
+    const fake = fakePi(root);
+    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    await fake.emit('session_start');
+    const run = (name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+      fake.tools.get(name)!.execute('call', args, signal, undefined, fake.context as any);
+    const start = async (...tasks: string[]) => {
+      const ids = (await Promise.all(tasks.map((task) => run('subagent', { task })))).map((reply) => idOf(textOf(reply)));
+      await until(() => runs.length === tasks.length);
+      for (const r of runs) r.emit({ kind: 'prompt_sent' });
+      return ids;
+    };
+    return { root, runs, fake, run, start };
+  }
+
+  it('covers AE1: returns a snapshot after the interval, stops nothing, and a second await waits another interval', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const [id] = await start('long job');
+    let returned = false;
+    const first = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await sleep(100);
+    expect(returned).toBe(false);
+    const text = textOf(await first);
+    expect(text).toMatch(/^heartbeat:/);
+    expect(text).toMatch(/routine/);
+    for (const tool of ['subzero_await', 'subzero_continue', 'subzero_cancel']) expect(text).toContain(tool);
+    expect(text).toContain(`task: ${id}`);
+    expect(text).toMatch(/running, started/);
+    expect(runs[0]!.cancelled).toBe(false);
+    returned = false;
+    const second = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await sleep(100);
+    expect(returned).toBe(false);
+    expect(textOf(await second)).toMatch(/^heartbeat:/);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE2: returns a finished task whole next to the status line of one still running, and collects it', async () => {
+    const { runs, fake, run, start } = await session(0.5);
+    const ids = await start('one', 'two');
+    const pending = run('subzero_await', { tasks: ids });
+    await sleep(100);
+    runs[0]!.settle({ lastAssistantText: 'the finished answer' });
+    const text = textOf(await pending);
+    expect(text).toMatch(/^heartbeat:/);
+    expect(text).toContain('1 result is given below');
+    expect(text).toContain('the finished answer');
+    expect(text).toContain(`task: ${ids[1]}`);
+    expect(text).toMatch(/running, started/);
+    expect(textOf(await run('subzero_await', { tasks: [ids[0]!], wait_for: 'any' }))).toMatch(/note: no named task can produce a new result/);
+    expect(textOf(await run('subzero_tasks', { task: ids[0] }))).toContain('completed');
+    await sleep(100);
+    expect(completions(fake).filter((notice) => notice.startsWith(`task ${ids[0]} `))).toEqual([]);
+    runs[1]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers R4: a task that settles after the heartbeat sends one completion notice, and none while a second await runs', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const [first, second] = await start('one', 'two');
+    expect(textOf(await run('subzero_await', { tasks: [first, second] }))).toMatch(/^heartbeat:/);
+    expect(completions(fake)).toEqual([]);
+    runs[0]!.settle({ lastAssistantText: 'one is done' });
+    await until(() => completions(fake).length === 1);
+    await sleep(150);
+    expect(completions(fake)).toHaveLength(1);
+    expect(completions(fake)[0]).toContain(first);
+    const waiting = run('subzero_await', { tasks: [second!] });
+    await sleep(50);
+    runs[1]!.settle({ lastAssistantText: 'two is done' });
+    expect(textOf(await waiting)).toContain('two is done');
+    await sleep(200);
+    expect(completions(fake).filter((notice) => notice.startsWith(`task ${second} `))).toEqual([]);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('returns the heartbeat text, not the any headline, when a wait_for any wait has no result at the interval', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const ids = await start('one', 'two');
+    const text = textOf(await run('subzero_await', { tasks: ids, wait_for: 'any' }));
+    expect(text).toMatch(/^heartbeat:/);
+    expect(text).not.toMatch(/^any:/);
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('lets a typed message win over the heartbeat, with no heartbeat text', async () => {
+    const { runs, fake, run, start } = await session(0.5);
+    const [id] = await start('long job');
+    const pending = run('subzero_await', { tasks: [id] });
+    await sleep(50);
+    await fake.emit('input', STEER);
+    const text = textOf(await pending);
+    expect(text).toMatch(/you sent a message, so this call stopped waiting/);
+    expect(text).not.toMatch(/heartbeat/);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('returns plainly, with no heartbeat text, when every task settles before the interval', async () => {
+    const { runs, fake, run, start } = await session(0.4);
+    const ids = await start('one', 'two');
+    const pending = run('subzero_await', { tasks: ids });
+    await sleep(50);
+    runs[0]!.settle({ lastAssistantText: 'a' });
+    runs[1]!.settle({ lastAssistantText: 'b' });
+    const text = textOf(await pending);
+    expect(text).not.toMatch(/heartbeat/);
+    expect(text).toMatch(/a[\s\S]*b/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE5: an any wait that returns early says how many are still running and to await again, never not to', async () => {
+    const { runs, fake, run, start } = await session(null);
+    const ids = await start('one', 'two', 'three');
+    const pending = run('subzero_await', { tasks: ids, wait_for: 'any' });
+    await sleep(30);
+    runs[1]!.settle({ lastAssistantText: 'quick one' });
+    const text = textOf(await pending);
+    expect(text).toContain('2 still running: call subzero_await again if you need their results before finishing this turn');
+    expect(text).not.toMatch(/do not await/);
+    for (const tool of fake.tools.values()) expect(tool.description).not.toMatch(/do not await/);
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers R2: the await tool has no interval parameter, and the description names the fixed interval', async () => {
+    const { fake } = await session(null);
+    const tool = fake.tools.get('subzero_await')!;
+    expect(Object.keys((tool.parameters as { properties: object }).properties)).toEqual(['tasks', 'wait_for']);
+    expect(tool.description).toMatch(/fixed interval, 10 minutes unless configured/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('waits past a short test with no await block, so no heartbeat comes before 600 seconds', async () => {
+    const { runs, fake, run, start } = await session(null);
+    const [id] = await start('long job');
+    let returned = false;
+    const pending = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await sleep(400);
+    expect(returned).toBe(false);
+    runs[0]!.settle({ lastAssistantText: 'late' });
+    expect(textOf(await pending)).toContain('late');
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('keeps waiting with the default interval when the agent file stops loading after the session started', async () => {
+    const { root, runs, fake, run, start } = await session(0.3);
+    const [id] = await start('long job');
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'await: 5\n');
+    let returned = false;
+    const pending = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await sleep(500);
+    expect(returned).toBe(false);
+    runs[0]!.settle({ lastAssistantText: 'late' });
+    expect(textOf(await pending)).toContain('late');
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('leaves no timer behind after a call ends by result, by typed message, by heartbeat or by an abort', async () => {
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const beats = new Set<unknown>();
+    const cleared = new Set<unknown>();
+    const set = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      const handle = realSet(fn, ms, ...rest);
+      if (ms === 777_000 || ms === 300) beats.add(handle);
+      return handle;
+    }) as typeof setTimeout);
+    const clear = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((handle: Parameters<typeof clearTimeout>[0]) => {
+      cleared.add(handle);
+      return realClear(handle);
+    }) as typeof clearTimeout);
+    try {
+      const long = await session(777);
+      let [id] = await long.start('long job');
+      const byResult = long.run('subzero_await', { tasks: [id] });
+      await sleep(30);
+      long.runs[0]!.settle({ lastAssistantText: 'done' });
+      await byResult;
+      expect(beats.size).toBe(1);
+      expect([...beats].every((h) => cleared.has(h))).toBe(true);
+      await long.fake.emit('session_shutdown', { reason: 'quit' });
+
+      beats.clear(); cleared.clear();
+      const typed = await session(777);
+      [id] = await typed.start('long job');
+      const byTyping = typed.run('subzero_await', { tasks: [id] });
+      await sleep(30);
+      await typed.fake.emit('input', STEER);
+      await byTyping;
+      expect(beats.size).toBe(1);
+      expect([...beats].every((h) => cleared.has(h))).toBe(true);
+      typed.runs[0]!.settle();
+      await typed.fake.emit('session_shutdown', { reason: 'quit' });
+
+      beats.clear(); cleared.clear();
+      const aborted = await session(777);
+      [id] = await aborted.start('long job');
+      const controller = new AbortController();
+      const byAbort = aborted.run('subzero_await', { tasks: [id] }, controller.signal);
+      await sleep(30);
+      controller.abort();
+      await byAbort;
+      expect(beats.size).toBe(1);
+      expect([...beats].every((h) => cleared.has(h))).toBe(true);
+      await aborted.fake.emit('session_shutdown', { reason: 'quit' });
+
+      beats.clear(); cleared.clear();
+      const beat = await session(0.3);
+      [id] = await beat.start('long job');
+      expect(textOf(await beat.run('subzero_await', { tasks: [id] }))).toMatch(/^heartbeat:/);
+      expect(beats.size).toBe(1);
+      expect([...beats].every((h) => cleared.has(h))).toBe(true);
+      beat.runs[0]!.settle();
+      await beat.fake.emit('session_shutdown', { reason: 'quit' });
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { badTaskIdAt, completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatResult, formatStatusLine, invalidTaskIdText, listingStatus, sessionTasksText, statusFacts, stopNotice, uniqueIds, unknownTaskIdText } from '../../src/service/status-text.js';
+import type { FailureKind, LiveStatus } from '../../src/core/types.js';
+import { badTaskIdAt, completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatLiveStatus, formatResult, formatStatusLine, invalidTaskIdText, listingStatus, sessionTasksText, statusFacts, stopNotice, uniqueIds, unknownTaskIdText } from '../../src/service/status-text.js';
 
 describe('status text', () => {
   it('prints an attach invocation as environment assignments before the command, quoted for a shell', () => {
@@ -210,5 +211,115 @@ describe('status text', () => {
       expect(unknownTaskIdText('tasks[0]')).toBe('unknown task id at tasks[0]; no task has that id');
       expect(unknownTaskIdText('tasks[0]', ['sz-aaaaaa'])).toBe("unknown task id at tasks[0]; no task has that id\nthis session's tasks, newest first: sz-aaaaaa");
     });
+  });
+
+  describe('failure advice and leftovers', () => {
+    const base = { taskId: 'sz-aaaaaa', agent: 'builder', status: 'failed' as const, summary: 'partial' };
+    const KINDS: FailureKind[] = ['timeout', 'crashed', 'error', 'skill_mismatch', 'idle_timeout', 'max_turns', 'max_tokens'];
+
+    it('R12: each limit kind prints the failure and one advice line, and the older kinds print what they always did', () => {
+      for (const kind of ['idle_timeout', 'max_turns', 'max_tokens'] as const) {
+        const text = formatResult({ ...base, failureKind: kind, message: `${kind} 5: seen` });
+        expect(text.split('\n')[0]).toBe(`task: sz-aaaaaa · builder · status: failed · failure: ${kind}`);
+        expect(text).toContain('note: the run was stopped by a limit of its agent; its session and worktree are kept');
+        expect(text.indexOf('message:')).toBeLessThan(text.indexOf('note:'));
+      }
+      for (const kind of ['timeout', 'crashed', 'error', 'skill_mismatch'] as const) {
+        expect(formatResult({ ...base, failureKind: kind })).not.toContain('note:');
+      }
+    });
+
+    it('prints a line for every failure kind without throwing', () => {
+      for (const kind of KINDS) expect(formatResult({ ...base, failureKind: kind })).toContain(`failure: ${kind}`);
+    });
+
+    it('AE6 and AE7: prints a killed block and a running block, each cut by its own and-more line', () => {
+      const proc = (pid: number, extra = {}) => ({ pid, command: `pytest -x tests/${pid}`, memoryKb: 3.5 * 1024 * 1024, ...extra });
+      const text = formatResult({
+        ...base,
+        status: 'cancelled',
+        leftovers: {
+          killed: [proc(86908), proc(86909, { byWorkingDirectory: true })],
+          killedMore: 2,
+          running: [{ pid: 7, command: 'node server.js', memoryKb: 210 * 1024 }],
+          runningMore: 1,
+        },
+      });
+      const lines = text.split('\n');
+      expect(lines).toContain('killed leftover: pid 86908 · pytest -x tests/86908 · 3.5 GB');
+      expect(lines).toContain('killed leftover: pid 86909 · pytest -x tests/86909 · 3.5 GB (matched by working directory)');
+      expect(lines).toContain('and 2 more');
+      expect(lines).toContain('still running (not killed): pid 7 · node server.js · 210 MB');
+      expect(lines).toContain('and 1 more');
+      expect(lines.indexOf('and 2 more')).toBeLessThan(lines.indexOf('still running (not killed): pid 7 · node server.js · 210 MB'));
+    });
+
+    it('prints no leftover line for a result with none', () => {
+      expect(formatResult({ ...base, status: 'completed' })).not.toMatch(/leftover|still running/);
+    });
+  });
+});
+
+describe('live status line', () => {
+  const NOW = Date.parse('2026-01-01T04:00:00.000Z');
+  const STARTED = '2026-01-01T00:00:00.000Z';
+  const live = (overrides: Partial<LiveStatus> = {}): LiveStatus => ({
+    piTurns: 12,
+    activeTool: { tool: 'bash', startedAt: '2026-01-01T00:09:00.000Z' },
+    lastEventAt: '2026-01-01T03:59:50.000Z',
+    tokens: 48210,
+    contextPercent: 81.6,
+    updatedAt: '2026-01-01T03:59:55.000Z',
+    ...overrides,
+  });
+
+  it('covers AE7: prints the tool and its run time, the turn count, the last event age, the tokens and the context', () => {
+    expect(formatLiveStatus(live(), NOW)).toBe('bash for 231m00s, pi turn 12, last event 10s ago, tokens 48210, context 82%');
+    expect(formatStatusLine({ state: 'running', startedAt: STARTED, live: live() }, NOW))
+      .toBe('running, started 2026-01-01T00:00:00.000Z (240m00s ago); bash for 231m00s, pi turn 12, last event 10s ago, tokens 48210, context 82%');
+  });
+
+  it('covers AE7: a figure the driver could not report reads unavailable', () => {
+    const text = formatLiveStatus(live({ tokens: { unavailable: 'no usage yet' }, contextPercent: { unavailable: 'no window' } }), NOW);
+    expect(text).toContain('tokens unavailable');
+    expect(text).toContain('context unavailable');
+  });
+
+  it('covers AE7: a null live reads no live status reported yet, and an undefined one leaves the old line unchanged', () => {
+    expect(formatStatusLine({ state: 'running', startedAt: STARTED, live: null }, NOW))
+      .toBe('running, started 2026-01-01T00:00:00.000Z (240m00s ago); no live status reported yet');
+    expect(formatStatusLine({ state: 'running', startedAt: STARTED }, NOW)).toBe('running, started 2026-01-01T00:00:00.000Z (240m00s ago)');
+  });
+
+  it('marks a quiet last event neutrally: under five minutes none, then a note that tells an open tool from none', () => {
+    expect(formatLiveStatus(live({ lastEventAt: '2026-01-01T03:55:01.000Z' }), NOW)).not.toMatch(/\(/);
+    expect(formatLiveStatus(live({ lastEventAt: '2026-01-01T03:55:00.000Z' }), NOW)).toContain('last event 5m00s ago (tool still running, no output), ');
+    const { activeTool: _tool, ...idle } = live({ lastEventAt: '2026-01-01T03:40:00.000Z' });
+    expect(formatLiveStatus(idle, NOW)).toBe('no tool running, pi turn 12, last event 20m00s ago (no recent events), tokens 48210, context 82%');
+    expect(formatLiveStatus(live({ lastEventAt: '2026-01-01T03:40:00.000Z' }), NOW)).not.toMatch(/cancel|stuck|hung/i);
+  });
+
+  it('reads no active tool as no tool running, an unparseable time as unavailable, a future time as 0s', () => {
+    const { activeTool: _tool, ...none } = live();
+    expect(formatLiveStatus(none, NOW)).toMatch(/^no tool running, pi turn 12/);
+    expect(formatLiveStatus(live({ lastEventAt: 'not a time' }), NOW)).toContain('last event unavailable, tokens');
+    expect(formatLiveStatus(live({ activeTool: { tool: 'bash', startedAt: 'soon' } }), NOW)).toMatch(/^bash for unavailable, /);
+    expect(formatLiveStatus(live({ lastEventAt: '2026-01-01T04:00:30.000Z' }), NOW)).toContain('last event 0s ago');
+  });
+
+  it('carries the live part through a listing row of a running task, and only that', () => {
+    const row = { taskId: 'sz-aaaaaa', agent: 'helper', status: 'running' as const, createdAt: STARTED, updatedAt: STARTED, enqueuedAt: STARTED, startedAt: STARTED };
+    expect(listingStatus({ ...row, live: live() }, NOW)).toContain('; bash for 231m00s, pi turn 12');
+    expect(listingStatus({ ...row, live: null }, NOW)).toContain('; no live status reported yet');
+    expect(listingStatus(row, NOW)).toBe('running, started 2026-01-01T00:00:00.000Z (240m00s ago)');
+    expect(statusFacts({ startedAt: STARTED, live: live() })).toMatchObject({ state: 'running', live: expect.anything() });
+    expect(statusFacts({ model: 'm', live: live() })).toEqual({ state: 'queued', model: 'm' });
+  });
+
+  it('prints the live part of a running reply and of a reply about a task of another process', () => {
+    const running = describeTaskReply({ kind: 'running', taskId: 'sz-aaaaaa', startedAt: STARTED, live: live() }, undefined, { collect: 'await', cancel: 'cancel' }, NOW);
+    expect(running).toContain('; bash for 231m00s, pi turn 12');
+    const other = describeTaskReply({ kind: 'other_process', taskId: 'sz-aaaaaa', enqueuedAt: STARTED, startedAt: STARTED, live: null }, undefined, { collect: 'await', cancel: 'cancel' }, NOW);
+    expect(other).toContain('; no live status reported yet; it belongs to another process');
   });
 });

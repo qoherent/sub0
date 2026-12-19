@@ -202,6 +202,44 @@ describe('TaskStore', () => {
     expect(later.readTask('sz-qqqqqd')).toMatchObject({ status: 'abandoned', model: 'local/qwen' });
   });
 
+  describe('live status', () => {
+    const live = (piTurns: number) => ({ piTurns, lastEventAt: '2026-01-01T00:00:01.000Z', tokens: 9000, contextPercent: { unavailable: 'none' }, updatedAt: '2026-01-01T00:00:02.000Z' });
+
+    it('keeps the latest status of a running turn, readable from a second store, and replaces it', () => {
+      const { root, store, create } = setup();
+      create('sz-llllll');
+      expect(store.readLive('sz-llllll')).toBeNull();
+      store.writeLive('sz-llllll', 1, live(1));
+      store.writeLive('sz-llllll', 1, live(2));
+      const second = new TaskStore(root, { probe: probe({ [process.pid]: 'now' }) });
+      expect(second.readLive('sz-llllll')).toEqual(live(2));
+      expect(existsSync(path.join(store.taskDir('sz-llllll'), 'events.jsonl'))).toBe(false);
+    });
+
+    it('drops it when the result is written, and ignores a status for a turn that holds a result', () => {
+      const { store, create } = setup();
+      create('sz-llllll');
+      store.writeLive('sz-llllll', 1, live(1));
+      store.writeResult('sz-llllll', result('sz-llllll'));
+      expect(store.readLive('sz-llllll')).toBeNull();
+      expect(store.readTurn('sz-llllll', 1)).not.toHaveProperty('live');
+      store.writeLive('sz-llllll', 1, live(5));
+      expect(store.readTurn('sz-llllll', 1)).not.toHaveProperty('live');
+      expect(store.readLive('sz-llllll')).toBeNull();
+    });
+
+    it('reads the status of the latest turn only', () => {
+      const { store, create } = setup();
+      create('sz-llllll');
+      store.writeLive('sz-llllll', 1, live(1));
+      store.writeResult('sz-llllll', result('sz-llllll'));
+      expect(store.claimTurn('sz-llllll', 2, { message: 'more', enqueuedAt: '2026-01-01T01:00:00.000Z' })).toBe(true);
+      expect(store.readLive('sz-llllll')).toBeNull();
+      store.writeLive('sz-llllll', 2, live(3));
+      expect(store.readLive('sz-llllll')).toEqual(live(3));
+    });
+  });
+
   describe('turns', () => {
     it('covers R21: a v0.1 record whose turns/1.json is a bare result lists as completed turn 1', () => {
       const { root, store, create } = setup();

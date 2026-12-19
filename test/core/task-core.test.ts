@@ -1035,3 +1035,69 @@ describe('TaskCore task meta', () => {
     expect(seen).not.toContain('zebra-value');
   });
 });
+
+describe('TaskCore live status and limit trips', () => {
+  const status = (piTurns: number) => ({ piTurns, lastEventAt: '2026-01-01T00:00:01.000Z', tokens: 10, contextPercent: { unavailable: 'x' }, updatedAt: '2026-01-01T00:00:02.000Z' });
+
+  it('hands a live status to a listener, writes it to the turn file, and leaves the event log alone', async () => {
+    const { core, port, runs, agent, store } = worktreeSetup();
+    const task = core.start({ agent, port, brief: 'b' });
+    const heard: DomainEvent[] = [];
+    task.onEvent((e) => heard.push(e));
+    task.release();
+    await until(() => runs.length === 1);
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    const before = store.readEvents(task.taskId).length;
+    runs[0]!.emit({ kind: 'live_status', status: status(1) });
+    expect(heard.some((e) => e.kind === 'live_status')).toBe(true);
+    expect(store.readLive(task.taskId)).toEqual(status(1));
+    runs[0]!.emit({ kind: 'live_status', status: status(2) });
+    expect(store.readLive(task.taskId)).toEqual(status(2));
+    expect(store.readEvents(task.taskId)).toHaveLength(before);
+    expect(store.readEvents(task.taskId).some((e) => e.kind === 'live_status')).toBe(false);
+    runs[0]!.settle();
+    await task.result;
+    expect(store.readLive(task.taskId)).toBeNull();
+  });
+
+  it('warns once when a live write throws, and goes on handing events to listeners', async () => {
+    const warnings: string[] = [];
+    const root = makeProject();
+    const store = new TaskStore(root, { warn: () => {} });
+    store.writeLive = () => {
+      throw new Error('disk full');
+    };
+    const { port, runs } = manualPort();
+    const core = new TaskCore({ projectRoot: root, store, warn: (m) => warnings.push(m) });
+    const task = core.start({ agent: getAgent(root, 'helper'), port, brief: 'b' });
+    const heard: string[] = [];
+    task.onEvent((e) => heard.push(e.kind));
+    task.release();
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    runs[0]!.emit({ kind: 'live_status', status: status(1) });
+    runs[0]!.emit({ kind: 'live_status', status: status(2) });
+    expect(heard.filter((k) => k === 'live_status')).toHaveLength(2);
+    expect(warnings.filter((m) => /live status/.test(m))).toHaveLength(1);
+    runs[0]!.settle();
+    expect((await task.result).status).toBe('completed');
+  });
+
+  it.each(['idle_timeout', 'max_turns', 'max_tokens'] as const)('R11: a %s outcome builds a failed result that keeps its message and the worktree facts', async (kind) => {
+    const { core, port, runs, agent } = worktreeSetup();
+    const task = core.start({ agent, port, brief: 'b', workspace: 'worktree' });
+    task.release();
+    await until(() => runs.length === 1);
+    runs[0]!.settle({ status: 'failed', failureKind: kind, message: `${kind} 3: tripped`, lastAssistantText: null });
+    const result = await task.result;
+    expect(result).toMatchObject({ status: 'failed', failureKind: kind, message: `${kind} 3: tripped`, workspace: { kind: 'worktree', branch: `subzero/${task.taskId}`, commit: 'commit-1' } });
+  });
+
+  it('copies the leftover report of the outcome into the result', async () => {
+    const { core, port, runs, agent } = worktreeSetup();
+    const task = core.start({ agent, port, brief: 'b' });
+    task.release();
+    const leftovers = { killed: [{ pid: 9, command: 'node x', memoryKb: 1024 }], running: [] };
+    runs[0]!.settle({ leftovers });
+    expect((await task.result).leftovers).toEqual(leftovers);
+  });
+});

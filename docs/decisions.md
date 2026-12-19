@@ -628,6 +628,7 @@ These were decided one at a time with the user while planning area C of the `pi-
       refreshed only when the place changes: a growing number reads as a stall while the task only waits for a slot.
       A running task keeps its elapsed time from launch, and the Claude Code progress line keeps its own.
     Plan: [plans/2026-12-04-1256-feat-pi-await-wait-and-queued-status-plan.md](plans/2026-12-04-1256-feat-pi-await-wait-and-queued-status-plan.md).
+    Amended by decision 73: the await has no model-set timeout, and a fixed heartbeat returns a snapshot.
 
 69. **A worktree task can start from a base, an earlier task branch or any ref, instead of the project root's HEAD.**
     This amends decision 64's "cut from the project root's HEAD" and "a fresh one from HEAD when the branch is gone".
@@ -697,6 +698,7 @@ These were decided one at a time with the user while planning area C of the `pi-
     - **The other id tools change wording only.** pi's `subzero_cancel` and Claude Code's `tasks` and `cancel` use the same
       shape wording, without the value; they get no list and no existence check. The slash commands keep their messages.
     Plan: [plans/2026-12-04-1729-feat-pi-await-any-and-task-id-hardening-plan.md](plans/2026-12-04-1729-feat-pi-await-any-and-task-id-hardening-plan.md).
+    Amended by decision 73: the reply no longer says the others need no further await.
 
 71. **A project can require a named agent, and a repeated delegation does not start the same work twice.**
     This narrows decision 16 (an omitted agent or `general` runs `general`) and decision 19 (`subzero run` may omit the
@@ -741,3 +743,94 @@ These were decided one at a time with the user while planning area C of the `pi-
     - **Best-of-N needs distinct keys.** A caller that wants the same brief run several times on the same model gets
       suppression unless it passes distinct keys; the notice says so and the key is the way out.
     Plan: [plans/2026-12-04-1730-feat-require-agent-guard-and-active-task-dedup-plan.md](plans/2026-12-04-1730-feat-require-agent-guard-and-active-task-dedup-plan.md).
+
+## Decisions for child containment (2026-12)
+
+72. **Opt-in containment limits and a sweep of the processes a child leaves behind.** This adds three optional limits
+    next to decision 67's optional `timeout`, and changes neither it nor the rest of decision 43.
+    - **Three optional agent keys.** `idle_timeout` (seconds), `max_turns` and `max_tokens`. An agent that omits one has
+      no such limit; built-in and generated agents carry none, and no setup path writes a value. A value that is not
+      positive, not finite, or (for the two counts) not a whole number fails to load with the agent named. They are
+      frozen with the task, so a continuation keeps the values the task was created with. Chosen over a default-on
+      `idle_timeout` and over defaults for all three: a slow local model can spend many minutes prefilling a long
+      context, and a surprise kill costs more than the one setup line.
+    - **`idle_timeout` resets on any pi event.** Streamed tool output and model deltas count, so only a silent child
+      trips it. It starts at spawn, so queue time never counts, and a steer does not touch it. Chosen over resetting on
+      tool and settle events only, and over a cap on a single tool call: a noisy but healthy test run must survive.
+      pi sends nothing during prefill or the model call of a compaction, so a short value can trip there; the docs say so.
+    - **The budgets are per turn.** `max_turns` counts pi turns (model rounds) at `turn_start`; `max_tokens` is the
+      turn's tokens as the `usage: tokens` line measures them, read from pi's `get_session_stats` after each finished
+      message, cache reads included. Both start at zero on each new turn and a steer does not reset them. Chosen over
+      a per-task total and over restarting on a steer: a steered runaway must still trip. A figure pi cannot supply
+      leaves `max_tokens` unenforced with a warning, never a wrong trip.
+    - **A trip fails the run with its own failure kind** (`idle_timeout`, `max_turns`, `max_tokens`) and keeps the session
+      and any worktree, so the coordinator can continue the task or start from its branch. Chosen over reusing
+      `timeout` and over killing only the hung tool: the coordinator must tell hung, ran too long and spent too much
+      apart. The settle event stays at version 1 and gains the three values.
+    - **Leftover processes.** A child run carries a new variable, `SUBZERO_RUN_TASK=<task id>`. It is not one of the
+      three identity variables (decision 63's contract that the driver never reads those stays true, and a terminal
+      attach to a task is never mistaken for its run); the attach command and every other pi process never set it.
+      After pi has exited, a cancel, a trip, a `timeout` or a crash sends `SIGTERM` to every process that still carries
+      the tag, `SIGKILL` after a short grace, by PID and after a start-time recheck, and the result names what it
+      killed. A normal settle kills nothing and lists what still runs, with PID, command and memory. Chosen over killing
+      on every end and over never killing: a settled builder may have started a process on purpose, and a stopped one
+      must not leave 15 GB behind.
+    - **macOS limit.** `ps -E` shows the environment of the user's own processes except Apple-signed binaries, so a
+      leftover `/bin/sh` or `sleep` is not attributable. In a worktree task only, an unreadable process whose parent is
+      PID 1 and whose working directory is inside the worktree is matched and marked. A shared workspace has no such
+      fallback.
+    - **Live status.** The driver emits a throttled `live_status` event with the pi-turn count, the active tool, the
+      time of the last event and the tokens and context percent. It is written to the running turn's file and never
+      to `events.jsonl`, for the coordinator view to read.
+    Plan: [plans/2026-12-18-1728-feat-child-containment-plan.md](plans/2026-12-18-1728-feat-child-containment-plan.md).
+
+## Decisions for the coordinator view (2026-12-18)
+
+73. **pi's await returns a heartbeat snapshot, task listings show live status, and several coordinator wordings and
+    notices change.** This narrows decision 68's "no timeout" to "no model-set timeout" and keeps its other bullets (the
+    Claude Code await, the queued status). It replaces decision 70's "so a weak model does not await them again" with a
+    neutral clause. Decisions 38 and 57 and the `any` semantics of decision 70 stand.
+    - **The heartbeat is a fixed interval from configuration (KTD1 to KTD3).** A pi `subzero_await` that has waited the
+      interval without every named task finishing returns, for `all` and for `any`. It returns every result already
+      there, whole and marked delivered as after a typed message, and the status line with the live line of each task
+      still running. It says the pause is routine, that no task was stopped, and that the coordinator may await again,
+      steer or cancel. The tasks keep running and each still reports by completion notice when it ends. The interval is
+      the `await.heartbeat` key, in seconds, default 600, in the agent file or the global file and merged by key like
+      `routing`; it is not a tool parameter. A typed message wins over the timer, and a timer that fires as every task
+      settles returns plainly. Chosen over an optional `max_wait_s` parameter, over both a key and a parameter, and over
+      a timeout per wait inside the service: the timeout a model chose is what decision 68 removed, a parameter that a
+      model never sets leaves the hang in place, and one timer in the extension ends the existing wait without any
+      service change. The key sits in its own `await` block, not under `hosts.pi` (child host options owned by the child
+      driver, with no per-project value), not on `routing` (Claude Code's block) and not in an environment variable (no
+      per-project value). There is no off switch: a value of a day or more is the way to wait long. A global file that
+      holds `await` is refused as an unknown key by an older subzero.
+    - **Claude Code is unchanged.** Its `await` already returns after 30 seconds by default and 600 at most, so the
+      heartbeat is on pi only. Chosen over a snapshot on every "still running" reply there.
+    - **One live line in every listing and status reply.** A running task's status line ends with the active tool and
+      its run time, the pi-turn count, the age of the last event, the tokens and the context percent. A figure with no
+      value reads `unavailable`; a task with no live status yet reads `no live status reported yet`. It reaches pi,
+      Claude Code `tasks`, the command line listing, the single-task status and the heartbeat reply through the shared
+      status text, and reads only what the child containment work stores for a running task (decision 72). A last event
+      that is five minutes old or older adds a neutral note and never advice to cancel. Chosen over pi only, and over a
+      fallback read of the event log: one change removes the blind spot everywhere and the log holds none of it.
+    - **The default `subzero_tasks` view is what is happening now.** Running and queued tasks come first, with the
+      settled ones counted on one line and the way to list them; `status` takes `running`, `settled` or `all`, and any
+      other value or a `task` given together with `status` is an error. `all` lists newest first, and `/subzero` uses it.
+      Chosen over keeping the full list and over a capped full list: nothing parses this text and results stay reachable
+      by id. Claude Code `tasks` and the command line keep their lists and gain only the live line.
+    - **`subzero_discard` takes a list.** `task` is one id or a list. Every id is checked first, so one bad id fails the
+      whole call before anything is discarded. Each id then gets its own outcome line, one refusal does not stop the
+      others, and `force` applies to all. Chosen over a separate batch tool, over a `tasks` array beside `task` and over
+      parallel discards, which would all take git locks in the project root. A single id keeps its reply. A list is an
+      error only when every id was refused.
+    - **Only the coordinator's own cancel skips the stopped notice.** `subzero_cancel` sends no `subzero-stopped`
+      notice, because its result already says what happened and the notice used to arrive a turn or more late. Escape,
+      `/subzero cancel` and every other stop keep it. Chosen over suppressing it on every cancel path and over
+      delivering it at once: a cancel by a person is news to the coordinator.
+    - **The `continue` hint.** The error for `subagent(action: 'continue')` names `subzero_continue`.
+    - **Neutral still-running wording.** Every reply and tool description that said running tasks need no further await
+      now says how many are still running and that the coordinator should call `subzero_await` again if it needs their
+      results before finishing the turn, or end its turn to receive completion notices in an interactive session.
+      Chosen over wording that depends on the session mode: the audited coordinators stayed in one long turn and had to
+      await again in most calls.
+    Plan: [plans/2026-12-18-1728-feat-coordinator-view-plan.md](plans/2026-12-18-1728-feat-coordinator-view-plan.md).

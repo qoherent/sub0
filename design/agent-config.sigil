@@ -20,8 +20,9 @@ component AgentConfig {
     named agents, each an *agent entry*. The *global file*,
     ~/.agents/subzero.yaml, whose path *SUBZERO_GLOBAL_CONFIG* may name instead,
     holds only a models map with its
-    tiers map and its parallel map, the *routing block* that the agent file may
-    also hold and the child host options, which the agent file may not hold. A
+    tiers map and its parallel map, the *routing block* and the *await block*
+    that the agent file may also hold and the child host options, which the
+    agent file may not hold. A
     hosts map under the key hosts gives the child host options of a child host,
     from the name of a child host to a map. AgentConfig keeps each map as
     written and never reads inside one, because the child driver of that child
@@ -31,7 +32,8 @@ component AgentConfig {
 
     The *merged configuration* is the global file and the agent file combined
     by name: each model tier by its name, each parallel limit by its model
-    and each key of the routing block by its key. An entry of the agent
+    and each key of the routing block and of the await block by its key. An
+    entry of the agent
     file replaces the entry of the global file with that name whole, and an
     entry that the agent file does not name is taken from the global file. An
     agent file that names a model tier or the model of a parallel limit with no
@@ -42,6 +44,11 @@ component AgentConfig {
     also hold a *require-agent switch*, which is false when absent. A project
     whose agent file holds a require-agent switch that is true requires every
     delegation to name an agent that the agent file defines.
+
+    The await block holds one key, heartbeat, a number of seconds. The *await
+    settings* are the await block of the merged configuration with the
+    heartbeat filled in as 600 seconds when no layer sets it. They are read
+    by the parent adapter of the pi parent host and by nothing else.
 
     The models map holds a *tiers map* and a *parallel map*. The tiers map
     gives each *model tier* by name a
@@ -55,7 +62,8 @@ component AgentConfig {
     so the merged configuration must hold it.
 
     An agent entry has a *description*, the names of its skills, a *tool list*
-    and may have a *timeout*. It may list the names of *named extensions* for its
+    and may have a *timeout*, an *idle timeout*, a *turn limit* and a
+    *token limit*. It may list the names of *named extensions* for its
     children, and may name a model tier as its own tier and hold a
     *tier override* for any model tier. The entries named general and fallback
     have
@@ -69,7 +77,8 @@ component AgentConfig {
     An *agent definition* is one agent entry resolved at one model tier: the
     tier that the request names, or else the entry's own tier, or else the
     medium tier. It has the description, the skills, the tool list and the
-    timeout of the entry, and the child host, the model and the thinking level
+    timeout, idle timeout, turn limit and token limit of the entry, whichever it
+    has, and the child host, the model and the thinking level
     of that model tier after the entry's tier override for it. It is named
     after the entry, and named <entry>:<tier> when the request names a
     model tier. It also keeps the *entry name*, the name of the entry alone,
@@ -99,6 +108,17 @@ component AgentConfig {
     delivered into that child run, and does not run while the child run is
     Pending.
 
+    An idle timeout is an optional positive number of seconds that limits how
+    long a child run may send no event of any kind. A turn limit is an optional
+    positive whole number that limits the model rounds of the pi child run of
+    one turn, and a token limit is an optional positive whole number that
+    limits the tokens that one turn uses, cache reads included. An entry that
+    omits one has no such limit, so none applies by default, and an agent
+    definition keeps the limits of its entry, whichever it has, so that a task
+    keeps the limits it was created with. The built-in agents, the starter
+    entries and the init write none of them. Each limit is independent of the
+    timeout, and the first to stop a child run wins.
+
     The merged configuration must hold an entry named general, the
     *general agent*, which takes work that names no agent or names general, and
     whose tool list and timeout tiered work uses. It must also hold an entry
@@ -114,7 +134,7 @@ component AgentConfig {
     for a general agent and the built-in fallback agent has the tool list that
     only reads, both from the starter tools that the caller gives for the child
     host of the medium tier, as the init with a model writes them. A built-in
-    agent has no skills or timeout, and an entry of the
+    agent has no skills, timeout or other limit, and an entry of the
     agents map with the same name replaces it. The medium tier, the general agent
     and the fallback agent that
     the init with a model adds to the agent file are the *starter entries*.
@@ -188,7 +208,8 @@ component AgentConfig {
     false, stop with the *off error* before the global file is read. Otherwise
     read the global file when it exists, validate the global file as a layer
     that holds only a models map with its tiers map and its parallel map, the
-    routing block and the child host options, validate the agent file as a layer
+    routing block, the await block and the child host options, validate the
+    agent file as a layer
     against the *agent-file schema*, which consists only of the validation rules in
     this
     AgentConfig contract, merge the two layers by name, fill each default
@@ -329,8 +350,9 @@ component AgentConfig {
 
     The global file must be rejected with a load error that names the global
     file and the key when it holds anything other than a models map with a
-    tiers map and a parallel map, the routing block or the child host options,
-    the enabled switch, the require-agent switch, a skills map and an agents map
+    tiers map and a parallel map, the routing block, the await block or the
+    child host options, the enabled switch, the require-agent switch, a
+    skills map and an agents map
     included. The key
     hosts must be a map whose every value is a map, and anything else gives a
     load error that names the global file, the key hosts and, for a value that
@@ -392,6 +414,18 @@ component AgentConfig {
 
     An agent entry must be rejected, naming it, when its present timeout is not
     a positive number of seconds.
+
+    The await block must be rejected with a load error that names the file
+    and the key when it is not a map, when it holds any key other than
+    heartbeat, or when its heartbeat is not a finite number above zero and at
+    most 2147483, so that the heartbeat in milliseconds fits a timer, whether
+    it is null, a string, a boolean, zero, negative or not finite.
+
+    An agent entry must be rejected, naming it, when its present idle timeout
+    is not a positive number of seconds, or when its present turn limit or
+    token limit is not a positive whole number that fits a safe integer,
+    whether it is null, a string, a boolean, zero, negative, fractional or
+    not finite.
 
     An agent entry that names a skill missing from the skills map must be
     rejected with the agent and the skill both named.
@@ -509,6 +543,12 @@ component AgentConfig {
     missing agent. An agent file with no model tier named medium, when the
     global file holds none either, gives a load error that names the
     medium tier.
+
+    An agent file with an await block that sets a heartbeat of 90 and a global
+    file that sets 1800 give await settings of 90, an agent file with no
+    await block gives the 1800 of the global file, and files with no await
+    block give 600. A heartbeat of 0, of -5, of a string and of 2147484 is
+    rejected, and one of 2147483 is accepted.
 
     A global file with the model tiers small, medium and large and a parallel
     limit for the model local/qwen3-coder-30b of its medium tier, and an agent
@@ -635,7 +675,8 @@ component AgentConfig {
     model tier,
     at its own tier or at the medium tier, and provide the agent definition
     with its child host, its model, its thinking level, its tool list, its
-    timeout, its model with the parallel limit of that model or none, and
+    timeout, its idle timeout, turn limit and token limit when the entry has
+    them, its model with the parallel limit of that model or none, and
     every skill folder resolved to an absolute folder. Fill each
     built-in agent from the starter tools that the caller gives, so that the
     general agent and the fallback agent resolve in a project that holds neither.
@@ -695,6 +736,11 @@ component AgentConfig {
     Provide the routing block of the merged configuration, merged by key, so
     that a caller reads the hook switch and the generic agent list from the
     one place that merges them.
+
+    Provide the await settings of the merged configuration, merged by key, so
+    that the parent adapter of the pi parent host reads the heartbeat from the
+    one place that merges it, and fails as the other lookups do when the
+    configuration does not load.
 
     List the names of every agent entry of the merged configuration, the
     built-in agents included, so that a caller can report them in an error.

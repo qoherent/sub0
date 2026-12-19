@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getAgent } from '../../src/config/agent-config.js';
-import { IDENTITY_ENV, attachCommand, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf } from '../../src/pi/launch.js';
+import { IDENTITY_ENV, RUN_TASK_ENV, attachAssignments, attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf } from '../../src/pi/launch.js';
 import { makeProject, tempDir } from '../helpers.js';
 
 describe('piExtensionsOf (the pi section of the child host options)', () => {
@@ -256,5 +256,35 @@ describe('identityOf (who a child run is)', () => {
   it('falls back to the definition name for a task record written before the entry name was kept', () => {
     const agent = { name: 'critic' } as Parameters<typeof identityOf>[0];
     expect(identityOf(agent, 'sz-abc123', '/p').agentName).toBe('critic');
+  });
+});
+
+describe('the run tag SUBZERO_RUN_TASK', () => {
+  const IDENTITY = { agentName: 'critic', taskId: 'sz-abc123', projectRoot: '/work/proj' };
+
+  it('is not one of the identity variables', () => {
+    expect(RUN_TASK_ENV).toBe('SUBZERO_RUN_TASK');
+    expect([...IDENTITY_ENV]).not.toContain(RUN_TASK_ENV);
+  });
+
+  it('is set to the task id for a child run, and on a resumed turn too', () => {
+    const env = piEnvironment({ PATH: '/bin' }, { identity: IDENTITY, runTask: 'sz-abc123' });
+    expect(env.SUBZERO_RUN_TASK).toBe('sz-abc123');
+    expect(piEnvironment({ PATH: '/bin' }, { identity: IDENTITY, runTask: 'sz-abc123' }).SUBZERO_RUN_TASK).toBe('sz-abc123');
+  });
+
+  it('replaces an inherited value, and is removed when no run tag is asked for', () => {
+    expect(piEnvironment({ SUBZERO_RUN_TASK: 'sz-old000' }, { identity: IDENTITY, runTask: 'sz-abc123' }).SUBZERO_RUN_TASK).toBe('sz-abc123');
+    for (const options of [{}, { childEnv: false }, { identity: IDENTITY }]) {
+      expect('SUBZERO_RUN_TASK' in piEnvironment({ SUBZERO_RUN_TASK: 'sz-old000' }, options)).toBe(false);
+    }
+  });
+
+  it('is never in the attach assignments', () => {
+    expect(attachAssignments(IDENTITY)).not.toHaveProperty('SUBZERO_RUN_TASK');
+  });
+
+  it('is named, and never valued, in the names of a child run', () => {
+    expect(childEnvNames()).toEqual(['PI_OFFLINE', 'PI_TELEMETRY', 'SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT', 'SUBZERO_RUN_TASK']);
   });
 });

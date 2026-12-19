@@ -17,6 +17,17 @@ describe('progress notification', () => {
     reporter.stop();
   });
 
+  it('leaves the line and its counter unchanged on a live status', () => {
+    const sent: [number, string][] = [];
+    const reporter = new ProgressReporter('helper', (p, m) => sent.push([p, m]), { now: () => Date.now() });
+    reporter.onEvent({ kind: 'tool_activity', phase: 'start', tool: 'read', path: 'a.ts' });
+    vi.advanceTimersByTime(2000);
+    reporter.onEvent({ kind: 'live_status', status: { piTurns: 3, lastEventAt: 'x', tokens: 1, contextPercent: 1, updatedAt: 'x' } });
+    vi.advanceTimersByTime(1000);
+    expect(sent).toEqual([[1, 'helper · tool_activity read a.ts · 0s']]);
+    reporter.stop();
+  });
+
   it('says the run is waiting while Pending, and repeats the line after 30 seconds of silence', () => {
     const sent: string[] = [];
     const reporter = new ProgressReporter('helper', (_, m) => sent.push(m), { now: () => Date.now() });

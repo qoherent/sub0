@@ -54,7 +54,7 @@ Status: draft · 2026-10-30 · builds on [problem.md](problem.md); integration f
 | **Start-up sweep** | Marks a task `abandoned` when its latest index line says running and its owner process is gone or has another start time. It signals no process. |
 | **Parallel limit** | An optional cap, per model endpoint, on how many children one process runs at once. Waiting delegations stay `Pending`. |
 | **Session cancel** | Cancels every Pending and live task of one parent session in this process and reports how many. A completed task is not touched. |
-| **Completion notice** | The text that tells the parent model that a background task settled: which task, its status, how to collect the result through the front end's collect tool, the tasks of that session still running, and to wait for them. It carries no result text. A **stop notice** says that a task was stopped and that no action is needed; a session cancel gives one for each task it stopped. |
+| **Completion notice** | The text that tells the parent model that a background task settled: which task, its status, how to collect the result through the front end's collect tool, the tasks of that session still running, and to wait for them. It carries no result text. A **stop notice** says that a task was stopped and that no action is needed; a session cancel gives one for each task it stopped, except that a cancel made through pi's `subzero_cancel` tool gives the parent model none, because its tool result already says what happened. |
 | **Delegation service** | The one entry every front end goes through. It resolves the project root, runs the start-up sweep, looks up the agent, holds the live task registry and connects the core to the child port and the task store. |
 | **Event log** | The full normalized event stream of a task across all its runs, stored on disk. It is never sent to the parent. |
 
@@ -356,7 +356,7 @@ defaults:                    # agent defaults; host, model and thinking come onl
   permissions: read-only     # read-only | workspace-write | full  (what it may do there; D8)
   timeout: 1800              # example value. Spike: optional, in seconds, wall-clock from spawn to settlement,
                              # including skill verification; time spent Pending does not count.
-                             # An idle limit (`idle:`) is v0.2.
+                             # An idle limit is the agent key `idle_timeout`; see decision 72.
   process: exit              # exit (kill when the task ends) | keep (stay alive for follow-ups, ttl)
   record: keep               # keep (host session + run record kept) | none (nothing written)
   retention: 30d
@@ -672,7 +672,7 @@ pi is the second parent host. The contract is `design/pi-extension.sigil`; the p
   never read, because it may leak in from the shell that started pi.
 - **Tools.** The `subagent` tool (brief, optional agent, `model` as the tier text, `async`, files, expected
   output) takes the name compound-engineering asks for, so subzero replaces pi-subagents for CE and warns when
-  pi-subagents is still loaded. `subzero_await` (waits until its tasks settle, with no cap; `wait_for: "any"` returns at the first result), `subzero_tasks` and
+  pi-subagents is still loaded. `subzero_await` (waits until its tasks settle with no timeout parameter, and returns a status snapshot after a fixed heartbeat interval, 600 seconds unless `await.heartbeat` says otherwise, without stopping any task; `wait_for: "any"` returns at the first result), `subzero_tasks` (running and queued tasks first, then a count of the settled ones; `status` is `running`, `settled` or `all`) and
   `subzero_cancel` mean what `await`, `tasks` and `cancel` mean on Claude; `/subzero` lists, attaches and
   cancels and discards. The `worktree` field chooses a worktree workspace; `isolation` and fork requests are refused with a clear error. `priority` orders a waiting task and `meta` carries the caller's own bookkeeping, which the extension echoes in a structured event on pi's event bus for each ended turn (see the configuration reference). Several `subagent` calls in one message
   start together, up to each endpoint's parallel limit.
@@ -684,9 +684,11 @@ pi is the second parent host. The contract is `design/pi-extension.sigil`; the p
 - **Background.** Background is the default. When a background task settles, its completion notice is sent as a
   steering message with a turn trigger, so it starts a turn when pi is idle and joins the running turn
   otherwise; it lists the tasks still running and says to wait for them. A task that was stopped does not wake
-  the model: the user sees a stop notice and the model gets one on its next turn for each stopped task. In a
+  the model: the user sees a stop notice and the model gets one on its next turn for each stopped task, except
+  for a cancel made through the `subzero_cancel` tool, which gives the model no notice (decision 73). In a
   print or json run (no UI) every call waits, because a child left in the background would die when pi exits.
-- **Cancel.** Aborting a turn (Escape) cancels every child of the session; while pi is idle `/subzero cancel`
+- **Cancel.** Aborting a turn (Escape) cancels every child of the session; the coordinator's own `subzero_cancel`
+  call cancels one task or all of them and gets no stop notice, since its result carries the outcome; while pi is idle `/subzero cancel`
   does it, because pi gives an extension no event for Escape then. The end of a pi session for any reason (new
   session, resume, fork, reload) runs a session cancel, shuts the session core down and shows how many tasks
   were cancelled; no notice crosses into the next session.

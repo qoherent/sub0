@@ -55,12 +55,12 @@ The test suite, typecheck and release build are run locally for this branch.
 |---|---|---|---|
 | Kernel | [kernel.sigil](../design/kernel.sigil) | `src/kernel/` | Child drivers registered by host, parent adapter names; the child port, attach command, session export, starter tools and prerequisites check of a host. |
 | TaskCore | [task-core.sigil](../design/task-core.sigil) | `src/core/` | Task, turn and result shapes, the launch spec, task ids, result shaping (whole, never cut). A task is a list of turns; each turn has its message, its run and its result. |
-| AgentConfig | [agent-config.sigil](../design/agent-config.sigil) | `src/config/` | `.agents/subzero.yaml`: `models.tiers`, `models.parallel` (limits keyed by full model id, a null value removing an inherited one), `general` and `fallback` agents, `routing`, load and unknown-agent errors, the `endpoints:` load error with its repair data, `init`'s starter entries. |
-| DelegationService | [delegation-service.sigil](../design/delegation-service.sigil) | `src/service/` | Project root, start-up sweep, agent lookup per delegation, live task registry, per-model parallel limit counted per turn (queued vs started), `continue` (held, steered or new turn), takeover of another process's task, status and result wording. |
+| AgentConfig | [agent-config.sigil](../design/agent-config.sigil) | `src/config/` | `.agents/subzero.yaml`: `models.tiers`, `models.parallel` (limits keyed by full model id, a null value removing an inherited one), `general` and `fallback` agents, `routing`, the `await` block (the pi await heartbeat interval), load and unknown-agent errors, the `endpoints:` load error with its repair data, `init`'s starter entries. |
+| DelegationService | [delegation-service.sigil](../design/delegation-service.sigil) | `src/service/` | Project root, start-up sweep, agent lookup per delegation, live task registry, per-model parallel limit counted per turn (queued vs started), `continue` (held, steered or new turn), takeover of another process's task, status and result wording, with a live line on the status of a running task. |
 | TaskStore | [task-store.sigil](../design/task-store.sigil) | `src/store/` | `.agents/subzero/` (owner-only, self-ignoring), `index.jsonl`, task records, one store file per turn, `abandoned` status. |
-| PiDriver | [pi-driver.sigil](../design/pi-driver.sigil) | `src/pi/` | `pi --mode rpc` with skill isolation (`--no-skills --skill`, `-ne`, `-nc`), skill verification, optional timeouts (restarted by each delivered steering message), typed failures, cancel, `steer`, session resume for a new turn, attach, HTML export, `pi --version` prerequisite check. |
-| ClaudeMcpServer | [claude-mcp-server.sigil](../design/claude-mcp-server.sigil) | `src/mcp/` | Six MCP tools (`delegate`, `tasks`, `await`, `continue`, `cancel`, `discard`), waits that end when a prompt marker or call marker shows the user typed, progress notifications, the 48,000-character reply budget, parent session id per session. It reports the `package.json` version, which the build stamps into the bundle. |
-| PiExtension | [pi-extension.sigil](../design/pi-extension.sigil) | `src/pi-parent/` | pi as a second parent host: `subagent`, `subzero_await`, `subzero_continue`, `subzero_tasks`, `subzero_cancel`, a message typed during a wait ends it, the notice after a reload or resume, `/subzero`, `/subzero init` with its run-scoped init tools, and a session core for each pi session. |
+| PiDriver | [pi-driver.sigil](../design/pi-driver.sigil) | `src/pi/` | `pi --mode rpc` with skill isolation (`--no-skills --skill`, `-ne`, `-nc`), skill verification, optional timeouts (restarted by each delivered steering message), optional idle, turn and token limits, a sweep of leftover processes, typed failures, cancel, `steer`, session resume for a new turn, attach, HTML export, `pi --version` prerequisite check. |
+| ClaudeMcpServer | [claude-mcp-server.sigil](../design/claude-mcp-server.sigil) | `src/mcp/` | Six MCP tools (`delegate`, `tasks`, `await`, `continue`, `cancel`, `discard`), waits that end when a prompt marker or call marker shows the user typed, progress notifications, the 48,000-character reply budget, the live line on a running task's status, parent session id per session. It reports the `package.json` version, which the build stamps into the bundle. |
+| PiExtension | [pi-extension.sigil](../design/pi-extension.sigil) | `src/pi-parent/` | pi as a second parent host: `subagent`, `subzero_await`, `subzero_continue`, `subzero_tasks` (running tasks first, a `status` filter), `subzero_cancel` (no stopped notice for the model), `subzero_discard` (one id or a list), a message typed during a wait ends it, a heartbeat snapshot after the `await.heartbeat` interval, the notice after a reload or resume, `/subzero`, `/subzero init` with its run-scoped init tools, and a session core for each pi session. |
 | ClaudePluginCommands | [claude-plugin-commands.sigil](../design/claude-plugin-commands.sigil) | `skills/cancel/` | The user-only `/subzero:cancel` plugin skill. |
 | ClaudeRoutingHooks | [claude-routing-hooks.sigil](../design/claude-routing-hooks.sigil) | `src/routing/` | SessionStart routing text; PreToolUse redirect on `Agent\|Task` with readiness marker, deny memory, pass-back, fork and `isolation` exemptions; the UserPromptSubmit prompt hook and the PreToolUse call markers keyed by tool-use id that end a waited call early. |
 | Cli | [cli.sigil](../design/cli.sigil) | `src/cli/` | `subzero init`, `config` (with `--limit <model>=<n>` and `--no-limit <model>`), `run`, `tasks`, `attach`, `show`. |
@@ -118,7 +118,8 @@ The distribution work added:
   `fallback`; the routing settings moved to the hooks; no `parent session model`, session agent definition or
   starter general agent.
 - `DelegationService`: the completion notice and the stop notice (one for each stopped task) and the session
-  cancel; the project root is resolved once for each service.
+  cancel; the project root is resolved once for each service. Since decision 73 a cancel through pi's `subzero_cancel`
+  tool is the exception and sends the model no stop notice.
 - `ClaudeMcpServer`: MCP tasks, the task mode in the readiness marker, `wait` defaulting by task mode, `cancel`
   with no task id, a cancel on session change.
 - `ClaudeRoutingHooks`: mode-neutral routing text and deny reason while no task mode is known; it owns the
@@ -263,8 +264,7 @@ narrowed on 2026-11-23.
 - The repo trust step for `.agents/subzero.yaml` (§4.2).
 - Permissions mapped to the host (`read-only`, `workspace-write`, `full`, D8)
   and `needs_input` results for questions and permissions (D9).
-- `record: none`, `process: keep`, `retention`, an idle timeout, and
-  `result.report_file`.
+- `record: none`, `process: keep`, `retention` and `result.report_file`.
 - Structured output (`output.schema`).
 - Proxy skills (§5.2), generated `host: native` subagents (D12), and
   `host: inline` agents.

@@ -119,6 +119,21 @@ describe('Cli', () => {
     expect(out[0]).toMatch(/^sz-[a-z2-7]{6} {2}helper {2}completed {2}\d{4}-/);
   });
 
+  it('covers AE7: the listing shows the live part of a running task, and none-yet before a report', async () => {
+    const root = makeProject();
+    const store = new TaskStore(root);
+    store.createTaskRecord({ taskId: 'sz-runnin', agent: { name: 'helper' } as never, brief: 'b', createdAt: new Date().toISOString() });
+    store.writeStartTime('sz-runnin', new Date().toISOString(), 1);
+    const { run, out } = cli(root);
+    expect(await run('tasks')).toBe(0);
+    expect(out.find((l) => l.startsWith('sz-runnin'))).toMatch(/running, started [^;]*; no live status reported yet/);
+    const now = new Date().toISOString();
+    store.writeLive('sz-runnin', 1, { piTurns: 5, lastEventAt: now, tokens: { unavailable: 'none' }, contextPercent: 30, updatedAt: now });
+    out.length = 0;
+    expect(await run('tasks')).toBe(0);
+    expect(out.find((l) => l.startsWith('sz-runnin'))).toMatch(/; no tool running, pi turn 5, last event \d+s ago, tokens unavailable, context 30%/);
+  });
+
   it('lists a task with no start time as queued, not launched, and one with a start time as running', async () => {
     const root = makeProject();
     const store = new TaskStore(root);
@@ -500,6 +515,27 @@ writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NA
       expect(await run('show', 'sz-settle')).toBe(1);
       expect(err.at(-1)).toMatch(/"pi".*supported hosts: \(none\)/);
     });
+  });
+});
+
+describe('Cli limit trips', () => {
+  it('prints the failure kind and the advice line of a task that a limit stopped', async () => {
+    const root = makeProject();
+    const { port, started } = manualPort();
+    const out: string[] = [];
+    const done = runCli(['run', '--agent', 'helper', 'go'], { out: (t) => out.push(t), err: () => {} }, {
+      env: { SUBZERO_PROJECT_DIR: root },
+      warn: () => {},
+      interactive: false,
+      kernel: kernelWithPort(port),
+    });
+    await until(() => started.length === 1);
+    started[0]!.emit({ kind: 'prompt_sent' });
+    started[0]!.settle({ status: 'failed', failureKind: 'max_turns', message: 'max_turns 3: pi turn 4 started; last active tool: edit', lastAssistantText: null });
+    await done;
+    const text = out.join('\n');
+    expect(text).toMatch(/^task: sz-[a-z2-7]{6} · helper · status: failed · failure: max_turns\nmessage: max_turns 3: pi turn 4 started/);
+    expect(text).toContain('note: the run was stopped by a limit of its agent; its session and worktree are kept');
   });
 });
 

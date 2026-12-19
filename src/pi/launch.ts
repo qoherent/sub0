@@ -14,6 +14,13 @@ export const CHILD_ENV: Readonly<Record<string, string>> = { PI_OFFLINE: '1', PI
  */
 export const IDENTITY_ENV = ['SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT'] as const;
 
+/**
+ * The tag of a child run of a task: its value is the task id, and every process the child starts inherits it, so
+ * the driver can find what the run left behind. It is not an identity variable: the driver reads it, a pi extension
+ * must not rely on it, and no attach command sets it, so a terminal attached to a task never looks like its run.
+ */
+export const RUN_TASK_ENV = 'SUBZERO_RUN_TASK';
+
 /** The three variables with their values; the type keeps this in step with `IDENTITY_ENV`. */
 function identityVariables(identity: ChildIdentity): Record<(typeof IDENTITY_ENV)[number], string> {
   return { SUBZERO_AGENT_NAME: identity.agentName, SUBZERO_TASK_ID: identity.taskId, SUBZERO_PROJECT_ROOT: identity.projectRoot };
@@ -37,6 +44,8 @@ export interface PiEnvironmentOptions {
   identity?: ChildIdentity;
   /** Add `CHILD_ENV`; true unless a process never had it. */
   childEnv?: boolean;
+  /** The task id for the run tag. Only the child run of a task passes it. */
+  runTask?: string;
 }
 
 /**
@@ -46,6 +55,8 @@ export interface PiEnvironmentOptions {
 export function piEnvironment(inherited: NodeJS.ProcessEnv, options: PiEnvironmentOptions = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...inherited };
   for (const name of IDENTITY_ENV) delete env[name];
+  delete env[RUN_TASK_ENV];
+  if (options.runTask !== undefined) env[RUN_TASK_ENV] = options.runTask;
   if (options.childEnv !== false) Object.assign(env, CHILD_ENV);
   if (options.identity !== undefined) Object.assign(env, identityVariables(options.identity));
   return env;
@@ -58,7 +69,7 @@ export function attachAssignments(identity: ChildIdentity): Record<string, strin
 
 /** The names of the variables a child run of a task sets, for its launch spec: names only, never values. */
 export function childEnvNames(): string[] {
-  return [...Object.keys(CHILD_ENV), ...IDENTITY_ENV];
+  return [...Object.keys(CHILD_ENV), ...IDENTITY_ENV, RUN_TASK_ENV];
 }
 
 export interface LaunchInputs {
@@ -89,7 +100,7 @@ function isFile(file: string): boolean {
   }
 }
 
-function realPathOf(file: string): string {
+export function realPathOf(file: string): string {
   try {
     return realpathSync(file);
   } catch {

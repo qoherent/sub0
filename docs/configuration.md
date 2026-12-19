@@ -72,7 +72,7 @@ agents:
       medium: { thinking: high }
 ```
 
-The top-level keys are `enabled`, `require_agent`, `skills`, `models`, `routing` and `agents`.
+The top-level keys are `enabled`, `require_agent`, `skills`, `models`, `routing`, `await` and `agents`.
 `models` holds `tiers` and `parallel`. A file that still holds an `endpoints`
 key fails to load; see [`endpoints:` is a load error](#endpoints-is-a-load-error).
 After merging with the global file, the configuration must contain
@@ -130,6 +130,9 @@ agents:
 | `description` | yes, except on `general` and `fallback` | What the agent is for. The parent sees it in the agent list ([What the parent sees](#what-the-parent-sees)), folded to one line and cut to 100 characters. On `general` and `fallback` a description is an error. |
 | `tools` | yes | The pi tools the child may use, at least one: `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`. Passed to pi's `--tools`. subzero does not check the names. |
 | `timeout` | no | Optional seconds from the child's start until it settles; omission means no execution timeout. Time spent waiting in the queue does not count. A child past it is stopped and the task fails with `timeout`. A turn added by [`continue`](../README.md#continue-a-task-and-steer-a-running-one) gets the full timeout, and each steering message delivered to a running child restarts it; nothing caps the total time of a task. |
+| `idle_timeout` | no | Optional seconds of silence: the run fails with `idle_timeout` when pi sends no event of any kind for that long. Omission means no idle limit. See [Containing a runaway child](#containing-a-runaway-child). |
+| `max_turns` | no | Optional positive whole number: the run fails with `max_turns` when a turn passes this many pi turns (model rounds). Omission means no limit. |
+| `max_tokens` | no | Optional positive whole number: the run fails with `max_tokens` when a turn passes this many tokens. Omission means no limit. |
 | `skills` | no | Names from the top-level `skills:` map. Default none. |
 | `extensions` | no | Names of the extensions this agent's children load, each defined under [`hosts.pi.named_extensions`](#hostspinamed_extensions-extensions-an-agent-opts-into) in your global file. Default none. A list of non-empty names without a repeat, each a name and never a path; any other shape is a load error that names the agent. |
 | `workspace` | no | Where the agent's children work: `shared` (the project root, the default) or `worktree` (a git worktree of their own, see [Worktrees](#worktrees-a-child-in-a-git-worktree-of-its-own)). Any other value is a load error that names the agent. A request can override it either way. |
@@ -141,6 +144,78 @@ Rules:
   or override them with `tiers:`.
 - Any key not in the table is an error.
 - An agent name is free text; `general` and `fallback` are the two special names.
+
+### Containing a runaway child
+
+`timeout` ends a child that runs too long, but nothing in it notices a child that
+has gone quiet or has spent too much. Three more keys on an agent do. All of them
+are off unless you set them: subzero writes none of them for you, `subzero init`
+suggests none, and an agent that omits them runs exactly as it did before.
+
+```yaml
+agents:
+  builder:
+    description: Builds a prototype
+    tools: [read, bash, edit, write]
+    timeout: 3600
+    idle_timeout: 1800
+    max_turns: 100
+    max_tokens: 20000000
+```
+
+- **`idle_timeout`.** Seconds with no pi event of any kind. Streamed tool output
+  and model tokens are events, so a `pytest` that prints a line every minute for
+  40 minutes survives an `idle_timeout` of 1800, and a `bash` call that prints
+  nothing for 30 minutes does not. The clock starts when the child starts, so time
+  spent queued never counts, and a steering message does not restart it. pi sends
+  nothing while a provider prefills a long context or while it compacts, and a
+  child that computes quietly (a long training step, `torch.compile`, a Python
+  script whose stdout is block-buffered because it is not a terminal) sends
+  nothing either. A short `idle_timeout` can trip in all of these. Leave it out
+  for an agent that trains models, or widen it and set `PYTHONUNBUFFERED=1`.
+- **`max_turns`.** A pi turn is one model round inside a run, not a subzero turn.
+  With `max_turns: 100` a child may run 100 pi turns and the 101st stops it before
+  it spends tokens.
+- **`max_tokens`.** The tokens of the turn, measured as the `usage: tokens` line
+  of a result measures them, so `max_tokens` counts cache reads. A child at 491K
+  context spends about 0.5M tokens a round, so `max_tokens: 20000000` is about 40
+  rounds. pi reports the figure after each finished message, so a run can pass the
+  limit by one model response before it stops. When pi gives no figure, or the
+  usage of a resumed turn cannot be measured, the limit does not trip and the task
+  records a warning that says so.
+
+The `max_turns` and `max_tokens` budgets are per turn: each new turn, a first
+prompt or a continuation, starts them at zero, and a delivered steering message does
+not reset them. Each of the three limits is independent of `timeout`; whichever
+stops the child first wins. A limit set above `timeout` is legal and simply never
+fires.
+
+A trip fails the task with its own failure kind, `idle_timeout`, `max_turns` or
+`max_tokens`, and a message that names the limit, the value seen and the last tool
+that was active. The child session and any worktree stay, so you can continue the
+task or start a new one from its branch (see decision 72).
+
+A task keeps the limits it was created with. A later edit of the agent file affects
+only tasks created after it.
+
+#### Processes a child leaves behind
+
+A child run starts with an internal variable, `SUBZERO_RUN_TASK`, set to its task
+id, which every process the child starts inherits, even one that was reparented
+away from pi (`nohup pytest ... &`). When a run ends by cancel, by one of these
+limits, by `timeout` or by a crash, subzero then sends `SIGTERM` to each process
+that still carries the variable, so a long job can flush a checkpoint and release
+its GPU, and `SIGKILL` to those that are still there after a short grace. The
+result lists each killed process with its PID, its command and its memory. When a
+run settles normally, subzero kills nothing and lists each process of the task that
+still runs, with the same details.
+
+Only your own processes are looked at. On macOS, `ps` does not show the environment
+of Apple-signed programs, so a leftover `/bin/sh` or `sleep` cannot be attributed
+to a task and is not touched; in a worktree task, an unreadable process whose
+parent is PID 1 and whose working directory is inside the worktree is matched and
+marked `(matched by working directory)`. A leftover Python, node or compiled test
+runner is found everywhere.
 
 ### What the parent sees
 
@@ -324,7 +399,10 @@ reported as retryable.
 
 **Discarding.** Merge what you want with plain git, then discard: the `discard`
 tool on Claude Code, `subzero_discard` and `/subzero discard <id> [--force]` on
-pi, and `subzero discard <task id> [--force]` on the command line. It removes the
+pi, and `subzero discard <task id> [--force]` on the command line. On pi,
+`subzero_discard` takes one task id or a list of them: every id is checked before
+any is discarded, each id gets its own outcome line, a refusal does not stop the
+others, and `force` applies to every id in the call. It removes the
 worktree and its branch, and refuses a task that is running (in this process or
 another), a branch whose commits the project root's `HEAD` does not reach, and a
 worktree with uncommitted changes, unless you pass `force`. It also checks the
@@ -500,6 +578,44 @@ plain "use a subagent" requests. Read
 [what a large tier changes](../README.md#what-configuring-a-large-tier-changes)
 before adding it.
 
+## await: how long a pi await waits
+
+```yaml
+await:
+  heartbeat: 600
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `heartbeat` | `600` | Seconds a pi `subzero_await` waits before it returns a status snapshot. A positive number, at most `2147483`. |
+
+`heartbeat` is the only key, and any other key is an error. The default is 600
+seconds, which is 10 minutes. When a pi `subzero_await` has waited that long and a
+task it names is still unfinished, it returns instead of waiting on. This holds
+for `wait_for: all` and for `wait_for: any`.
+
+- **What it returns.** Every result that is already there, whole and marked as
+  delivered, as after a typed message. For each task that is still running, its
+  status line with the live line (the active tool, the turn count, the age of the
+  last event, tokens and context). The text says the pause is routine, that no task
+  was stopped, and that the coordinator may call `subzero_await` again to keep
+  waiting, send a task a message with `subzero_continue`, or cancel it.
+- **It stops nothing.** The tasks keep running, and each still reports by completion
+  notice when it ends. A message you type during the wait wins over the heartbeat.
+- **The model cannot set it.** The interval is not a tool parameter, so the pi tool
+  call line shows no timeout and the model cannot send one. Only this key changes it.
+- **No off switch.** For a long wait set a wide interval. A long training or compute
+  job can run for hours without output, so a value such as `1800` or `3600` suits
+  it better than 600. The largest value is `2147483` seconds, about 25 days.
+- **Claude Code's `await` is not affected.** It keeps its own 30-second default and
+  600-second cap and ignores this block.
+
+The block goes in the project file, in the global file, or both, and merges by key
+like `routing`: a project value replaces the global one, and a project with no
+block inherits the global value. The setting is read again on each await, so an
+edit applies to the next one. A file that holds an `await` key fails to load in an
+older subzero, which reads it as an unknown key; see the changelog.
+
 ## The global file: one setup for every project
 
 `~/.agents/subzero.yaml` is the global file. It holds the models you want in
@@ -534,7 +650,8 @@ inherits the limit of `local/qwen3-coder-30b`.
   `SUBZERO_GLOBAL_CONFIG` (an empty value counts as unset). A missing file
   means there is no global layer.
 - **Allowed keys.** Only `models.tiers`, `models.parallel`,
-  `routing`, `hosts.pi.extensions` and `hosts.pi.named_extensions` (next sections). Any other key, such as `agents`,
+  `routing`, `hosts.pi.extensions` and `hosts.pi.named_extensions` (next sections), and
+  [`await`](#await-how-long-a-pi-await-waits). Any other key, such as `agents`,
   `skills` or `enabled`, is a load error that names the file and the key. Agents
   and skills stay in the project, so a file in your home folder cannot give
   every repository tool access or skill folders.
@@ -670,7 +787,11 @@ loads.
 | `SUBZERO_TASK_ID` | The task id, the same in every turn. |
 | `SUBZERO_PROJECT_ROOT` | The project root subzero resolved. |
 
-The names and meanings are a stable contract. Subzero never reads these
+A child run carries one more variable, `SUBZERO_RUN_TASK`, which subzero uses to
+find the processes a task left behind. It is internal: extensions must not rely on
+it, and `subzero attach` never sets it.
+
+The names and meanings of the three above are a stable contract. Subzero never reads these
 variables as input. The model listing, the model check and the other pi processes
 that subzero starts for no task carry none of them, and `subzero attach` and
 `/subzero attach` set them, with `PI_OFFLINE` and `PI_TELEMETRY`, because whoever
@@ -690,7 +811,7 @@ What the variables do not prove:
 
 ### How the two files merge
 
-- **By name.** Tiers merge by tier name, limits by model id and routing by key.
+- **By name.** Tiers merge by tier name, limits by model id, and routing and `await` by key.
   A project entry replaces the global entry of the same name whole: a project
   `medium` replaces the model and the thinking level together, so a model never
   keeps a thinking level chosen for another one. Entries the project does not
@@ -859,7 +980,7 @@ object:
 | `sessionId` | The pi session that started the task |
 | `taskId`, `turn`, `agent` | Which task and turn ended, and the agent name |
 | `status` | `completed`, `truncated`, `failed` or `cancelled` |
-| `failureKind`, `message` | Only when the turn failed: `timeout`, `crashed`, `error` or `skill_mismatch`, and the reason |
+| `failureKind`, `message` | Only when the turn failed: `timeout`, `crashed`, `error`, `skill_mismatch`, `idle_timeout`, `max_turns` or `max_tokens`, and the reason. A subscriber with an exhaustive switch on the kind must handle the last three |
 | `durationMs` | How long the child ran, when it ran |
 | `usage` | Tokens, cost and context use, as in the result. A measure subzero could not get is `{ unavailable: "<why>" }`, never zero and never absent. A turn cancelled before its child started has every measure unavailable |
 | `workspace` | For a worktree task: the branch, the commit, the start commit, the base ref when the task has a base, and whether anything changed |
@@ -954,7 +1075,10 @@ These appear in design.md but are not read by this preview. The global file
 | `agent file is missing` | There is no `.agents/subzero.yaml` under the project root and the global file has no `medium` tier. Run `/subzero:init` in Claude Code or `/subzero init` in pi. |
 | `agent file is malformed` | The YAML does not parse, or a top-level section has the wrong type. The message names the file and says where. |
 | `global file is malformed` | The same for `~/.agents/subzero.yaml`. It fails every project that is on. |
-| `the global file holds only` | The global file has a key other than `models.tiers`, `models.parallel`, `routing` and `hosts`. The message names the file and the key. |
+| `the global file holds only` | The global file has a key other than `models.tiers`, `models.parallel`, `routing`, `await` and `hosts`. The message names the file and the key. |
+| `await: must be a map` | The `await` key holds something other than a map. |
+| `await: unknown key "<key>"` | The `await` block holds a key other than `heartbeat`. |
+| `await: heartbeat must be a positive number of seconds, at most 2147483` | `heartbeat` is zero, negative, not finite, too large for a timer, or not a number. |
 | `subzero is switched off for this project` | The project file says `enabled: false`. Remove it to turn subzero on here. |
 | `the medium tier is required in models.tiers` | The file has no `medium` tier. Add one, or run `init`. |
 | `agent "<name>": description is required` | A named agent has no description. |
@@ -965,6 +1089,9 @@ These appear in design.md but are not read by this preview. The global file
 | `<agent>: <key> cannot be set on an agent` | `host`, `model` or `thinking` is on an agent. Move it to a tier. |
 | `<agent>: unknown key "<key>"` | A key this preview does not read. See [Not supported yet](#not-supported-yet). |
 | `<agent>: timeout must be a positive number of seconds` | A configured `timeout` must be positive; omit it for no execution timeout. |
+| `<agent>: idle_timeout must be a positive number of seconds` | `idle_timeout` is zero, negative, not finite, or not a number. Omit it for no idle limit. |
+| `<agent>: max_turns must be a positive whole number` | `max_turns` is zero, negative, fractional or not a number. |
+| `<agent>: max_tokens must be a positive whole number` | `max_tokens` is zero, negative, fractional, too large to be exact, or not a number. |
 | `<agent>: skill "<name>" is not in the skills map` | Add the skill to the top-level `skills:` map, or fix the name. |
 | `the agent file holds "endpoints:"` (or `the global file holds ...`) | The file still has the old `endpoints:` key, which `models.parallel` replaced. The message lists each old limit with the models it covered. Run guided init, which repairs it, or move each limit under `models.parallel` by hand. |
 | `model "<id>": no tier or tier override uses it, so it cannot have a parallel limit` | A `models.parallel` entry in the agent file names a model that no tier or tier override uses. Fix the id, or add the tier. |
@@ -976,3 +1103,6 @@ These appear in design.md but are not read by this preview. The global file
 | `tier "<name>" runs on the host "<host>"` | The tier's host has no child driver. Use `pi`. |
 | `failure: skill_mismatch` | A declared skill folder is missing, or pi loaded other skills than declared. |
 | `failure: timeout` | The child ran past the agent's `timeout`. Raise it or narrow the task. |
+| `failure: idle_timeout` | pi sent no event for the agent's `idle_timeout`. A hung tool, or a quiet step such as a long prefill. The session and worktree are kept; continue the task or widen the limit. |
+| `failure: max_turns` | A turn passed the agent's `max_turns`. The session and worktree are kept; continue the task or start a new one from its branch. |
+| `failure: max_tokens` | A turn passed the agent's `max_tokens`. The session and worktree are kept; the limit counts cache reads. |

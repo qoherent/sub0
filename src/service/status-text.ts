@@ -5,7 +5,7 @@
 // here, so that no front end imports another front end for it.
 import type { StarterResult } from '../config/agent-config.js';
 import { isTaskId } from '../core/ids.js';
-import { isUnavailable, type AttachInvocation, type DomainEvent, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
+import { isUnavailable, type AttachInvocation, type DomainEvent, type FailureKind, type LeftoverProcess, type LeftoverReport, type LiveStatus, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
 import type { CollectReply, ContinueReply, DelegateReply, DiscardReply, TaskListing } from './delegation-service.js';
 
 /** The running or queued status a collect reply ends in, or undefined when none of its turns is unsettled. */
@@ -86,10 +86,10 @@ function describeReply(reply: DelegateReply | CollectReply, view: { agent: strin
   }
   if (reply.kind === 'not_found') return `${id} · no such task`;
   const line = reply.kind === 'started' || reply.kind === 'running'
-    ? formatStatusLine({ state: 'running', startedAt: reply.startedAt }, now)
+    ? formatStatusLine({ state: 'running', startedAt: reply.startedAt, ...(reply.kind === 'running' && reply.live !== undefined ? { live: reply.live } : {}) }, now)
     : reply.kind === 'queued'
       ? formatStatusLine({ state: 'queued', model: reply.model, ...(reply.place !== undefined ? { place: reply.place } : {}) }, now)
-      : formatStatusLine(statusFacts({ ...(reply.startedAt !== undefined ? { startedAt: reply.startedAt } : {}), ...(reply.model !== undefined ? { model: reply.model } : {}) }), now);
+      : formatStatusLine(statusFacts({ ...(reply.startedAt !== undefined ? { startedAt: reply.startedAt } : {}), ...(reply.model !== undefined ? { model: reply.model } : {}), ...(reply.live !== undefined ? { live: reply.live } : {}) }), now);
   if (reply.kind === 'started' || reply.kind === 'queued') return `${lead} · ${line}; collect it with ${tools.collect} or cancel it with ${tools.cancel}`;
   if (reply.kind === 'other_process') return `${lead} · ${line}; it belongs to another process, so it cannot be collected or cancelled here`;
   return `${lead} · ${line}`;
@@ -197,13 +197,47 @@ function workspaceLines(workspace: WorkspaceFacts): string[] {
   return lines;
 }
 
+const LIMIT_ADVICE = 'the run was stopped by a limit of its agent; its session and worktree are kept, so continue the task or start a new one from its branch';
+
+/** The advice line of a failure kind, when it has one. A kind missing from the map is a type error. */
+const FAILURE_ADVICE: Record<FailureKind, string | undefined> = {
+  timeout: undefined,
+  crashed: undefined,
+  error: undefined,
+  skill_mismatch: undefined,
+  idle_timeout: LIMIT_ADVICE,
+  max_turns: LIMIT_ADVICE,
+  max_tokens: LIMIT_ADVICE,
+};
+
+/** Resident memory as a person reads it: `3.5 GB` or `210 MB`. */
+function formatMemory(kb: number): string {
+  const mb = kb / 1024;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
+}
+
+/** The leftover lines of a result: each killed process, each still running, and a line for what a capped list left out. */
+function leftoverLines(report: LeftoverReport): string[] {
+  const entry = (label: string, p: LeftoverProcess) =>
+    `${label}: pid ${p.pid} · ${p.command} · ${formatMemory(p.memoryKb)}${p.byWorkingDirectory === true ? ' (matched by working directory)' : ''}`;
+  return [
+    ...report.killed.map((p) => entry('killed leftover', p)),
+    ...(report.killedMore ? [`and ${report.killedMore} more`] : []),
+    ...report.running.map((p) => entry('still running (not killed)', p)),
+    ...(report.runningMore ? [`and ${report.runningMore} more`] : []),
+  ];
+}
+
 /** The task id comes first so it survives compaction of the parent's history. */
 export function formatResult(result: Result): string {
   const head = [`task: ${result.taskId}`, ...(result.turn !== undefined ? [`turn ${result.turn}`] : []), result.agent, `status: ${result.status}`];
   if (result.failureKind !== undefined) head.push(`failure: ${result.failureKind}`);
   const lines = [head.join(' · ')];
   if (result.message !== undefined) lines.push(`message: ${result.message}`);
+  const advice = result.failureKind !== undefined ? FAILURE_ADVICE[result.failureKind] : undefined;
+  if (advice !== undefined) lines.push(`note: ${advice}`);
   if (result.workspace !== undefined) lines.push(...workspaceLines(result.workspace));
+  if (result.leftovers !== undefined) lines.push(...leftoverLines(result.leftovers));
   if (result.heldNotDelivered !== undefined) {
     lines.push(`note: ${result.heldNotDelivered} follow-up message${result.heldNotDelivered === 1 ? '' : 's'} held for this turn did not reach the child`);
   }
@@ -218,11 +252,12 @@ export function formatResult(result: Result): string {
 /** What a reader knows of a task that has no result yet. */
 export type StatusFacts =
   | { state: 'queued'; model?: string; place?: number }
-  | { state: 'running'; startedAt: string };
+  /** `live`: undefined when the reader did not look, null when it looked and found none. */
+  | { state: 'running'; startedAt: string; live?: LiveStatus | null };
 
 /** A task with a start time is running; a task without one has not launched, whatever its stored status says. */
-export function statusFacts(task: { startedAt?: string; model?: string; queuePlace?: number }): StatusFacts {
-  if (task.startedAt !== undefined) return { state: 'running', startedAt: task.startedAt };
+export function statusFacts(task: { startedAt?: string; model?: string; queuePlace?: number; live?: LiveStatus | null }): StatusFacts {
+  if (task.startedAt !== undefined) return { state: 'running', startedAt: task.startedAt, ...(task.live !== undefined ? { live: task.live } : {}) };
   return {
     state: 'queued',
     ...(task.model !== undefined ? { model: task.model } : {}),
@@ -230,10 +265,33 @@ export function statusFacts(task: { startedAt?: string; model?: string; queuePla
   };
 }
 
+/** A last event this old or older gets a neutral note: a silent open tool is not a stuck child. */
+const QUIET_EVENT_MS = 300_000;
+
+/** An age in ms from an ISO time, or undefined when the time does not parse. */
+function ageOf(iso: string, now: number): string | undefined {
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? undefined : formatElapsed(now - time);
+}
+
+/** The live part of a running task's status line: its tool, turn count, last event, tokens and context, the one place its grammar lives. */
+export function formatLiveStatus(live: LiveStatus, now = Date.now()): string {
+  const tool = live.activeTool === undefined ? 'no tool running' : `${live.activeTool.tool} for ${ageOf(live.activeTool.startedAt, now) ?? 'unavailable'}`;
+  const lastEvent = Date.parse(live.lastEventAt);
+  const quiet = !Number.isNaN(lastEvent) && now - lastEvent >= QUIET_EVENT_MS;
+  const silence = live.activeTool === undefined ? ' (no recent events)' : ' (tool still running, no output)';
+  const note = quiet ? silence : '';
+  const age = ageOf(live.lastEventAt, now);
+  const context = isUnavailable(live.contextPercent) ? 'unavailable' : `${Math.round(live.contextPercent)}%`;
+  return `${tool}, pi turn ${live.piTurns}, last event ${age === undefined ? 'unavailable' : `${age} ago${note}`}, tokens ${show(live.tokens)}, context ${context}`;
+}
+
 /** The status line of a task with no result: queued with its place and no clock, or running with its start time. */
 export function formatStatusLine(facts: StatusFacts, now = Date.now()): string {
   if (facts.state === 'running') {
-    return `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
+    const line = `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
+    if (facts.live === undefined) return line;
+    return `${line}; ${facts.live === null ? 'no live status reported yet' : formatLiveStatus(facts.live, now)}`;
   }
   const model = facts.model ?? 'unknown';
   // No time waited: a number that grows while the task only waits for a slot reads as a stall.

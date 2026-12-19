@@ -14,6 +14,15 @@
 //  - the session file (<session-dir>/2026-11-03_<session-id>.jsonl) keeps prompts, steers and the
 //    usage of each prompt across launches of the same --session-id; get_session_stats is
 //    cumulative over it, as pi's is.
+//  - step { setStats: <stats> }: what get_session_stats answers for the running prompt from now on, in place of
+//    the usage the session file holds for it, so a test can raise the total while a turn runs. The override
+//    goes when the turn ends. Earlier prompts of the session still count as they were written.
+//  - step { failStats: true|false }: get_session_stats answers an error while it is true (and reset when the
+//    turn ends); scenario.failStatsFirst: N makes the first N answers fail, which is the baseline read of a resume.
+//  - step { stream: { everyMs, forMs, toolCallId?, toolName? } }: emits a tool_execution_update every
+//    everyMs for forMs, as a noisy tool does.
+//  - step { grandchild: 'reparented' }: a long-lived node started through a shell that exits at once, so it is
+//    reparented away from pi and inherits pi's environment. Its pid is logged as { grandchild, reparented }.
 //  - scenario.launches: a list of scenario overrides (turn, stats, lastText), one per prompt
 //    already in the session: the first prompt uses entry 0, a resumed second prompt entry 1.
 import { spawn } from 'node:child_process';
@@ -47,6 +56,7 @@ log({
     SUBZERO_AGENT_NAME: process.env.SUBZERO_AGENT_NAME,
     SUBZERO_TASK_ID: process.env.SUBZERO_TASK_ID,
     SUBZERO_PROJECT_ROOT: process.env.SUBZERO_PROJECT_ROOT,
+    SUBZERO_RUN_TASK: process.env.SUBZERO_RUN_TASK,
   },
   pid: process.pid,
   cwd: process.cwd(),
@@ -129,8 +139,12 @@ const defaultStats = {
 let promptsBefore = readSession().filter((e) => e.kind === 'prompt').length;
 const launchScenario = () => ({ ...scenario, ...(scenario.launches?.[promptsBefore] ?? {}) });
 // Cumulative over the session, like pi's: tokens and cost add up, context use is the latest.
+let liveStats = null;
+let failStatsNow = false;
+let failStatsLeft = scenario.failStatsFirst ?? 0;
 const cumulativeStats = () => {
   const turns = readSession().filter((e) => e.kind === 'prompt').map((e) => e.usage);
+  if (liveStats !== null && turns.length > 0) turns[turns.length - 1] = liveStats;
   const sum = (pick) => turns.reduce((total, u) => total + (pick(u) ?? 0), 0);
   return {
     tokens: {
@@ -175,6 +189,15 @@ const waitForSteer = async () => {
 };
 
 async function runTurn(steps) {
+  try {
+    await runSteps(steps);
+  } finally {
+    liveStats = null;
+    failStatsNow = false;
+  }
+}
+
+async function runSteps(steps) {
   for (const step of steps) {
     if (aborted) break;
     if (step.awaitSteer) {
@@ -194,11 +217,31 @@ async function runTurn(steps) {
       if (step.emit.type === 'message_end' && step.emit.message?.role === 'assistant') lastStopReason = step.emit.message.stopReason;
       send(step.emit);
     } else if (step.raw !== undefined) await sendRaw(step.raw, step.splitAt);
-    else if (step.sleep) await sleep(step.sleep);
+    else if (step.setStats) liveStats = step.setStats;
+    else if (step.failStats !== undefined) failStatsNow = step.failStats;
+    else if (step.stream) {
+      const { everyMs, forMs, toolCallId = 'stream-1', toolName = 'bash' } = step.stream;
+      const until = Date.now() + forMs;
+      while (!aborted && Date.now() < until) {
+        send({ type: 'tool_execution_update', toolCallId, toolName, partialResult: { content: [{ type: 'text', text: '.' }] } });
+        await sleep(everyMs);
+      }
+    } else if (step.sleep) await sleep(step.sleep);
     else if (step.hang) await new Promise(() => {});
     else if (step.exit !== undefined) {
       if (step.stderr) process.stderr.write(step.stderr);
       process.exit(step.exit);
+    } else if (step.grandchild === 'reparented') {
+      // The shell starts node in the background and exits, so node's parent becomes init.
+      const shell = spawn('sh', ['-c', '"$0" -e "setInterval(() => {}, 1000)" </dev/null >/dev/null 2>&1 & echo $!', process.execPath], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        // Its own process group, as the shells of pi's bash tool have, so ending pi's group does not reach it.
+        detached: true,
+      });
+      let out = '';
+      shell.stdout.on('data', (chunk) => (out += chunk));
+      await new Promise((resolve) => shell.once('close', resolve));
+      log({ grandchild: Number(out.trim()), reparented: true });
     } else if (step.grandchild) {
       // 'detached' mimics pi's bash tool, whose shells get their own process group.
       const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: step.grandchild === 'detached' });
@@ -241,6 +284,11 @@ async function handle(cmd) {
     case 'get_last_assistant_text':
       return reply({ text: currentLaunch.lastText ?? lastEcho ?? (lastStopReason === null ? null : 'Done: wrote the answer.') });
     case 'get_session_stats':
+      if (failStatsLeft > 0) {
+        failStatsLeft -= 1;
+        return reply(undefined, false, 'no stats');
+      }
+      if (failStatsNow) return reply(undefined, false, 'no stats');
       return reply(cumulativeStats());
     case 'get_available_models':
       if (scenario.hangModels) return;

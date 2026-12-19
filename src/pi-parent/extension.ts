@@ -2,17 +2,18 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
-import { configuredTierNames, describedAgents, requiresAgent } from '../config/agent-config.js';
+import { AWAIT_HEARTBEAT_DEFAULT, configuredTierNames, describedAgents, getAwaitSettings, requiresAgent } from '../config/agent-config.js';
 import { AGENT_PARAM_DESCRIPTION, agentListText, DEFAULT_AGENT_SENTENCE } from '../config/agent-list.js';
 import { TIER_WORDS } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { Result } from '../core/types.js';
 import type { Kernel } from '../kernel/kernel.js';
-import type { CollectReply, DelegationService, TaskListing } from '../service/delegation-service.js';
+import type { CollectReply, DelegationService, DiscardReply } from '../service/delegation-service.js';
 import { parsePriority } from '../service/priority.js';
-import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, listingStatus, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
+import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
+import { formatDiscardBatch, formatInterval, formatTaskListing, heartbeatHeadline, parseStatusFilter, STATUS_VALUES, stillRunningClause } from './replies.js';
 import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
 import { clashWarning, SessionWidget } from './ui.js';
@@ -22,10 +23,10 @@ const TYPED_NOTE = 'note: you sent a message, so this call stopped waiting; the 
 const result = (text: string, isError = false) => ({ content: [{ type: 'text' as const, text }], details: {}, ...(isError ? { isError: true } : {}) });
 const describe = (reply: Parameters<typeof describeTaskReply>[0]) =>
   withNotice(describeTaskReply(reply, undefined, names), 'notice' in reply ? reply.notice : undefined);
-const formatSessionListing = (tasks: TaskListing[]) =>
-  tasks.length ? tasks.map((task) => `${task.taskId} · ${task.agent} · ${listingStatus(task)}`).join('\n') : 'no tasks';
+const TASKS_DESCRIPTION = 'List this session\'s running and queued tasks with what each is doing now, and count the settled ones; or give task to inspect one task. Give status to choose the list: running (running and queued), settled, or all (newest first).';
+const STATUS_DESCRIPTION = 'running: running and queued tasks. settled: tasks that have ended. all: every task, newest first. Omit it for running and queued tasks and a count of the settled ones. Not with task.';
 const AWAIT_DESCRIPTION =
-  'Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends, so do not await them again. A message the user types ends either wait and the children keep running.';
+  `Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends; call this tool again if you need their results before finishing the turn. A message the user types ends either wait and the children keep running. The wait also returns after a fixed interval, ${formatInterval(AWAIT_HEARTBEAT_DEFAULT)} unless configured, with the results that are ready and a status line for each task still running; that is routine, no task is stopped, and you may call this tool again to keep waiting.`;
 const WAIT_FOR_DESCRIPTION = 'all (the default): wait until every named task has a result. any: return as soon as one named task has a result that was not collected before.';
 const IDLE_ANY_NOTE = 'note: no named task can produce a new result (each one was collected, belongs to another process or was abandoned), so this call did not wait';
 const hasResult = (reply: CollectReply) => reply.kind === 'result' || reply.kind === 'results';
@@ -35,7 +36,7 @@ function anyHeadline(replies: CollectReply[]): string {
   const running = replies.filter((reply) => !hasResult(reply) && pendingOf(reply) !== undefined).length;
   const rest = replies.length - have - running;
   return `any: ${have} of ${replies.length} named tasks have a result`
-    + (running > 0 ? `; ${running} still running and will report by completion notice, so do not await them again` : '')
+    + (running > 0 ? `; ${stillRunningClause(running)}` : '')
     + (rest > 0 ? `; ${rest} cannot be waited on here (see their status lines)` : '');
 }
 const DISCARD_USAGE = 'Usage: /subzero discard <id> [--force]';
@@ -109,6 +110,11 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       if (!activeSession.closed) sendCompletion(pi, notice);
     }).catch(() => {});
   };
+  /** The seconds a subzero_await waits before it returns a snapshot, read for each call; 600 when the agent file does not load. */
+  const heartbeatSeconds = (): number => {
+    try { return getAwaitSettings(projectRoot).heartbeat; }
+    catch { return AWAIT_HEARTBEAT_DEFAULT; }
+  };
   const getService = () => {
     if (!service) throw new Error('subzero session has not started');
     return service;
@@ -129,14 +135,14 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     try { return result(await fn()); }
     catch (err) { return result((err as Error).message, true); }
   };
-  const stopSession = (svc: DelegationService, ctx: ExtensionContext): Promise<Awaited<ReturnType<DelegationService['cancelSession']>>> => {
+  const stopSession = (svc: DelegationService, ctx: ExtensionContext, quiet = false): Promise<Awaited<ReturnType<DelegationService['cancelSession']>>> => {
     if (stopping) return stopping;
     const activeSession = session;
     stopping = (async () => {
       const cancelled = await svc.cancelSession(sessionId);
       if (cancelled.count && !activeSession.closed) {
-        // The parent model gets one stop notice for each stopped task on its next turn.
-        for (const taskId of cancelled.taskIds) sendStopped(pi, await svc.notice(taskId, 'cancelled', sessionId, names.collect));
+        // The parent model gets one stop notice for each stopped task on its next turn, unless its own cancel call made the stop.
+        if (!quiet) for (const taskId of cancelled.taskIds) sendStopped(pi, await svc.notice(taskId, 'cancelled', sessionId, names.collect));
         if (ctx.hasUI) ctx.ui.notify(`${cancelled.count} subzero tasks cancelled${cancelWarnings(cancelled.warnings)}`);
       }
       return cancelled;
@@ -304,19 +310,28 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         if (signal?.aborted) abort();
         else signal?.addEventListener('abort', abort, { once: true });
         const typing = startWait();
+        // The heartbeat ends the wait through the same signal path as a typed message, and cancels nothing.
+        const beat = new AbortController();
+        const seconds = heartbeatSeconds();
+        const timer = setTimeout(() => beat.abort(), seconds * 1000);
         let returned!: () => void;
         const call = new Promise<void>((resolve) => (returned = resolve));
         for (const id of ids) awaiting.set(id, (awaiting.get(id) ?? new Set()).add(call));
         try {
           let replies: CollectReply[];
           let idle = false;
-          if (any) ({ replies, idle } = await svc.waitAny(ids, { until: typing.until }));
-          else replies = await Promise.all(ids.map((id) => svc.waitFor(id, undefined, { until: typing.until })));
+          const until = AbortSignal.any([typing.until, beat.signal]);
+          if (any) ({ replies, idle } = await svc.waitAny(ids, { until }));
+          else replies = await Promise.all(ids.map((id) => svc.waitFor(id, undefined, { until })));
+          const unfinished = replies.filter((reply) => pendingOf(reply) !== undefined).length;
+          // A heartbeat: the timer fired, no message was typed and a named task is unfinished. An any wait that has a result is not one.
+          const heartbeat = beat.signal.aborted && !typing.ended() && unfinished > 0 && !(any && (idle || replies.some(hasResult)));
           let text = replies.map(describe).join('\n\n');
-          if (any) text = `${idle ? IDLE_ANY_NOTE : anyHeadline(replies)}\n\n${text}`;
+          if (heartbeat) text = `${heartbeatHeadline({ seconds, results: replies.filter(hasResult).length, running: unfinished })}\n\n${text}`;
+          else if (any) text = `${idle ? IDLE_ANY_NOTE : anyHeadline(replies)}\n\n${text}`;
           if (typing.ended()) text += `\n\n${TYPED_NOTE}`;
-          // A task that is still running reports by completion notice: after a typed message, and after an any wait that returned early.
-          if (typing.ended() || (any && !idle)) {
+          // A task that is still running reports by completion notice: after a typed message, a heartbeat, and an any wait that returned early.
+          if (typing.ended() || heartbeat || (any && !idle)) {
             for (const reply of replies) {
               const pending = pendingOf(reply);
               if (pending !== undefined) {
@@ -327,6 +342,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
           }
           return text;
         } finally {
+          clearTimeout(timer);
           signal?.removeEventListener('abort', abort);
           typing.done();
           for (const id of ids) {
@@ -382,17 +398,23 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
     },
   });
   pi.registerTool({
-    name: 'subzero_tasks', label: 'Subzero tasks', description: 'List session tasks or inspect a task.',
-    parameters: Type.Object({ task: Type.Optional(Type.String()) }),
+    name: 'subzero_tasks', label: 'Subzero tasks', description: TASKS_DESCRIPTION,
+    parameters: Type.Object({
+      task: Type.Optional(Type.String()),
+      status: Type.Optional(Type.String({ enum: [...STATUS_VALUES], description: STATUS_DESCRIPTION })),
+    }),
     async execute(_id, args) {
       return respond(async () => {
+        // Both checks come before anything is read.
+        if (args.task && args.status !== undefined) throw new Error('give a task id or a status, not both');
+        const parsed = parseStatusFilter(args.status);
+        if ('error' in parsed) throw new Error(parsed.error);
         if (args.task) {
           const svc = getService();
           await checkTaskIds(svc, 'task', [args.task], true);
           return describe(await svc.collect(args.task));
         }
-        const tasks = await getService().list(sessionId);
-        return formatSessionListing(tasks);
+        return formatTaskListing(await getService().list(sessionId), parsed.filter);
       });
     },
   });
@@ -406,30 +428,41 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       return respond(async () => {
         const svc = getService();
         if (args.task === undefined) {
-          const cancelled = await stopSession(svc, ctx);
+          // The coordinator asked for this stop, and its result reaches it in this tool result: no stopped notice.
+          const cancelled = await stopSession(svc, ctx, true);
           return `${cancelled.count} tasks cancelled${cancelWarnings(cancelled.warnings)}`;
         }
         if (typeof args.task !== 'string' || !isTaskId(args.task)) throw new Error(invalidTaskIdText('task'));
-        const wasLive = (await svc.listLiveSession(sessionId)).some((task) => task.taskId === args.task);
-        const reply = await svc.cancel(args.task);
-        if (wasLive && reply.kind === 'result' && reply.result.status === 'cancelled' && !session.closed) {
-          sendStopped(pi, await svc.notice(args.task, 'cancelled', sessionId, names.collect));
-        }
-        return describe(reply);
+        return describe(await svc.cancel(args.task));
       });
     },
   });
   pi.registerTool({
     name: 'subzero_discard', label: 'Discard a subzero worktree',
-    description: 'Remove the worktree and branch of a finished worktree task of this session. It refuses a running task, a branch whose commits the HEAD of the project root does not reach (a squash or rebase merge is not seen as merged) and a worktree with uncommitted changes, unless force is true. Force loses those commits and changes for good.',
-    parameters: Type.Object({ task: Type.String(), force: Type.Optional(Type.Boolean()) }),
+    description: 'Remove the worktree and branch of a finished worktree task of this session. Give one task id, or a list of ids to clean up several in one call: each id is checked and reported on its own line, and a refusal of one does not stop the others. It refuses a running task, a branch whose commits the HEAD of the project root does not reach (a squash or rebase merge is not seen as merged) and a worktree with uncommitted changes, unless force is true; force applies to every id of the call. Force loses those commits and changes for good.',
+    parameters: Type.Object({ task: Type.Union([Type.String(), Type.Array(Type.String())]), force: Type.Optional(Type.Boolean()) }),
     async execute(_id, args) {
       return respond(async () => {
         const svc = getService();
-        await checkTaskIds(svc, 'task', [args.task], true);
-        const reply = await svc.discard({ taskId: args.task, ...(args.force === true ? { force: true } : {}), parentSessionId: sessionId });
-        if (reply.kind === 'refused') throw new Error(describeDiscardReply(reply));
-        return describeDiscardReply(reply);
+        const list = Array.isArray(args.task);
+        const asked = (list ? args.task : [args.task]) as string[];
+        if (asked.length === 0) throw new Error('discard needs at least one task id');
+        await checkTaskIds(svc, 'task', asked, !list);
+        const discard = (taskId: string) => svc.discard({ taskId, ...(args.force === true ? { force: true } : {}), parentSessionId: sessionId });
+        if (!list) {
+          const reply = await discard(asked[0]!);
+          if (reply.kind === 'refused') throw new Error(describeDiscardReply(reply));
+          return describeDiscardReply(reply);
+        }
+        // One after another: every discard takes git locks in the project root. A refusal or a failure is a line, not the end.
+        const replies: DiscardReply[] = [];
+        for (const taskId of uniqueIds(asked)) {
+          try { replies.push(await discard(taskId)); }
+          catch (err) { replies.push({ kind: 'refused', taskId, reason: (err as Error).message }); }
+        }
+        const text = formatDiscardBatch(replies);
+        if (replies.every((reply) => reply.kind === 'refused')) throw new Error(text);
+        return text;
       });
     },
   });
@@ -492,7 +525,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       }
       if (action) { ctx.ui.notify(USAGE); return; }
       const tasks = await getService().list(sessionId);
-      const listing = formatSessionListing(tasks);
+      const listing = formatTaskListing(tasks, 'all');
       ctx.ui.notify(warning ? `${listing}\n${warning}` : listing);
     },
   });

@@ -52,8 +52,22 @@ component TaskCore {
     child driver reports that it sent its prompt.
 
     A failed child run carries one *failure kind*, whose value is timeout, crashed,
-    error
-    or skill_mismatch. A cancelled child run carries no failure kind.
+    error, skill_mismatch, idle_timeout, max_turns or max_tokens. The last
+    three say that a limit of the agent definition stopped the child run, which
+    keeps its child session and any worktree. A cancelled child run carries no
+    failure kind.
+
+    A *live report* is the latest state of a running turn, its live status,
+    that a child driver gives: the count of model rounds, the active tool
+    with the time it started, the time of the last event, and the tokens and
+    context use so far, each figure unavailable when the child driver cannot
+    report it.
+
+    A *leftover report* is the processes that a child run left behind when
+    it ended: those that its
+    child driver killed and those still running, each with its id, a cut
+    command line and its memory use, capped to a few entries and a count of
+    the rest. A result holds the leftover report when there is one.
 
     A result has a status of completed, truncated, failed or cancelled. It
     holds
@@ -114,7 +128,8 @@ component TaskCore {
 
     A *domain event* is one step of a child run, such as run started, skills
     verified, prompt sent, tool activity, agent message, follow-up message,
-    turn settled and run exited. The brief event carries the whole brief, and
+    live status, turn settled and run exited. The brief event carries the
+    whole brief, and
     the follow-up message event carries the whole text of the follow-up message it
     records and the delivery outcome that message got, so that the event log never
     shows an undelivered message as received. Tool
@@ -122,7 +137,8 @@ component TaskCore {
     event
     carries the launch spec of the child run. Each domain event is written to
     the
-    event log of its task.
+    event log of its task, except the live status event, which goes to the
+    turn file of the running turn and never grows the event log.
 
     A *child session* is the record of the child's own conversation that its
     child driver keeps for a task, in the sessions folder that TaskStore
@@ -341,6 +357,10 @@ component TaskCore {
     once
     it is released, and its start time is later than its enqueue time.
 
+    A child run that its child driver stops on a limit builds a failed result
+    with the failure kind of that limit and its message, and the result of a
+    worktree task still holds the workspace facts.
+
     A follow-up message for a task whose child run is Pending returns queued,
     and once its child driver reports the prompt sent event it is delivered by
     turn steering. A follow-up message for a live child run returns steered,
@@ -418,7 +438,10 @@ component TaskCore {
 
     Offer each domain event of a live child run to the caller as it happens,
     and
-    offer a failure kind in the result of a failed child run.
+    offer a failure kind, one of the seven values, in the result of a failed
+    child run, the live report of a running turn, which goes to the turn file
+    and not the event log, and the leftover report in the result when the
+    child driver reports one.
 
     Define the child port that a *child driver* implements: start a child run
     for a

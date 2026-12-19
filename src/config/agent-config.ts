@@ -64,6 +64,12 @@ export interface AgentEntry {
   workspace?: Workspace;
   /** Seconds from spawn to settlement; time spent Pending does not count. */
   timeout?: number;
+  /** Seconds the child may send no pi event of any kind. Absent: no idle limit. */
+  idleTimeout?: number;
+  /** Most pi turns (model rounds) one subzero turn may run. Absent: no limit. */
+  maxTurns?: number;
+  /** Most tokens one subzero turn may use, as the usage line measures them. Absent: no limit. */
+  maxTokens?: number;
   /** The entry's own tier, when it names one. */
   tier?: string;
   /** Per-tier overrides of host, model and thinking, for this agent only. */
@@ -105,6 +111,12 @@ export interface AgentDefinition {
   workspace?: Workspace;
   /** Seconds from spawn to settlement; time spent Pending does not count. */
   timeout?: number;
+  /** Seconds the child may send no pi event of any kind. Absent: no idle limit. */
+  idleTimeout?: number;
+  /** Most pi turns (model rounds) one subzero turn may run. Absent: no limit. */
+  maxTurns?: number;
+  /** Most tokens one subzero turn may use, as the usage line measures them. Absent: no limit. */
+  maxTokens?: number;
   /** Most child runs one process runs at once on this model, or null for no limit. */
   parallel: number | null;
 }
@@ -116,11 +128,22 @@ export interface RoutingSettings {
   genericAgents?: string[];
 }
 
+/** Seconds a pi `subzero_await` waits before it returns a status snapshot, when no file sets it. */
+export const AWAIT_HEARTBEAT_DEFAULT = 600;
+/** The largest heartbeat, in seconds, whose milliseconds still fit a timer. */
+const AWAIT_HEARTBEAT_MAX = 2147483;
+
+export interface AwaitSettings {
+  /** Seconds a pi await waits before it returns a snapshot of the tasks still running. */
+  heartbeat: number;
+}
+
 export interface AgentCatalog {
   agentFile: string;
   entries: Map<string, AgentEntry>;
   tiers: Map<string, ModelTier>;
   routing: RoutingSettings;
+  awaitSettings: AwaitSettings;
   /** The project file sets `require_agent: true`: a delegation must name an agent the project file defines. */
   requireAgent: boolean;
   /** The most child runs one process runs at once, by full model id. */
@@ -274,14 +297,18 @@ export function modelEndpoint(model: string): string {
 }
 
 const TIER_KEYS = ['host', 'model', 'thinking'] as const;
-const AGENT_KEYS = ['description', 'skills', 'tools', 'extensions', 'workspace', 'timeout', 'tier', 'tiers'];
+const AGENT_KEYS = ['description', 'skills', 'tools', 'extensions', 'workspace', 'timeout', 'idle_timeout', 'max_turns', 'max_tokens', 'tier', 'tiers'];
 const ROUTING_KEYS = ['hook', 'generic_agents'];
+const AWAIT_KEYS = ['heartbeat'];
 
 const agentSchema = z.object({
   description: z.string().min(1, 'needs a description').optional(),
   skills: z.array(z.string().min(1)).default([]),
   tools: z.array(z.string().min(1)).min(1, 'needs at least one tool'),
   timeout: z.number().positive().optional(),
+  idle_timeout: z.number().positive().finite().optional(),
+  max_turns: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  max_tokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   tier: z.string().min(1).optional(),
 });
 
@@ -453,14 +480,15 @@ interface Layer {
   /** The file holds the `endpoints:` key with no entry in it. */
   emptyEndpoints: boolean;
   routing: Partial<RoutingSettings>;
+  awaitSettings: Partial<AwaitSettings>;
   skillFolders: Map<string, string>;
   agents: Record<string, unknown>;
   /** The global file's child host options, resolved; always empty in a project layer. */
   childHostOptions: Record<string, ChildHostOptions>;
 }
 
-const GLOBAL_LAYER_KEYS = ['models', 'endpoints', 'routing', 'hosts'];
-const GLOBAL_KEYS_TEXT = 'models.tiers, models.parallel, routing and hosts';
+const GLOBAL_LAYER_KEYS = ['models', 'endpoints', 'routing', 'await', 'hosts'];
+const GLOBAL_KEYS_TEXT = 'models.tiers, models.parallel, routing, await and hosts';
 
 /** Run a step on one file's content; a load error that does not name the file gets it. */
 function inFile<T>(file: string, step: () => T): T {
@@ -497,6 +525,7 @@ function build(readGlobal: () => string | null, projectText: string | null, opti
     }
   }
   const routing = { ...global?.routing, ...project?.routing };
+  const awaitSettings = { ...global?.awaitSettings, ...project?.awaitSettings };
 
   const entries = new Map<string, AgentEntry>();
   inFile(agentFile, () => {
@@ -542,6 +571,7 @@ function build(readGlobal: () => string | null, projectText: string | null, opti
     entries,
     tiers,
     routing: { hook: routing.hook ?? true, ...(routing.genericAgents !== undefined ? { genericAgents: routing.genericAgents } : {}) },
+    awaitSettings: { heartbeat: awaitSettings.heartbeat ?? AWAIT_HEARTBEAT_DEFAULT },
     requireAgent: project?.requireAgent === true,
     limits,
     legacyEndpoints,
@@ -699,6 +729,7 @@ function parseLayer(text: string, file: string, kind: 'global' | 'project', opti
     legacyEndpoints,
     emptyEndpoints,
     routing: validateRouting(doc.routing),
+    awaitSettings: validateAwait(doc.await),
     skillFolders,
     agents: agentsMap,
     childHostOptions: global ? validateChildHostOptions(doc, file) : {},
@@ -779,6 +810,15 @@ function validateAgent(
   if (raw.timeout !== undefined && (typeof raw.timeout !== 'number' || !(raw.timeout > 0))) {
     throw new LoadError(`${label}: timeout must be a positive number of seconds`);
   }
+  if (raw.idle_timeout !== undefined && (typeof raw.idle_timeout !== 'number' || !Number.isFinite(raw.idle_timeout) || !(raw.idle_timeout > 0))) {
+    throw new LoadError(`${label}: idle_timeout must be a positive number of seconds`);
+  }
+  for (const key of ['max_turns', 'max_tokens'] as const) {
+    const value = raw[key];
+    if (value !== undefined && (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)) {
+      throw new LoadError(`${label}: ${key} must be a positive whole number`);
+    }
+  }
 
   const extensions = validateExtensionNames(label, raw.extensions);
   const workspace = validateWorkspace(label, raw.workspace);
@@ -829,6 +869,9 @@ function validateAgent(
     extensions,
     ...(workspace !== undefined ? { workspace } : {}),
     ...(def.timeout !== undefined ? { timeout: def.timeout } : {}),
+    ...(def.idle_timeout !== undefined ? { idleTimeout: def.idle_timeout } : {}),
+    ...(def.max_turns !== undefined ? { maxTurns: def.max_turns } : {}),
+    ...(def.max_tokens !== undefined ? { maxTokens: def.max_tokens } : {}),
     ...(def.tier !== undefined ? { tier: def.tier } : {}),
     overrides,
   };
@@ -867,6 +910,20 @@ function validateRouting(raw: unknown): Partial<RoutingSettings> {
   return { ...(raw.hook !== undefined ? { hook: raw.hook } : {}), ...(list !== undefined ? { genericAgents: list as string[] } : {}) };
 }
 
+function validateAwait(raw: unknown): Partial<AwaitSettings> {
+  if (raw === undefined || raw === null) return {};
+  if (!isRecord(raw)) throw new LoadError('await: must be a map');
+  for (const key of Object.keys(raw)) {
+    if (!AWAIT_KEYS.includes(key)) throw new LoadError(`await: unknown key "${key}"`);
+  }
+  const beat = raw.heartbeat;
+  if (beat === undefined) return {};
+  if (typeof beat !== 'number' || !Number.isFinite(beat) || beat <= 0 || beat > AWAIT_HEARTBEAT_MAX) {
+    throw new LoadError(`await: heartbeat must be a positive number of seconds, at most ${AWAIT_HEARTBEAT_MAX}`);
+  }
+  return { heartbeat: beat };
+}
+
 /** The identity name of a definition: its entry name, or its name for a task record written before the entry name was kept. */
 export function entryNameOf(agent: Pick<AgentDefinition, 'name' | 'entryName'>): string {
   return agent.entryName ?? agent.name;
@@ -900,6 +957,9 @@ export function resolveAgent(catalog: AgentCatalog, name: string | undefined, op
     extensions: entry.extensions,
     ...(entry.workspace !== undefined ? { workspace: entry.workspace } : {}),
     ...(entry.timeout !== undefined ? { timeout: entry.timeout } : {}),
+    ...(entry.idleTimeout !== undefined ? { idleTimeout: entry.idleTimeout } : {}),
+    ...(entry.maxTurns !== undefined ? { maxTurns: entry.maxTurns } : {}),
+    ...(entry.maxTokens !== undefined ? { maxTokens: entry.maxTokens } : {}),
     parallel: catalog.limits.get(resolved.model) ?? null,
   };
 }
@@ -958,6 +1018,11 @@ export function routableTiers(projectRoot: string, supportedHosts?: string[]): R
 /** The hook switch and generic agent list as the agent file gives them. */
 export function getRouting(projectRoot: string): RoutingSettings {
   return lookup(projectRoot).routing;
+}
+
+/** How long a pi await waits before it returns a snapshot, as the files give it. Throws as the other lookups do. */
+export function getAwaitSettings(projectRoot: string): AwaitSettings {
+  return lookup(projectRoot).awaitSettings;
 }
 
 /** Whether the project file sets `require_agent: true`. Throws as the other lookups do. */

@@ -24,6 +24,8 @@ import {
   type ChildHostOptions,
   type HostModel,
   type LaunchSpec,
+  type LeftoverReport,
+  type LimitFailureKind,
   type Measure,
   type ModelCheckFailure,
   type ModelCheckRequest,
@@ -34,7 +36,9 @@ import {
   type StarterTools,
   type Unavailable,
 } from '../core/types.js';
-import { attachAssignments, attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf, type PiExtensions } from './launch.js';
+import { attachAssignments, attachCommand, childEnvNames, childRpcArgs, identityOf, launchArgs, piEnvironment, piExtensionsOf, realPathOf, type PiExtensions } from './launch.js';
+import { RunActivity } from './activity.js';
+import { LEFTOVER_GRACE_MS, SystemProcesses, buildReport, findLeftovers, killLeftovers, type ProcessInspector } from './leftovers.js';
 import { missingSkills, prepareOverlay } from './overlay.js';
 import { PiRpcClient, type PiEvent, type PiResponse } from './rpc-client.js';
 
@@ -59,10 +63,25 @@ export interface PiDriverOptions {
   listTimeoutMs?: number;
   /** How long a model check waits for the model to answer. */
   checkTimeoutMs?: number;
+  /** The most often a running child run reports a live status. Default 5 seconds. */
+  liveIntervalMs?: number;
+  /** The most often the driver asks pi for session stats while a turn runs. Default 1 second. */
+  statsThrottleMs?: number;
+  /** How long a leftover process gets between SIGTERM and SIGKILL. Default 3 seconds. */
+  leftoverGraceMs?: number;
+  /** How the driver looks at the machine's processes to find what a run left behind. Defaults to ps, lsof and /proc. */
+  processes?: ProcessInspector;
   log?: (message: string) => void;
 }
 
 const MESSAGE_LIMIT = 300;
+const LIVE_INTERVAL_MS = 5000;
+const STATS_THROTTLE_MS = 1000;
+/** How long one mid-turn read of pi's session stats may take, and how many in a row may fail or answer nothing. */
+const STATS_READ_MS = 10_000;
+const STATS_FAILURES_ALLOWED = 3;
+/** Finished assistant messages that may pass with a total of zero before tokens count as not measurable. */
+const ZERO_USAGE_MESSAGES = 3;
 const STDERR_TAIL_LIMIT = 4000;
 const MAX_TIMER_MS = 2_147_483_647;
 const LIST_TIMEOUT_MS = 30_000;
@@ -517,7 +536,7 @@ function deadline(ms: number): { promise: Promise<'timeout'>; clear(): void } {
   return { promise, clear: () => clearTimeout(timer) };
 }
 
-type Stop = { status: 'cancelled' } | { status: 'failed'; failureKind: 'timeout'; message: string };
+type Stop = { status: 'cancelled' } | { status: 'failed'; failureKind: 'timeout' | LimitFailureKind; message: string };
 type Raced<T> = { kind: 'value'; value: T } | { kind: 'stop' } | { kind: 'exit' };
 
 class PiChildRun {
@@ -543,6 +562,7 @@ class PiChildRun {
   private unknownModel = false;
   private sessionFile: string | undefined;
   private timer: NodeJS.Timeout | null = null;
+  private idleTimer: NodeJS.Timeout | null = null;
   private readonly log: (message: string) => void;
   /** The usage baseline of a resumed run: pi's session stats before the prompt. Null when pi gave none. */
   private baseline: any | null | undefined;
@@ -555,6 +575,17 @@ class PiChildRun {
   private readonly deliveredSteers: string[] = [];
   private steeringQueue: string[] = [];
   private unreadSteers: string[] = [];
+  /** What the child is doing, noted from every pi event. */
+  private readonly activity = new RunActivity();
+  private liveTimer: NodeJS.Timeout | null = null;
+  private lastLiveAt = Number.NEGATIVE_INFINITY;
+  private statsTimer: NodeJS.Timeout | null = null;
+  private statsInFlight = false;
+  private statsAgain = false;
+  private lastStatsAt = Number.NEGATIVE_INFINITY;
+  private statsFailures = 0;
+  private assistantMessages = 0;
+  private tokensUnavailable = false;
 
   /** `resumeMessage` is the follow-up message of a resumed session; a fresh run sends the brief. */
   constructor(
@@ -632,6 +663,33 @@ class PiChildRun {
     this.timer = setTimeout(checkDeadline, Math.min(agent.timeout * 1000, MAX_TIMER_MS));
   }
 
+  /**
+   * The idle limit: one timer from spawn, never restarted by an event. When it fires it compares the age of the
+   * last event with the limit and either trips or sleeps for the remainder, so an event costs the timer nothing.
+   * It starts at spawn, so time spent Pending never counts, and a steer does not touch it.
+   */
+  private armIdle(): void {
+    const limit = this.request.agent.idleTimeout;
+    if (limit === undefined) return;
+    const check = () => {
+      this.idleTimer = null;
+      if (this.stop !== null || this.finished || this.settledSeen) return;
+      const age = Date.now() - this.activity.lastEventAt;
+      const remaining = limit * 1000 - age;
+      if (remaining > 0) {
+        this.idleTimer = setTimeout(check, Math.min(remaining, MAX_TIMER_MS));
+        return;
+      }
+      this.requestStop(this.trip('idle_timeout', `idle_timeout ${limit}s: no pi event for ${Math.round(age / 1000)}s`));
+    };
+    this.idleTimer = setTimeout(check, Math.min(limit * 1000, MAX_TIMER_MS));
+  }
+
+  /** A stop for a passed limit: the limit, what was seen, and the tool that was last active. */
+  private trip(failureKind: LimitFailureKind, what: string): Stop {
+    return { status: 'failed', failureKind, message: bounded(`${what}; last active tool: ${this.activity.describeLastTool()}`) };
+  }
+
   async execute(): Promise<ChildOutcome> {
     try {
       return await this.main();
@@ -639,6 +697,9 @@ class PiChildRun {
       this.finished = true;
       this.triggerEnded();
       if (this.timer !== null) clearTimeout(this.timer);
+      if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+      if (this.liveTimer !== null) clearTimeout(this.liveTimer);
+      if (this.statsTimer !== null) clearTimeout(this.statsTimer);
       this.signalGroup('SIGKILL'); // no grandchild of the group may remain
     }
   }
@@ -686,6 +747,7 @@ class PiChildRun {
     this.spawnChild(command);
     // The timeout starts at spawn and covers skill verification and the turn; a delivered steer restarts it.
     this.armTimer();
+    this.armIdle();
 
     const state = await this.race(this.client!.send({ type: 'get_state' }));
     if (state.kind !== 'value') return this.interrupted(state.kind);
@@ -707,6 +769,7 @@ class PiChildRun {
       const stats = await this.race(this.client!.send({ type: 'get_session_stats' }));
       if (stats.kind !== 'value') return this.interrupted(stats.kind);
       this.baseline = stats.value.success ? (stats.value.data ?? null) : null;
+      if (this.baseline === null) this.markTokensUnavailable('pi did not report the usage before this turn');
     }
 
     const prompt = await this.race(
@@ -716,6 +779,7 @@ class PiChildRun {
         this.promptSent = true;
         this.emit({ kind: 'prompt_sent' });
         this.triggerPromptSent();
+        this.noteLive();
       }),
     );
     if (prompt.kind !== 'value') return this.interrupted(prompt.kind);
@@ -734,7 +798,9 @@ class PiChildRun {
     this.client!.close();
     await this.waitExitOrKill();
     await this.emitRunExited();
-    return this.settledOutcome(text?.text ?? null, stats);
+    // A normal settle kills nothing: a builder may have started a process on purpose. It only says what still runs.
+    const leftovers = await this.sweep(false);
+    return { ...this.settledOutcome(text?.text ?? null, stats), ...(leftovers !== undefined ? { leftovers } : {}) };
   }
 
   private spawnChild(command: string[]): void {
@@ -744,7 +810,7 @@ class PiChildRun {
     const { agent, taskId, projectRoot, workingDirectory } = this.request;
     const child = spawn(program!, args, {
       cwd: workingDirectory ?? projectRoot,
-      env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot) }),
+      env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot), runTask: taskId }),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });
@@ -798,9 +864,138 @@ class PiChildRun {
     }
   }
 
+  // ---- live status ---------------------------------------------------------
+
+  /** True while a live report or a stats read still means something: after the prompt, before any end. */
+  private liveRunning(): boolean {
+    return this.promptSent && !this.settledSeen && this.stop === null && !this.finished;
+  }
+
+  /**
+   * Something changed: report a live status now when the interval has passed since the last one, else once the
+   * interval is over (one trailing report carries the end of a burst). The first change after the prompt reports at
+   * once. Cheap when a report is already scheduled or not due.
+   */
+  private noteLive(): void {
+    if (this.liveTimer !== null || !this.liveRunning()) return;
+    const wait = this.lastLiveAt + (this.options.liveIntervalMs ?? LIVE_INTERVAL_MS) - performance.now();
+    if (wait <= 0) {
+      this.emitLive();
+      return;
+    }
+    this.liveTimer = setTimeout(() => {
+      this.liveTimer = null;
+      this.emitLive();
+    }, wait);
+  }
+
+  private emitLive(): void {
+    if (!this.liveRunning()) return;
+    this.lastLiveAt = performance.now();
+    this.emit({ kind: 'live_status', status: this.activity.status() });
+  }
+
+  // ---- live usage ----------------------------------------------------------
+
+  /** The tokens of this turn cannot be measured: say so once, and let no limit trip on them. */
+  private markTokensUnavailable(reason: string): void {
+    if (this.tokensUnavailable) return;
+    this.tokensUnavailable = true;
+    this.activity.setTokens({ unavailable: reason });
+    if (this.request.agent.maxTokens !== undefined) {
+      this.emit({ kind: 'warning', message: `max_tokens cannot be measured for this turn: ${reason}` });
+    }
+  }
+
+  /**
+   * Ask pi for its session stats after a finished message or a compaction: at most one read in flight and at most
+   * one a second, the reads of a burst folding into one trailing read. pi answers while a turn runs because it
+   * reads each stdin line without waiting for the one before.
+   */
+  private requestStats(): void {
+    if (!this.liveRunning()) return;
+    if (this.statsInFlight) {
+      this.statsAgain = true;
+      return;
+    }
+    if (this.statsTimer !== null) return;
+    const wait = this.lastStatsAt + (this.options.statsThrottleMs ?? STATS_THROTTLE_MS) - performance.now();
+    if (wait <= 0) {
+      void this.readStats();
+      return;
+    }
+    this.statsTimer = setTimeout(() => {
+      this.statsTimer = null;
+      void this.readStats();
+    }, wait);
+  }
+
+  private async readStats(): Promise<void> {
+    if (!this.liveRunning() || this.exited) return;
+    this.statsInFlight = true;
+    this.lastStatsAt = performance.now();
+    let stats: any = null;
+    try {
+      const response = await withTimeout(this.client!.send({ type: 'get_session_stats' }), STATS_READ_MS);
+      stats = response?.success ? (response.data ?? null) : null;
+    } catch {
+      stats = null;
+    }
+    this.statsInFlight = false;
+    if (this.liveRunning()) {
+      this.takeStats(stats);
+      this.noteLive();
+      this.checkTokens();
+    }
+    if (this.statsAgain) {
+      this.statsAgain = false;
+      this.requestStats();
+    }
+  }
+
+  /** Stop the run when the tokens of this turn passed the limit. Never on a figure that is not available. */
+  private checkTokens(): void {
+    const limit = this.request.agent.maxTokens;
+    const used = this.activity.tokens;
+    if (limit === undefined || this.tokensUnavailable || typeof used !== 'number' || used <= limit) return;
+    this.requestStop(this.trip('max_tokens', `max_tokens ${limit}: ${used} tokens used this turn`));
+  }
+
+  /** Fold one stats answer into the activity: the turn's tokens are pi's total less the baseline. */
+  private takeStats(stats: any): void {
+    const total = stats?.tokens?.total;
+    if (typeof total !== 'number' || !Number.isFinite(total)) {
+      this.statsFailures += 1;
+      if (this.statsFailures >= STATS_FAILURES_ALLOWED) this.markTokensUnavailable('pi did not answer the stats reads of this turn');
+      return;
+    }
+    this.statsFailures = 0;
+    const percent = stats?.contextUsage?.percent;
+    this.activity.setContextPercent(typeof percent === 'number' && Number.isFinite(percent) ? percent : { unavailable: 'pi did not report context use' });
+    if (this.tokensUnavailable) return;
+    const before = this.baseline === undefined ? 0 : this.baseline?.tokens?.total;
+    if (typeof before !== 'number' || !Number.isFinite(before)) {
+      this.markTokensUnavailable('pi did not report the usage before this turn');
+      return;
+    }
+    if (total === 0 && this.assistantMessages >= ZERO_USAGE_MESSAGES) {
+      this.markTokensUnavailable('the provider reports no usage');
+      return;
+    }
+    this.activity.setTokens(total - before);
+  }
+
   // ---- pi events → domain events -----------------------------------------
 
   private onPiEvent(event: PiEvent): void {
+    // Any record but a matched response is activity, and noting it is a field write: no timer, no I/O.
+    const rounds = this.activity.onEvent(event);
+    this.noteLive();
+    // The round that exceeds the limit is stopped as it starts, before it spends tokens.
+    const maxTurns = this.request.agent.maxTurns;
+    if (event.type === 'turn_start' && maxTurns !== undefined && rounds > maxTurns) {
+      this.requestStop(this.trip('max_turns', `max_turns ${maxTurns}: pi turn ${rounds} started`));
+    }
     switch (event.type) {
       case 'tool_execution_start': {
         const target = targetPath(event.args);
@@ -829,7 +1024,9 @@ class PiChildRun {
       }
       case 'message_end': {
         const message = event.message;
+        this.requestStats();
         if (message?.role === 'assistant') {
+          this.assistantMessages += 1;
           this.lastAssistant = message;
           const text = this.textBuffer || assistantText(message);
           if (text) this.emit({ kind: 'agent_message', text });
@@ -839,6 +1036,9 @@ class PiChildRun {
       }
       case 'turn_end':
         this.emit({ kind: 'turn_settled' });
+        return;
+      case 'compaction_end':
+        this.requestStats();
         return;
       case 'auto_retry_start':
         this.emit({ kind: 'retrying', ...(typeof event.attempt === 'number' ? { attempt: event.attempt } : {}) });
@@ -955,8 +1155,11 @@ class PiChildRun {
       client.close();
       await this.waitExitOrKill();
     }
+    // pi is gone, so nothing is respawned: kill what it left behind, even what was reparented away from it.
+    const leftovers = await this.sweep(true);
     await this.emitRunExited();
     return {
+      ...(leftovers !== undefined ? { leftovers } : {}),
       lastAssistantText: text,
       usage: stats ? usageFromStats(stats, this.baseline) : unavailableUsage('pi did not report usage before it was stopped'),
       ...(this.sessionFile !== undefined ? { sessionFile: this.sessionFile } : {}),
@@ -976,7 +1179,13 @@ class PiChildRun {
     const exit = await this.exit!;
     const tail = this.stderrTail.trim();
     if (tail !== '') this.emit({ kind: 'stderr_tail', text: tail });
+    const leftovers = await this.sweep(true);
     await this.emitRunExited();
+    const outcome = this.crashedOutcome(exit);
+    return leftovers !== undefined ? { ...outcome, leftovers } : outcome;
+  }
+
+  private crashedOutcome(exit: { code: number | null; signal: string | null }): ChildOutcome {
     const usage = unavailableUsage('pi exited before it reported usage');
     const session = this.sessionFile !== undefined ? { sessionFile: this.sessionFile } : {};
     if (this.spawnError !== null) {
@@ -993,6 +1202,28 @@ class PiChildRun {
     }
     const how = exit.signal !== null ? `signal ${exit.signal}` : `code ${exit.code}`;
     return { ...session, lastAssistantText: null, usage, status: 'failed', failureKind: 'crashed', message: bounded(`pi exited mid-turn with ${how}`) };
+  }
+
+  /**
+   * Look for the processes the run left behind, by the run tag of its task, once pi has exited. With `kill` they
+   * get SIGTERM and then SIGKILL; without it they are only listed. A failed look is a warning and leaves the
+   * report unset, and never fails or holds up the run beyond its own waits.
+   */
+  private async sweep(kill: boolean): Promise<LeftoverReport | undefined> {
+    if (this.spawnError !== null || this.child?.pid === undefined) return undefined;
+    const { taskId, workingDirectory, projectRoot } = this.request;
+    try {
+      const inspector = this.options.processes ?? new SystemProcesses();
+      const worktree = workingDirectory !== undefined && path.resolve(workingDirectory) !== path.resolve(projectRoot) ? realPathOf(workingDirectory) : undefined;
+      const query = { taskId, excludePids: [process.pid, this.child.pid], ...(worktree !== undefined ? { worktree } : {}) };
+      const found = await findLeftovers(inspector, query);
+      if (!kill) return buildReport([], found);
+      const { killed, running } = await killLeftovers(inspector, found, this.options.leftoverGraceMs ?? LEFTOVER_GRACE_MS, () => findLeftovers(inspector, query));
+      return buildReport(killed, running);
+    } catch (err) {
+      this.emit({ kind: 'warning', message: bounded(`could not look for leftover processes: ${(err as Error).message}`) });
+      return undefined;
+    }
   }
 
   /** Every path that ends a spawned child reports its exit, once. */
