@@ -587,14 +587,40 @@ await:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `heartbeat` | `600` | Seconds a pi `subzero_await` waits before it returns a status snapshot. A positive number, at most `2147483`. |
+| `heartbeat` | `600` | Seconds a pi `subzero_await` waits before it checks whether to return a status snapshot. A positive number, at most `2147483`. |
+| `max_heartbeat` | 3 × `heartbeat` | Optional. The longest, in seconds, that a pi `subzero_await` waits for the heartbeat to pass. A positive number, at most `2147483`, and not smaller than `heartbeat`. |
 
-`heartbeat` is the only key, and any other key is an error. The default is 600
-seconds, which is 10 minutes. When a pi `subzero_await` has waited that long and a
-task it names is still unfinished, it returns instead of waiting on. This holds
-for `wait_for: all` and for `wait_for: any`.
+`heartbeat` and `max_heartbeat` are the only keys, and any other key is an error.
+The default heartbeat is 600 seconds, which is 10 minutes. When a pi
+`subzero_await` has waited that long and a task it names is still unfinished, it
+checks the tasks before it returns. This holds for `wait_for: all` and for
+`wait_for: any`.
 
-- **What it returns.** Every result that is already there, whole and marked as
+- **The activity rule.** The call waits one more interval instead of returning
+  when every task it waits on that is running has had a pi event in the last 60
+  seconds. The 60 seconds are fixed. Queued tasks are left out of the check, a
+  running task that has no live status yet counts as quiet, and when no task in
+  the call is running the call returns. A task that is inside a long command that
+  prints nothing is quiet, so the call returns.
+- **The ceiling.** The call returns with the snapshot once it has waited
+  `max_heartbeat` seconds, whether or not the tasks are active. When the key is not
+  set, the ceiling is 3 × `heartbeat` (at most `2147483`). With the defaults, a
+  task that streams without pause makes the call return after 30 minutes, not 10.
+  The check runs only when an interval ends, so a task that goes quiet is seen at
+  the next interval, up to one interval later.
+- **Today's behavior.** Set `max_heartbeat` equal to `heartbeat` and the call never
+  waits past the first interval. A value smaller than `heartbeat` is an error that
+  names both values.
+
+```yaml
+await:
+  heartbeat: 600
+  max_heartbeat: 3600
+```
+
+- **What it returns.** The same snapshot at the first interval, at a later one
+  or at the ceiling, and its headline says how long the call waited, for example 30
+  minutes. Every result that is already there, whole and marked as
   delivered, as after a typed message. For each task that is still running, its
   status line with the live line (the active tool, the turn count, the age of the
   last event, tokens and context). The text says the pause is routine, that no task
@@ -606,15 +632,21 @@ for `wait_for: all` and for `wait_for: any`.
   call line shows no timeout and the model cannot send one. Only this key changes it.
 - **No off switch.** For a long wait set a wide interval. A long training or compute
   job can run for hours without output, so a value such as `1800` or `3600` suits
-  it better than 600. The largest value is `2147483` seconds, about 25 days.
+  it better than 600. The largest value is `2147483` seconds, about 25 days. To get
+  the older behavior of one fixed interval, set `max_heartbeat` equal to
+  `heartbeat`.
 - **Claude Code's `await` is not affected.** It keeps its own 30-second default and
   600-second cap and ignores this block.
 
 The block goes in the project file, in the global file, or both, and merges by key
 like `routing`: a project value replaces the global one, and a project with no
-block inherits the global value. The setting is read again on each await, so an
-edit applies to the next one. A file that holds an `await` key fails to load in an
-older subzero, which reads it as an unknown key; see the changelog.
+block inherits the global value. The `max_heartbeat` of one file is checked
+against the `heartbeat` that applies after the merge, so a global `max_heartbeat`
+below a project `heartbeat` is an error. The setting is read again on each await,
+so an edit applies to the next one. A file that holds an `await` key fails to load
+in an older subzero, which reads it as an unknown key, and a global file that holds
+`max_heartbeat` is refused the same way by a version older than this one; see the
+changelog.
 
 ## The global file: one setup for every project
 
@@ -1077,8 +1109,10 @@ These appear in design.md but are not read by this preview. The global file
 | `global file is malformed` | The same for `~/.agents/subzero.yaml`. It fails every project that is on. |
 | `the global file holds only` | The global file has a key other than `models.tiers`, `models.parallel`, `routing`, `await` and `hosts`. The message names the file and the key. |
 | `await: must be a map` | The `await` key holds something other than a map. |
-| `await: unknown key "<key>"` | The `await` block holds a key other than `heartbeat`. |
+| `await: unknown key "<key>"` | The `await` block holds a key other than `heartbeat` and `max_heartbeat`. |
 | `await: heartbeat must be a positive number of seconds, at most 2147483` | `heartbeat` is zero, negative, not finite, too large for a timer, or not a number. |
+| `await: max_heartbeat must be a positive number of seconds, at most 2147483` | `max_heartbeat` is zero, negative, not finite, too large for a timer, or not a number. |
+| `await: max_heartbeat (<max>) must be at least heartbeat (<heartbeat>)` | After the files merge, `max_heartbeat` is smaller than `heartbeat`. The message names both values and the agent file. |
 | `subzero is switched off for this project` | The project file says `enabled: false`. Remove it to turn subzero on here. |
 | `the medium tier is required in models.tiers` | The file has no `medium` tier. Add one, or run `init`. |
 | `agent "<name>": description is required` | A named agent has no description. |
