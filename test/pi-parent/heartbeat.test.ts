@@ -74,6 +74,11 @@ describe('the heartbeat decision', () => {
     expect(secondsToMs(0.1 + 0.2)).toBe(300);
     expect(secondsToMs(600)).toBe(600_000);
     expect(secondsToMs(2147483)).toBe(2147483000);
+    // A value below half a millisecond still advances the waited total, so a check can never re-arm with no delay.
+    expect(secondsToMs(0.0001)).toBe(1);
+    const heartbeatMs = secondsToMs(0.0001);
+    const decision = decideHeartbeat({ waitedMs: heartbeatMs, heartbeatMs, ceilingMs: secondsToMs(0.0003), nowMs: NOW, tasks: [running(0)] });
+    expect(decision).toEqual({ kind: 'defer', delayMs: 1 });
   });
 
   it('counts exactly 60 s as active and 60.001 s as quiet', () => {

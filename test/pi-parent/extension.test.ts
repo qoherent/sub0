@@ -1468,12 +1468,11 @@ describe('pi await heartbeat', () => {
 
   it('covers AE3: a running task that streams and a queued task behind it defer past the first interval', async () => {
     const limited = TIERED_YAML.replace('  parallel:\n', '  parallel:\n    r9700/Qwen3.8: 1\n');
-    const { root, runs, fake, run } = await session(0.3, { yaml: limited });
+    const { runs, fake, run } = await session(0.3, { yaml: limited });
     const first = idOf(textOf(await run('subagent', { task: 'runs first' })));
     await until(() => runs.length === 1);
     runs[0]!.emit({ kind: 'prompt_sent' });
     const second = idOf(textOf(await run('subagent', { task: 'queued behind' })));
-    expect(root).toBeTruthy();
     runs[0]!.emit(liveAt(0));
     const { seconds, text } = await timed(run('subzero_await', { tasks: [first, second] }));
     expect(seconds).toBeGreaterThanOrEqual(0.85);

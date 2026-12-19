@@ -13,9 +13,12 @@ export type AwaitedTaskState =
 
 export type HeartbeatDecision = { kind: 'return' } | { kind: 'defer'; delayMs: number };
 
-/** Seconds as whole milliseconds, so that delays and the waited total add without a floating-point remainder. */
+/**
+ * Seconds as whole milliseconds, so that delays and the waited total add without a floating-point remainder. At least 1 ms:
+ * a zero delay would never advance the waited total, and an active task would be peeked in a tight loop.
+ */
 export function secondsToMs(seconds: number): number {
-  return Math.round(seconds * 1000);
+  return Math.max(1, Math.round(seconds * 1000));
 }
 
 /** The state of one awaited task from a non-marking peek. A reply with a result, a delivered marker or another process is not pending. */
