@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-preview.3
 
 - Opt-in containment for a runaway child: an agent may set `idle_timeout`, `max_turns` and `max_tokens`, each off unless set, and a run that passes one fails as `idle_timeout`, `max_turns` or `max_tokens` with its session and worktree kept. A cancelled or limit-stopped run now kills the processes it left behind, even ones reparented away from pi, and a settled run lists them. The settle event stays at version 1 and its `failureKind` gains the three values.
 - Coordinator view on pi. `subzero_await` now returns a status snapshot (the heartbeat) after 10 minutes with every result so far, a status line for each task still running and no task stopped, instead of waiting without limit. The interval is the new `await.heartbeat` setting in seconds (default 600, a positive number up to 2147483, merged by key like `routing`), is not a tool parameter, and does not affect Claude Code's `await`. A global file that holds `await` needs this version: an older subzero refuses it as an unknown key.
