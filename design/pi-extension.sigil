@@ -83,6 +83,12 @@ component PiExtension {
     set. A running task is *active* when its live status has a last event no
     older than 60 seconds.
 
+    The description of the subzero_await tool states the interval and, when
+    the ceiling is above it, the ceiling up to which the wait continues while
+    every running task is active. It is built from the await settings of the
+    project each time the tools are declared to the model, and from the
+    default settings when the agent file does not load.
+
     The *still-running clause* is the one sentence that every reply and tool
     description of PiExtension gives about tasks that have not settled: that
     some number are still running, that the parent model should call
@@ -191,8 +197,7 @@ component PiExtension {
     background
     tasks
     with subzero_await before using their results, that the wait also returns
-    after an interval of 10 minutes unless configured, and up to 30 minutes
-    while every running task is still active, and that, when the user
+    after the heartbeat, and that, when the user
     gives information that a running or settled task needs, subzero_continue
     sends that task a follow-up message written self-contained like a
     brief text, and then lists the agents of the agent list that AgentConfig

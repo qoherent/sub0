@@ -1655,12 +1655,39 @@ describe('pi await heartbeat', () => {
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 
-  it('covers R2 and R13: the await tool has no interval parameter, and the description names the interval and how far an active wait can run', async () => {
+  const awaitText = (fake: ReturnType<typeof fakePi>) => fake.tools.get('subzero_await')!.prepareLoadout?.({} as any)?.descriptions?.subzero_await as string;
+
+  it('covers R2 and R13: the await tool has no interval parameter, and the description names the default interval and the ceiling', async () => {
     const { fake } = await session(null);
     const tool = fake.tools.get('subzero_await')!;
     expect(Object.keys((tool.parameters as { properties: object }).properties)).toEqual(['tasks', 'wait_for']);
-    expect(tool.description).toMatch(/after an interval, 10 minutes unless configured, and up to 30 minutes while every running task is still active/);
-    expect(tool.description).not.toMatch(/fixed interval/);
+    for (const text of [tool.description, awaitText(fake)]) {
+      expect(text).toMatch(/after an interval of 10 minutes, and up to 30 minutes while every running task is still active/);
+      expect(text).not.toMatch(/fixed interval/);
+    }
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('states the project\'s own interval and ceiling in the description the model sees', async () => {
+    const heartbeat = await session(120);
+    expect(awaitText(heartbeat.fake)).toMatch(/after an interval of 2 minutes, and up to 6 minutes while every running task is still active/);
+    await heartbeat.fake.emit('session_shutdown', { reason: 'quit' });
+    const maximum = await session(120, { maxHeartbeat: 1800 });
+    expect(awaitText(maximum.fake)).toMatch(/after an interval of 2 minutes, and up to 30 minutes while/);
+    await maximum.fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('drops the ceiling clause when max_heartbeat equals the heartbeat', async () => {
+    const { fake } = await session(120, { maxHeartbeat: 120 });
+    expect(awaitText(fake)).toMatch(/The wait also returns after an interval of 2 minutes, with the results/);
+    expect(awaitText(fake)).not.toMatch(/up to/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('falls back to the default figures in the description when the agent file does not load', async () => {
+    const { root, fake } = await session(120);
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'await: 5\n');
+    expect(awaitText(fake)).toMatch(/after an interval of 10 minutes, and up to 30 minutes while/);
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 

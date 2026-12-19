@@ -26,8 +26,15 @@ const describe = (reply: Parameters<typeof describeTaskReply>[0]) =>
   withNotice(describeTaskReply(reply, undefined, names), 'notice' in reply ? reply.notice : undefined);
 const TASKS_DESCRIPTION = 'List this session\'s running and queued tasks with what each is doing now, and count the settled ones; or give task to inspect one task. Give status to choose the list: running (running and queued), settled, or all (newest first).';
 const STATUS_DESCRIPTION = 'running: running and queued tasks. settled: tasks that have ended. all: every task, newest first. Omit it for running and queued tasks and a count of the settled ones. Not with task.';
-const AWAIT_DESCRIPTION =
-  `Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends; call this tool again if you need their results before finishing the turn. A message the user types ends either wait and the children keep running. The wait also returns after an interval, ${formatInterval(AWAIT_HEARTBEAT_DEFAULT)} unless configured, and up to ${formatInterval(awaitCeiling({ heartbeat: AWAIT_HEARTBEAT_DEFAULT }))} while every running task is still active, with the results that are ready and a status line for each task still running; that is routine, no task is stopped, and you may call this tool again to keep waiting.`;
+/** The model-facing text of subzero_await, with the interval and the ceiling of the project's await settings. */
+function awaitDescription(settings: AwaitSettings): string {
+  const interval = formatInterval(settings.heartbeat);
+  const ceiling = awaitCeiling(settings);
+  const wait = ceiling > settings.heartbeat
+    ? `after an interval of ${interval}, and up to ${formatInterval(ceiling)} while every running task is still active`
+    : `after an interval of ${interval}`;
+  return `Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends; call this tool again if you need their results before finishing the turn. A message the user types ends either wait and the children keep running. The wait also returns ${wait}, with the results that are ready and a status line for each task still running; that is routine, no task is stopped, and you may call this tool again to keep waiting.`;
+}
 const WAIT_FOR_DESCRIPTION = 'all (the default): wait until every named task has a result. any: return as soon as one named task has a result that was not collected before.';
 const IDLE_ANY_NOTE = 'note: no named task can produce a new result (each one was collected, belongs to another process or was abandoned), so this call did not wait';
 const hasResult = (reply: CollectReply) => reply.kind === 'result' || reply.kind === 'results';
@@ -298,7 +305,9 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   });
   pi.registerTool({
     name: 'subzero_await', label: 'Await subzero tasks',
-    description: AWAIT_DESCRIPTION,
+    description: awaitDescription({ heartbeat: AWAIT_HEARTBEAT_DEFAULT }),
+    // The figures are the project's own, read when the tools are declared to the model.
+    prepareLoadout: () => ({ descriptions: { subzero_await: awaitDescription(loadAwaitSettings()) } }),
     parameters: Type.Object({
       tasks: Type.Array(Type.String()),
       wait_for: Type.Optional(Type.String({ enum: ['all', 'any'], description: WAIT_FOR_DESCRIPTION })),

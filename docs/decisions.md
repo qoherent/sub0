@@ -863,5 +863,11 @@ These were decided one at a time with the user while planning area C of the `pi-
       anything delivered and either aborts the wait or arms the next timer. Chosen over aborting and waiting again:
       `waitFor` and `waitAny` mark a collected result delivered, so a second wait on the same ids would answer
       `delivered` instead of the result text.
+    - **The tool description states the project's own figures.** The `subzero_await` description gives the interval and
+      the ceiling from the project's `await` settings, read each time pi declares the tools (`prepareLoadout`, as the
+      `subagent` description already is), and the defaults when the agent file does not load. With `max_heartbeat` equal to
+      `heartbeat` it names the interval only. Chosen over a fixed text with the default figures, which misstates the wait
+      in a configured project, and over a text with no figures, which tells the model nothing about how long a wait runs.
+      A change to the agent file shows in the description the next time the tools are declared.
     - **A global file that holds `await.max_heartbeat` is refused as an unknown key by an older subzero.**
     Plan: [plans/2026-12-19-1533-feat-activity-aware-await-heartbeat-plan.md](plans/2026-12-19-1533-feat-activity-aware-await-heartbeat-plan.md).

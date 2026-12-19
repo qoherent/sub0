@@ -628,6 +628,11 @@ await:
   waiting, send a task a message with `subzero_continue`, or cancel it.
 - **It stops nothing.** The tasks keep running, and each still reports by completion
   notice when it ends. A message you type during the wait wins over the heartbeat.
+- **The tool description follows the settings.** The `subzero_await` description the
+  model sees states your interval and your ceiling, so a project with `heartbeat: 120`
+  reads "after an interval of 2 minutes, and up to 6 minutes while every running task is
+  still active". The text is rebuilt when pi declares the tools, so an edit to the file
+  shows there at the next session start or tool reload.
 - **The model cannot set it.** The interval is not a tool parameter, so the pi tool
   call line shows no timeout and the model cannot send one. Only this key changes it.
 - **No off switch.** For a long wait set a wide interval. A long training or compute
