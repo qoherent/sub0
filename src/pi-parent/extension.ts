@@ -111,11 +111,13 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       if (!activeSession.closed) sendCompletion(pi, notice);
     }).catch(() => {});
   };
-  /** The heartbeat and the ceiling of a subzero_await in whole milliseconds, read for each call; 600 s and 1800 s when the agent file does not load. */
+  const loadAwaitSettings = (): AwaitSettings => {
+    try { return getAwaitSettings(projectRoot); }
+    catch { return { heartbeat: AWAIT_HEARTBEAT_DEFAULT }; }
+  };
+  /** The heartbeat and the ceiling of a subzero_await in whole milliseconds, read for each call; the defaults when the agent file does not load. */
   const awaitTiming = (): { heartbeatMs: number; ceilingMs: number } => {
-    let settings: AwaitSettings = { heartbeat: AWAIT_HEARTBEAT_DEFAULT };
-    try { settings = getAwaitSettings(projectRoot); }
-    catch { /* the defaults above */ }
+    const settings = loadAwaitSettings();
     return { heartbeatMs: secondsToMs(settings.heartbeat), ceilingMs: secondsToMs(awaitCeiling(settings)) };
   };
   const getService = () => {
@@ -331,7 +333,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
               if (decision.kind === 'defer') { arm(decision.delayMs); return; }
             }
           } catch {
-            // A check that cannot be made returns the snapshot, as a config that does not load already does.
+            // A check that cannot be made returns the snapshot.
             if (ended) return;
           }
           beat.abort();
