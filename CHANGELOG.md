@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A pi `subzero_await` now waits past the heartbeat while every running task it waits on has had a pi event in the last 60 seconds, and returns the usual snapshot at a ceiling of 3 × the heartbeat at the latest (30 minutes by default), with the time actually waited in its headline. A quiet task still surfaces at the first heartbeat. The new optional `await.max_heartbeat` setting (seconds, merged by key like `heartbeat`) sets the ceiling, and a value equal to `heartbeat` keeps the old behavior of one fixed interval; a value smaller than `heartbeat` fails to load. A global file that holds `await.max_heartbeat` is rejected with an unknown-key error by older subzero versions. The `subzero_await` tool description now states the project's own interval and ceiling. Claude Code's `await` is unchanged.
+
 ## 0.2.0-preview.3
 
 - Opt-in containment for a runaway child: an agent may set `idle_timeout`, `max_turns` and `max_tokens`, each off unless set, and a run that passes one fails as `idle_timeout`, `max_turns` or `max_tokens` with its session and worktree kept. A cancelled or limit-stopped run now kills the processes it left behind, even ones reparented away from pi, and a settled run lists them. The settle event stays at version 1 and its `failureKind` gains the three values.

@@ -18,6 +18,7 @@ import {
   loadAgentFile,
   loadChildHostOptions,
   AWAIT_HEARTBEAT_DEFAULT,
+  awaitCeiling,
   MissingAgentFileError,
   parseCatalog,
   PLACEHOLDER_STARTER_AGENTS,
@@ -447,6 +448,33 @@ describe('AgentConfig model tiers', () => {
     expect(getAwaitSettings(project(VALID, 'await:\n  heartbeat: 0.3\n'))).toEqual({ heartbeat: 0.3 });
     expect(getAwaitSettings(project(VALID, 'await:\n  heartbeat: 2147483\n'))).toEqual({ heartbeat: 2147483 });
     expect(getAwaitSettings(project(VALID, 'await:\n'))).toEqual({ heartbeat: 600 });
+  });
+
+  it('resolves the await ceiling as the maximum, else 3 times the heartbeat capped at the timer limit', () => {
+    expect(awaitCeiling(getAwaitSettings(project(VALID)))).toBe(1800);
+    expect(awaitCeiling(getAwaitSettings(project(VALID, 'await:\n  heartbeat: 90\n')))).toBe(270);
+    expect(awaitCeiling({ heartbeat: 1000000 })).toBe(2147483);
+    expect(awaitCeiling(getAwaitSettings(project(VALID, 'await:\n  heartbeat: 2147483\n')))).toBe(2147483);
+    expect(getAwaitSettings(project(VALID, 'await:\n  max_heartbeat: 1000\n'))).toEqual({ heartbeat: 600, maxHeartbeat: 1000 });
+    expect(awaitCeiling(getAwaitSettings(project(VALID, 'await:\n  max_heartbeat: 1000\n')))).toBe(1000);
+    const equal = getAwaitSettings(project(VALID, 'await:\n  heartbeat: 600\n  max_heartbeat: 600\n'));
+    expect(equal).toEqual({ heartbeat: 600, maxHeartbeat: 600 });
+    expect(awaitCeiling(equal)).toBe(600);
+  });
+
+  it.each(['0', '-5', '"60"', '.inf', '.nan', 'null', 'true', '2147484'])('refuses the await max_heartbeat %s', (value) => {
+    expect(() => loadAgentFile(project(VALID, `await:\n  max_heartbeat: ${value}\n`))).toThrow(
+      'await: max_heartbeat must be a positive number of seconds, at most 2147483',
+    );
+  });
+
+  it('refuses a max_heartbeat below the heartbeat, naming both values and the agent file', () => {
+    const root = project(VALID, 'await:\n  heartbeat: 600\n  max_heartbeat: 300\n');
+    let err: unknown;
+    try { loadAgentFile(root); } catch (caught) { err = caught; }
+    expect(err).toBeInstanceOf(LoadError);
+    expect((err as Error).message).toBe(`await: max_heartbeat (300) must be at least heartbeat (600), in ${path.join(root, '.agents', 'subzero.yaml')}`);
+    expect(() => loadAgentFile(project(VALID, 'await:\n  max_heartbeat: 300\n'))).toThrow(/max_heartbeat \(300\) must be at least heartbeat \(600\)/);
   });
 
   it.each(['0', '-5', '"60"', '.inf', '.nan', 'null', 'true', '2147484'])('refuses the await heartbeat %s', (value) => {
@@ -908,6 +936,18 @@ describe('AgentConfig global file', () => {
     expect(load(projectWith(null)).awaitSettings).toEqual({ heartbeat: 1800 });
     withGlobal(GLOBAL_TIERS);
     expect(load(projectWith(null)).awaitSettings).toEqual({ heartbeat: 600 });
+  });
+
+  it('checks max_heartbeat against the merged heartbeat, wherever each was set', () => {
+    withGlobal(`${GLOBAL_TIERS}await:\n  max_heartbeat: 900\n`);
+    const refused = errorOf(() => load(projectWith('await:\n  heartbeat: 1200\n')));
+    expect(refused).toBeInstanceOf(LoadError);
+    expect(refused.message).toMatch(/max_heartbeat \(900\) must be at least heartbeat \(1200\), in /);
+    expect(load(projectWith(null)).awaitSettings).toEqual({ heartbeat: 600, maxHeartbeat: 900 });
+    withGlobal(`${GLOBAL_TIERS}await:\n  max_heartbeat: 3000\n`);
+    const merged = load(projectWith('await:\n  heartbeat: 1200\n')).awaitSettings;
+    expect(merged).toEqual({ heartbeat: 1200, maxHeartbeat: 3000 });
+    expect(awaitCeiling(merged)).toBe(3000);
   });
 
   it('accepts the await block in the global file and still refuses any other unknown key there', () => {

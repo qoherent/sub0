@@ -45,10 +45,13 @@ component AgentConfig {
     whose agent file holds a require-agent switch that is true requires every
     delegation to name an agent that the agent file defines.
 
-    The await block holds one key, heartbeat, a number of seconds. The *await
-    settings* are the await block of the merged configuration with the
-    heartbeat filled in as 600 seconds when no layer sets it. They are read
-    by the parent adapter of the pi parent host and by nothing else.
+    The await block holds the key heartbeat and the optional key
+    max_heartbeat, each a number of seconds. The *await settings* are the
+    await block of the merged configuration with the heartbeat filled in as
+    600 seconds when no layer sets it, and the maximum left out when no layer
+    sets it. The *await ceiling* is the maximum when set, and otherwise three
+    times the heartbeat, at most 2147483. They are read by the parent adapter
+    of the pi parent host and by nothing else.
 
     The models map holds a *tiers map* and a *parallel map*. The tiers map
     gives each *model tier* by name a
@@ -417,9 +420,15 @@ component AgentConfig {
 
     The await block must be rejected with a load error that names the file
     and the key when it is not a map, when it holds any key other than
-    heartbeat, or when its heartbeat is not a finite number above zero and at
-    most 2147483, so that the heartbeat in milliseconds fits a timer, whether
-    it is null, a string, a boolean, zero, negative or not finite.
+    heartbeat or max_heartbeat, or when its heartbeat or its max_heartbeat is
+    not a finite number above zero and at most 2147483, so that the value in
+    milliseconds fits a timer, whether it is null, a string, a boolean, zero,
+    negative or not finite.
+
+    The merged configuration must be rejected with a load error that names the
+    agent file, the maximum and the heartbeat when the max_heartbeat of the
+    merged await block is smaller than its merged heartbeat, wherever the two
+    values were set. A maximum equal to the heartbeat is accepted.
 
     An agent entry must be rejected, naming it, when its present idle timeout
     is not a positive number of seconds, or when its present turn limit or
@@ -549,6 +558,16 @@ component AgentConfig {
     await block gives the 1800 of the global file, and files with no await
     block give 600. A heartbeat of 0, of -5, of a string and of 2147484 is
     rejected, and one of 2147483 is accepted.
+
+    Await settings with no max_heartbeat give a ceiling of 1800 for the
+    heartbeat 600, of 270 for 90 and of 2147483 for 1000000 and for 2147483.
+    A max_heartbeat of 1000 gives a ceiling of 1000, and one equal to the
+    heartbeat is accepted. A max_heartbeat of 0, of -5, of a string and of
+    2147484 is rejected, and one of 300 with a heartbeat of 600 is rejected
+    with a load error that names 300, 600 and the file. A global file with a
+    max_heartbeat of 900 and an agent file with a heartbeat of 1200 is
+    rejected, and a global max_heartbeat of 3000 with that heartbeat gives a
+    ceiling of 3000.
 
     A global file with the model tiers small, medium and large and a parallel
     limit for the model local/qwen3-coder-30b of its medium tier, and an agent
@@ -738,9 +757,9 @@ component AgentConfig {
     one place that merges them.
 
     Provide the await settings of the merged configuration, merged by key, so
-    that the parent adapter of the pi parent host reads the heartbeat from the
-    one place that merges it, and fails as the other lookups do when the
-    configuration does not load.
+    that the parent adapter of the pi parent host reads the heartbeat and the
+    await ceiling from the one place that merges them, and fails as the other
+    lookups do when the configuration does not load.
 
     List the names of every agent entry of the merged configuration, the
     built-in agents included, so that a caller can report them in an error.

@@ -790,7 +790,8 @@ These were decided one at a time with the user while planning area C of the `pi-
     notices change.** This narrows decision 68's "no timeout" to "no model-set timeout" and keeps its other bullets (the
     Claude Code await, the queued status). It replaces decision 70's "so a weak model does not await them again" with a
     neutral clause. Decisions 38 and 57 and the `any` semantics of decision 70 stand.
-    - **The heartbeat is a fixed interval from configuration (KTD1 to KTD3).** A pi `subzero_await` that has waited the
+    - **The heartbeat is a fixed interval from configuration (KTD1 to KTD3).** _Amended by decision 74: the interval is
+      the point where the wait is checked, and it can extend while every running task is active._ A pi `subzero_await` that has waited the
       interval without every named task finishing returns, for `all` and for `any`. It returns every result already
       there, whole and marked delivered as after a typed message, and the status line with the live line of each task
       still running. It says the pause is routine, that no task was stopped, and that the coordinator may await again,
@@ -834,3 +835,39 @@ These were decided one at a time with the user while planning area C of the `pi-
       Chosen over wording that depends on the session mode: the audited coordinators stayed in one long turn and had to
       await again in most calls.
     Plan: [plans/2026-12-18-1728-feat-coordinator-view-plan.md](plans/2026-12-18-1728-feat-coordinator-view-plan.md).
+
+## Decisions for the activity-aware heartbeat (2026-12-19)
+
+74. **A pi `subzero_await` waits past the heartbeat while every running task is active, up to a ceiling.** This amends
+    decision 73's "fixed interval": the interval is now where the wait is checked, and the tool description no longer
+    calls it fixed. Claude Code's `await` is unchanged.
+    - **Activity check with a hard ceiling.** When the heartbeat passes and every running task the call waits on has had a
+      pi event in the last 60 seconds, the call waits one more interval, and returns at the ceiling at the latest.
+      Chosen over a check with no ceiling, over a config-only change in the egg-bench profiles, and over a higher default
+      heartbeat: with no ceiling the 302.6-minute blind wait on `sz-r3mgzr` comes back while the guardrails are off, and
+      the other two also delay the snapshot for a quiet child.
+    - **The default ceiling is 3 × heartbeat,** capped at 2147483, and the optional key `await.max_heartbeat` (seconds)
+      overrides it. Chosen over `max(1800, heartbeat)` and `heartbeat + 1200`: `max(1800, heartbeat)` lets a short
+      heartbeat wait 30 minutes unseen and does nothing at a heartbeat of 1800 or more.
+    - **Only running tasks are checked.** A queued task never has events, so requiring every unfinished task to be active
+      would wake the coordinator at every interval whenever an await included a queued task. A running task with no live
+      status yet counts as quiet.
+    - **Minimal surface.** The 60-second window is fixed and sits well above the child's 5-second live-status update.
+      `max_heartbeat` is the only new key and the heartbeat reply keeps its wording, except that the headline gives the
+      time actually waited.
+    - **The check runs only at each interval.** Checking in between would wake the coordinator more often; the cost is a
+      lag of up to one interval before a task that went quiet is seen.
+    - **`max_heartbeat` equal to the heartbeat turns the check off, and a smaller value is a load error** that names both
+      values, checked after the layers merge. No separate switch.
+    - **The timer decides and the wait is never restarted (KTD1).** The extension peeks each awaited task without marking
+      anything delivered and either aborts the wait or arms the next timer. Chosen over aborting and waiting again:
+      `waitFor` and `waitAny` mark a collected result delivered, so a second wait on the same ids would answer
+      `delivered` instead of the result text.
+    - **The tool description states the project's own figures.** The `subzero_await` description gives the interval and
+      the ceiling from the project's `await` settings, read each time pi declares the tools (`prepareLoadout`, as the
+      `subagent` description already is), and the defaults when the agent file does not load. With `max_heartbeat` equal to
+      `heartbeat` it names the interval only. Chosen over a fixed text with the default figures, which misstates the wait
+      in a configured project, and over a text with no figures, which tells the model nothing about how long a wait runs.
+      A change to the agent file shows in the description the next time the tools are declared.
+    - **A global file that holds `await.max_heartbeat` is refused as an unknown key by an older subzero.**
+    Plan: [plans/2026-12-19-1533-feat-activity-aware-await-heartbeat-plan.md](plans/2026-12-19-1533-feat-activity-aware-await-heartbeat-plan.md).

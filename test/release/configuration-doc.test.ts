@@ -291,7 +291,7 @@ describe('docs/configuration.md', () => {
   });
 
   it('names every key of a tier, an agent, the routing block and the await block', () => {
-    for (const key of ['host', 'model', 'thinking', 'description', 'tools', 'timeout', 'idle_timeout', 'max_turns', 'max_tokens', 'skills', 'tier', 'tiers', 'hook', 'generic_agents', 'parallel', 'enabled', 'require_agent', 'await', 'heartbeat']) {
+    for (const key of ['host', 'model', 'thinking', 'description', 'tools', 'timeout', 'idle_timeout', 'max_turns', 'max_tokens', 'skills', 'tier', 'tiers', 'hook', 'generic_agents', 'parallel', 'enabled', 'require_agent', 'await', 'heartbeat', 'max_heartbeat']) {
       expect(DOC, key).toContain(`\`${key}\``);
     }
   });
@@ -310,11 +310,24 @@ describe('docs/configuration.md', () => {
     it('states the default, the range, the wider values for long jobs and that the model cannot set it', () => {
       const text = flat(sectionOfDoc(AWAIT_SECTION));
       expect(text).toMatch(/\| `heartbeat` \| `600` \|/);
-      expect(text).toContain('The default is 600 seconds, which is 10 minutes.');
+      expect(text).toContain('The default heartbeat is 600 seconds, which is 10 minutes.');
       expect(text).toContain('A positive number, at most `2147483`.');
       expect(text).toMatch(/a value such as `1800` or `3600`/);
       expect(text).toContain('The interval is not a tool parameter, so the pi tool call line shows no timeout and the model cannot send one.');
       expect(text).toContain('It stops nothing.');
+    });
+
+    it('has a max_heartbeat example that loads, and states the default ceiling, the activity rule and the way to the old behavior', () => {
+      const example = yamlBlocks(AWAIT_SECTION)[1]!;
+      expect(example).toBe('await:\n  heartbeat: 600\n  max_heartbeat: 3600\n');
+      useGlobalConfig('routing:\n  hook: true\n');
+      expect(loadCatalog(projectWith(MINIMAL + example), { starterAgents: STARTER }).awaitSettings).toEqual({ heartbeat: 600, maxHeartbeat: 3600 });
+      const text = flat(sectionOfDoc(AWAIT_SECTION));
+      expect(text).toMatch(/\| `max_heartbeat` \| 3 × `heartbeat` \|/);
+      expect(text).toContain('the ceiling is 3 × `heartbeat` (at most `2147483`)');
+      expect(text).toContain('in the last 60 seconds');
+      expect(text).toContain('Set `max_heartbeat` equal to `heartbeat`');
+      expect(text).toContain('Queued tasks are left out of the check');
     });
 
     it("says that Claude Code's await is not affected and that the block merges by key like routing", () => {
@@ -328,17 +341,20 @@ describe('docs/configuration.md', () => {
       expect(loadCatalog(projectWith(`${MINIMAL}await: { heartbeat: 90 }\n`), { starterAgents: STARTER }).awaitSettings.heartbeat).toBe(90);
     });
 
-    it('names the three await messages and the updated global keys in the Errors table, as the loader says them', () => {
+    it('names the await messages and the updated global keys in the Errors table, as the loader says them', () => {
       const errors = flat(sectionOfDoc('Errors you may see'));
       const cases: [string, string][] = [
         ['await: must be a map', 'await: 5\n'],
         ['await: unknown key "interval"', 'await: { interval: 5 }\n'],
         ['await: heartbeat must be a positive number of seconds, at most 2147483', 'await: { heartbeat: 0 }\n'],
+        ['await: max_heartbeat must be a positive number of seconds, at most 2147483', 'await: { max_heartbeat: 0 }\n'],
       ];
       for (const [message, yaml] of cases) {
         expect(() => loadAgentFile(projectWith(MINIMAL + yaml))).toThrow(message);
         expect(errors, message).toContain(`\`${message.replace('"interval"', '"<key>"')}\``);
       }
+      expect(errors).toContain('`await: max_heartbeat (<max>) must be at least heartbeat (<heartbeat>)`');
+      expect(() => loadCatalog(projectWith(`${MINIMAL}await: { heartbeat: 600, max_heartbeat: 300 }\n`), { starterAgents: STARTER })).toThrow(/await: max_heartbeat \(300\) must be at least heartbeat \(600\)/);
       expect(errors).toContain('a key other than `models.tiers`, `models.parallel`, `routing`, `await` and `hosts`');
       const where = useGlobalConfig('agents: {}\n');
       expect(() => loadCatalog(projectWith(MINIMAL), { starterAgents: STARTER })).toThrow(/models\.tiers, models\.parallel, routing, await and hosts/);
@@ -347,6 +363,10 @@ describe('docs/configuration.md', () => {
 
     it('tells the changelog that a global file with await needs this version', () => {
       expect(CHANGELOG).toMatch(/global file that holds `await` needs this version/);
+    });
+
+    it('tells the changelog that an older subzero refuses a global file with max_heartbeat', () => {
+      expect(CHANGELOG).toMatch(/global file that holds `await\.max_heartbeat` is rejected with an unknown-key error by older subzero versions/);
     });
   });
 
