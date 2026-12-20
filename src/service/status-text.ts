@@ -3,7 +3,7 @@
 // The one owner of the wording of a task's state: every reply that tells a parent
 // or a person whether a child has started, and every result text, comes through
 // here, so that no front end imports another front end for it.
-import type { StarterResult } from '../config/agent-config.js';
+import { STARTER_LIMITS, type StarterResult } from '../config/agent-config.js';
 import { isTaskId } from '../core/ids.js';
 import { isUnavailable, type AttachInvocation, type DomainEvent, type FailureKind, type LeftoverProcess, type LeftoverReport, type LiveStatus, type Measure, type Result, type SessionUsage, type WorkspaceFacts, type WorkspaceRecord } from '../core/types.js';
 import type { CollectReply, ContinueReply, DelegateReply, DiscardReply, TaskListing } from './delegation-service.js';
@@ -359,5 +359,9 @@ export function formatStarterResult(result: StarterResult): string[] {
   const name = (entry: string) => (entry === 'medium' ? 'the medium tier' : `the ${entry} agent`);
   const lines = [`added ${result.added.map(name).join(', ')}`];
   if (result.present.length > 0) lines.push(`already there: ${result.present.map(name).join(', ')}`);
+  const limits = (['general', 'fallback'] as const)
+    .filter((entry) => result.added.includes(entry))
+    .map((entry) => `${name(entry)} max_turns ${STARTER_LIMITS[entry].max_turns} and max_tokens ${STARTER_LIMITS[entry].max_tokens}`);
+  if (limits.length > 0) lines.push(`limits written to .agents/subzero.yaml (edit or remove them there): ${limits.join('; ')}`);
   return lines;
 }

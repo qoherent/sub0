@@ -91,7 +91,10 @@ describe('pi /subzero init', () => {
     const root = tempDir();
     const { fake, subagentText } = await session(root);
     await fake.command('subzero', 'init local/qwen --thinking low --timeout 60');
-    expect(fake.notifications.at(-1)).toBe('added the medium tier, the general agent, the fallback agent');
+    expect(fake.notifications.at(-1)).toBe(
+      'added the medium tier, the general agent, the fallback agent\n' +
+        'limits written to .agents/subzero.yaml (edit or remove them there): the general agent max_turns 140 and max_tokens 40000000; the fallback agent max_turns 50 and max_tokens 20000000',
+    );
     const yaml = readFileSync(agentFile(root), 'utf8');
     expect(yaml).toMatch(/model: local\/qwen/);
     expect(yaml).toMatch(/thinking: low/);

@@ -294,6 +294,8 @@ writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NA
       expect(getAgent(root, 'general')).toMatchObject({ timeout: 7, tools: ['read'], model: 'a/b' });
       expect(getAgent(root, 'fallback').tools).toEqual(READ_ONLY);
       expect(out.join('\n')).toMatch(/added.*fallback/s);
+      expect(out.join('\n')).toContain('the fallback agent max_turns 50 and max_tokens 20000000');
+      expect(out.join('\n')).not.toContain('the general agent max_turns');
     });
 
     it('refuses naming both hosts, exits non-zero and writes nothing when default is on another host', async () => {
@@ -326,7 +328,10 @@ writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NA
       const root = tempDir();
       const { run, out, err } = cli(root);
       expect(await run('init', 'local/qwen')).toBe(0);
-      expect(out).toEqual(['added the medium tier, the general agent, the fallback agent']);
+      expect(out).toEqual([
+        'added the medium tier, the general agent, the fallback agent',
+        'limits written to .agents/subzero.yaml (edit or remove them there): the general agent max_turns 140 and max_tokens 40000000; the fallback agent max_turns 50 and max_tokens 20000000',
+      ]);
       expect(err).toEqual([]);
       expect(getAgent(root, 'general')).toMatchObject({ model: 'local/qwen', thinking: 'medium' });
     });
