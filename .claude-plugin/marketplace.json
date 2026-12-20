@@ -9,8 +9,8 @@
       "name": "subzero",
       "source": {
         "source": "archive",
-        "url": "https://github.com/qoherent/sub0/releases/download/v0.2.0-preview.3/subzero-0.2.0-preview.3.zip",
-        "sha256": "0e8c4e7837a2ab9428504ee9643570839283039720bcdd1f78010e53ef063872"
+        "url": "https://github.com/qoherent/sub0/releases/download/v0.2.0-preview.4/subzero-0.2.0-preview.4.zip",
+        "sha256": "0a927a4ffe2ea8eb243e24716e3ebbdfca60916cd8721acb39852e2e82ac59a5"
       },
       "description": "Delegate a skill's work to an isolated pi child on another model, through one MCP tool."
     }
