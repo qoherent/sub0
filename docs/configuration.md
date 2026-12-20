@@ -151,8 +151,8 @@ Rules:
 has gone quiet or has spent too much. Three more keys on an agent do. All of them
 are off unless you set them: an agent that omits them runs exactly as it did
 before, and the built-in agents carry none. The one place subzero writes them for
-you is the `general` and `fallback` entries that `subzero init <model>` adds to a
-new file: they carry `max_turns` and `max_tokens`, never `idle_timeout`. The values
+you is the `general` and `fallback` entries that `subzero init <model>` adds when
+a file lacks them: they carry `max_turns` and `max_tokens`, never `idle_timeout`. The values
 are in [Built-in agents](#built-in-agents), and
 [the archetypes](../skills/new-agent/archetypes.md) list measured values for
 an explorer, a builder, a reviewer and a trainer.
@@ -917,7 +917,7 @@ whatever other agents it defines:
   run with no limit, as they always did;
 - a project agent with the same name replaces the built-in one.
 
-The starter entries that `subzero init <model>` writes into a new file are
+The starter entries that `subzero init <model>` writes are
 different from the built-ins: they are written into the file, where you can read,
 edit or remove them.
 
