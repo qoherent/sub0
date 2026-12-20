@@ -149,8 +149,13 @@ Rules:
 
 `timeout` ends a child that runs too long, but nothing in it notices a child that
 has gone quiet or has spent too much. Three more keys on an agent do. All of them
-are off unless you set them: subzero writes none of them for you, `subzero init`
-suggests none, and an agent that omits them runs exactly as it did before.
+are off unless you set them: an agent that omits them runs exactly as it did
+before, and the built-in agents carry none. The one place subzero writes them for
+you is the `general` and `fallback` entries that `subzero init <model>` adds to a
+new file: they carry `max_turns` and `max_tokens`, never `idle_timeout`. The values
+are in [Built-in agents](#built-in-agents), and
+[the archetypes](../skills/new-agent/archetypes.md) list measured values for
+an explorer, a builder, a reviewer and a trainer.
 
 ```yaml
 agents:
@@ -159,8 +164,8 @@ agents:
     tools: [read, bash, edit, write]
     timeout: 3600
     idle_timeout: 1800
-    max_turns: 100
-    max_tokens: 20000000
+    max_turns: 140
+    max_tokens: 40000000
 ```
 
 - **`idle_timeout`.** Seconds with no pi event of any kind. Streamed tool output
@@ -174,11 +179,11 @@ agents:
   nothing either. A short `idle_timeout` can trip in all of these. Leave it out
   for an agent that trains models, or widen it and set `PYTHONUNBUFFERED=1`.
 - **`max_turns`.** A pi turn is one model round inside a run, not a subzero turn.
-  With `max_turns: 100` a child may run 100 pi turns and the 101st stops it before
+  With `max_turns: 140` a child may run 140 pi turns and the 141st stops it before
   it spends tokens.
 - **`max_tokens`.** The tokens of the turn, measured as the `usage: tokens` line
   of a result measures them, so `max_tokens` counts cache reads. A child at 491K
-  context spends about 0.5M tokens a round, so `max_tokens: 20000000` is about 40
+  context spends about 0.5M tokens a round, so `max_tokens: 40000000` is about 80
   rounds. pi reports the figure after each finished message, so a run can pass the
   limit by one model response before it stops. When pi gives no figure, or the
   usage of a resumed turn cannot be measured, the limit does not trip and the task
@@ -908,7 +913,24 @@ whatever other agents it defines:
   host: the general tool list for `general`, a read-only list for `fallback`
   (for pi, the same lists the example above shows);
 - there is no execution timeout, and there are no skills;
+- they carry no `idle_timeout`, `max_turns` or `max_tokens`: the built-in agents
+  run with no limit, as they always did;
 - a project agent with the same name replaces the built-in one.
+
+The starter entries that `subzero init <model>` writes into a new file are
+different from the built-ins: they are written into the file, where you can read,
+edit or remove them.
+
+| Starter entry | `max_turns` | `max_tokens` | `idle_timeout` |
+|---|---|---|---|
+| `general` | 140 | 40000000 | none |
+| `fallback` | 50 | 20000000 | none |
+
+The starter agents carry no `idle_timeout` because they must run on any model, and
+a model that is prefilling a long context or compiling quietly sends no event, so a
+short idle limit would stop it. A starter entry carries no `await:` block either;
+the `await` default of a 600 second heartbeat with a ceiling of three times that
+stays. An entry that is already in your file is never changed.
 
 If the child driver offers no starter tools, delegation fails with an error that
 names the host.
@@ -993,7 +1015,10 @@ setup needs an agent to run it.
 `init <model>` is unchanged by the global file. It writes the project file only, never the global file: it
 adds a `medium` tier (with that host, model and thinking), a `general` agent
 with the full tool list and a read-only `fallback` agent, each only when the
-file lacks it. It preserves existing entries and lines, except
+file lacks it. The two agents carry limits: `general` gets `max_turns: 140` and
+`max_tokens: 40000000`, and `fallback` gets 50 and 20000000, so a runaway child in
+a new project stops with no further setup. The report of the command names the
+limits it wrote, and an entry that is already in the file is left as it is. It preserves existing entries and lines, except
 that it rewrites an empty or flow-style map when adding entries to it. It
 refuses and writes
 nothing when the pi check fails, the existing file fails to load for a reason

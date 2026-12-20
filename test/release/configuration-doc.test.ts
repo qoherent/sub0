@@ -404,6 +404,21 @@ describe('docs/configuration.md', () => {
       expect(text).toContain('PYTHONUNBUFFERED=1');
     });
 
+    it('says the built-ins carry none, init writes two of the keys and never idle_timeout, and links the archetypes', () => {
+      const raw = sectionOfDoc('Containing a runaway child');
+      const text = flat(raw);
+      expect(text).not.toContain('suggests none');
+      expect(text).toContain('the built-in agents carry none');
+      expect(text).toMatch(/they carry `max_turns` and `max_tokens`, never `idle_timeout`/);
+      expect(raw).toContain('(../skills/new-agent/archetypes.md)');
+    });
+
+    it('loads the page example and reads back 140 turns and 40000000 tokens', () => {
+      const [first] = yamlBlocks('Containing a runaway child');
+      const catalog = loadCatalog(projectWith(`${MINIMAL.split('agents:')[0]}${first!}`), { starterAgents: STARTER });
+      expect(catalog.entries.get('builder')).toMatchObject({ maxTurns: 140, maxTokens: 40000000, idleTimeout: 1800 });
+    });
+
     it('names the three failure kinds in the settle-event row and the troubleshooting table', () => {
       const event = flat(sectionOfDoc('The settle event (pi)'));
       const errors = flat(sectionOfDoc('Errors you may see'));
@@ -421,6 +436,28 @@ describe('docs/configuration.md', () => {
 
     it('tells an extension that a run carries one more internal variable', () => {
       expect(flat(sectionOfDoc('What a child run tells an extension'))).toContain('`SUBZERO_RUN_TASK`');
+    });
+  });
+
+  describe('the starter limits', () => {
+    it('Built-in agents says the built-ins carry no limit and gives the starter values', () => {
+      const text = flat(sectionOfDoc('Built-in agents'));
+      expect(text).toMatch(/they carry no `idle_timeout`, `max_turns` or `max_tokens`/);
+      expect(text).toMatch(/\| `general` \| 140 \| 40000000 \| none \|/);
+      expect(text).toMatch(/\| `fallback` \| 50 \| 20000000 \| none \|/);
+      expect(text).toContain('a short idle limit would stop it');
+      expect(text).toContain('An entry that is already in your file is never changed');
+    });
+
+    it('Writing the file with init says the quick path writes the limits and the report names them', () => {
+      const text = flat(sectionOfDoc('Writing the file with `init`'));
+      expect(text).toMatch(/`general` gets `max_turns: 140` and `max_tokens: 40000000`, and `fallback` gets 50 and 20000000/);
+      expect(text).toContain('The report of the command names the limits it wrote');
+      expect(text).toContain('It writes tiers and limits only, never agents');
+    });
+
+    it('the README quick-path paragraph mentions the limits', () => {
+      expect(README).toMatch(/`general` and `fallback` entries it adds carry `max_turns` and `max_tokens` limits \(140 turns and 40M tokens, and 50 turns and 20M tokens\)/);
     });
   });
 

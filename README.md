@@ -154,7 +154,10 @@ Optional arguments are `--timeout <seconds>` (optional; no deadline by default) 
 `--thinking <level>` (default medium). If pi is not installed, it says so and
 writes nothing. In an existing file, init adds missing starter entries and
 keeps existing settings; it refuses incompatible or invalid entries. Empty or
-flow-style maps are rewritten to add missing entries.
+flow-style maps are rewritten to add missing entries. The `general` and `fallback`
+entries it adds carry `max_turns` and `max_tokens` limits (140 turns and 40M
+tokens, and 50 turns and 20M tokens) so a runaway child stops in a new project; see
+[the configuration page](docs/configuration.md#built-in-agents).
 
 Compound-engineering asks for the tiers `small`, `medium` and `large`. The
 `medium` tier routes mid-tier work, and `small` and `large` route theirs when
