@@ -2,7 +2,7 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
-import { AWAIT_HEARTBEAT_DEFAULT, configuredTierNames, describedAgents, getAwaitSettings, requiresAgent } from '../config/agent-config.js';
+import { AWAIT_HEARTBEAT_DEFAULT, awaitCeiling, configuredTierNames, describedAgents, getAwaitSettings, requiresAgent, type AwaitSettings } from '../config/agent-config.js';
 import { AGENT_PARAM_DESCRIPTION, agentListText, DEFAULT_AGENT_SENTENCE } from '../config/agent-list.js';
 import { TIER_WORDS } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
@@ -13,6 +13,7 @@ import { parsePriority } from '../service/priority.js';
 import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
+import { decideHeartbeat, secondsToMs, taskStateOf } from './heartbeat.js';
 import { formatDiscardBatch, formatInterval, formatTaskListing, heartbeatHeadline, parseStatusFilter, STATUS_VALUES, stillRunningClause } from './replies.js';
 import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
@@ -25,8 +26,15 @@ const describe = (reply: Parameters<typeof describeTaskReply>[0]) =>
   withNotice(describeTaskReply(reply, undefined, names), 'notice' in reply ? reply.notice : undefined);
 const TASKS_DESCRIPTION = 'List this session\'s running and queued tasks with what each is doing now, and count the settled ones; or give task to inspect one task. Give status to choose the list: running (running and queued), settled, or all (newest first).';
 const STATUS_DESCRIPTION = 'running: running and queued tasks. settled: tasks that have ended. all: every task, newest first. Omit it for running and queued tasks and a count of the settled ones. Not with task.';
-const AWAIT_DESCRIPTION =
-  `Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends; call this tool again if you need their results before finishing the turn. A message the user types ends either wait and the children keep running. The wait also returns after a fixed interval, ${formatInterval(AWAIT_HEARTBEAT_DEFAULT)} unless configured, with the results that are ready and a status line for each task still running; that is routine, no task is stopped, and you may call this tool again to keep waiting.`;
+/** The model-facing text of subzero_await, with the interval and the ceiling of the project's await settings. */
+function awaitDescription(settings: AwaitSettings): string {
+  const interval = formatInterval(settings.heartbeat);
+  const ceiling = awaitCeiling(settings);
+  const wait = ceiling > settings.heartbeat
+    ? `after an interval of ${interval}, and up to ${formatInterval(ceiling)} while every running task is still active`
+    : `after an interval of ${interval}`;
+  return `Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends; call this tool again if you need their results before finishing the turn. A message the user types ends either wait and the children keep running. The wait also returns ${wait}, with the results that are ready and a status line for each task still running; that is routine, no task is stopped, and you may call this tool again to keep waiting.`;
+}
 const WAIT_FOR_DESCRIPTION = 'all (the default): wait until every named task has a result. any: return as soon as one named task has a result that was not collected before.';
 const IDLE_ANY_NOTE = 'note: no named task can produce a new result (each one was collected, belongs to another process or was abandoned), so this call did not wait';
 const hasResult = (reply: CollectReply) => reply.kind === 'result' || reply.kind === 'results';
@@ -110,10 +118,14 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       if (!activeSession.closed) sendCompletion(pi, notice);
     }).catch(() => {});
   };
-  /** The seconds a subzero_await waits before it returns a snapshot, read for each call; 600 when the agent file does not load. */
-  const heartbeatSeconds = (): number => {
-    try { return getAwaitSettings(projectRoot).heartbeat; }
-    catch { return AWAIT_HEARTBEAT_DEFAULT; }
+  const loadAwaitSettings = (): AwaitSettings => {
+    try { return getAwaitSettings(projectRoot); }
+    catch { return { heartbeat: AWAIT_HEARTBEAT_DEFAULT }; }
+  };
+  /** The heartbeat and the ceiling of a subzero_await in whole milliseconds, read for each call; the defaults when the agent file does not load. */
+  const awaitTiming = (): { heartbeatMs: number; ceilingMs: number } => {
+    const settings = loadAwaitSettings();
+    return { heartbeatMs: secondsToMs(settings.heartbeat), ceilingMs: secondsToMs(awaitCeiling(settings)) };
   };
   const getService = () => {
     if (!service) throw new Error('subzero session has not started');
@@ -293,7 +305,9 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   });
   pi.registerTool({
     name: 'subzero_await', label: 'Await subzero tasks',
-    description: AWAIT_DESCRIPTION,
+    description: awaitDescription({ heartbeat: AWAIT_HEARTBEAT_DEFAULT }),
+    // The figures are the project's own, read when the tools are declared to the model.
+    prepareLoadout: () => ({ descriptions: { subzero_await: awaitDescription(loadAwaitSettings()) } }),
     parameters: Type.Object({
       tasks: Type.Array(Type.String()),
       wait_for: Type.Optional(Type.String({ enum: ['all', 'any'], description: WAIT_FOR_DESCRIPTION })),
@@ -310,10 +324,31 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
         if (signal?.aborted) abort();
         else signal?.addEventListener('abort', abort, { once: true });
         const typing = startWait();
-        // The heartbeat ends the wait through the same signal path as a typed message, and cancels nothing.
+        // The heartbeat ends the wait through the same signal path as a typed message, and cancels nothing. When an interval
+        // ends it checks the tasks without marking any result collected, and either aborts `beat` or arms the next interval.
         const beat = new AbortController();
-        const seconds = heartbeatSeconds();
-        const timer = setTimeout(() => beat.abort(), seconds * 1000);
+        const { heartbeatMs, ceilingMs } = awaitTiming();
+        let waitedMs = 0;
+        let ended = false;
+        let timer: NodeJS.Timeout | undefined;
+        const check = async (delayMs: number): Promise<void> => {
+          if (ended) return;
+          waitedMs += delayMs;
+          try {
+            if (waitedMs < ceilingMs) {
+              const peeks = await Promise.all(ids.map((id) => svc.collect(id, { onlyNew: true, mark: false })));
+              if (ended) return;
+              const decision = decideHeartbeat({ waitedMs, heartbeatMs, ceilingMs, nowMs: Date.now(), tasks: peeks.map(taskStateOf) });
+              if (decision.kind === 'defer') { arm(decision.delayMs); return; }
+            }
+          } catch {
+            // A check that cannot be made returns the snapshot.
+            if (ended) return;
+          }
+          beat.abort();
+        };
+        const arm = (delayMs: number) => { timer = setTimeout(() => void check(delayMs), delayMs); };
+        arm(heartbeatMs);
         let returned!: () => void;
         const call = new Promise<void>((resolve) => (returned = resolve));
         for (const id of ids) awaiting.set(id, (awaiting.get(id) ?? new Set()).add(call));
@@ -327,7 +362,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
           // A heartbeat: the timer fired, no message was typed and a named task is unfinished. An any wait that has a result is not one.
           const heartbeat = beat.signal.aborted && !typing.ended() && unfinished > 0 && !(any && (idle || replies.some(hasResult)));
           let text = replies.map(describe).join('\n\n');
-          if (heartbeat) text = `${heartbeatHeadline({ seconds, results: replies.filter(hasResult).length, running: unfinished })}\n\n${text}`;
+          if (heartbeat) text = `${heartbeatHeadline({ seconds: waitedMs / 1000, results: replies.filter(hasResult).length, running: unfinished })}\n\n${text}`;
           else if (any) text = `${idle ? IDLE_ANY_NOTE : anyHeadline(replies)}\n\n${text}`;
           if (typing.ended()) text += `\n\n${TYPED_NOTE}`;
           // A task that is still running reports by completion notice: after a typed message, a heartbeat, and an any wait that returned early.
@@ -342,6 +377,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
           }
           return text;
         } finally {
+          ended = true;
           clearTimeout(timer);
           signal?.removeEventListener('abort', abort);
           typing.done();

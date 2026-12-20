@@ -74,10 +74,20 @@ component PiExtension {
     at once with a note and does not wait. An any wait ends on the same signals
     as an all wait, a mid-turn user message, an abort or the heartbeat.
 
-    The *heartbeat* is the fixed interval after which a subzero_await call
-    with a named task that has not settled returns, read from the await
-    settings at each call, 600 seconds when none is set, and never a parameter
-    of any tool call.
+    The *heartbeat* is the interval after which a subzero_await call with a
+    named task that has not settled checks whether to return or to wait one
+    more interval, read from the await settings at each call, 600 seconds when
+    none is set, and never a parameter of any tool call. The *ceiling* is the
+    longest that such a call waits for the heartbeat to pass, read from the
+    await settings at each call, three times the heartbeat when no maximum is
+    set. A running task is *active* when its live status has a last event no
+    older than 60 seconds.
+
+    The description of the subzero_await tool states the interval and, when
+    the ceiling is above it, the ceiling up to which the wait continues while
+    every running task is active. It is built from the await settings of the
+    project each time the tools are declared to the model, and from the
+    default settings when the agent file does not load.
 
     The *still-running clause* is the one sentence that every reply and tool
     description of PiExtension gives about tasks that have not settled: that
@@ -270,9 +280,16 @@ component PiExtension {
     its result once.
 
     When the heartbeat passes during a subzero_await call with no mid-turn
-    user message and a named task that has not settled, return at once with
+    user message and a named task that has not settled, check the tasks that
+    the call names without marking any result collected. When a task is
+    running and every running task is active, and the call has waited less
+    than the ceiling, keep waiting for one more interval, or for what is left
+    of the ceiling when that is shorter, and check again then. Queued tasks
+    are left out of the check, and a running task with no live status yet is
+    not active. A check that cannot be made counts as a return. Return at
+    once, when the check does not defer, with
     a headline that says the pause is routine, that no task was stopped, how
-    long the interval is, how many results the reply gives and how many
+    long the call waited, how many results the reply gives and how many
     tasks are still running, that a long compute, compile or training step
     can run without output so the parent model should check before it
     cancels, and that it can call subzero_await again, send a follow-up message
@@ -284,7 +301,9 @@ component PiExtension {
     arrives with it wins, so the reply is the one of the message. When every
     named task settles as the heartbeat passes, return the results as a plain
     reply with no heartbeat text, and a task of another process or an any wait
-    with nothing to wait for never gives a heartbeat.
+    with nothing to wait for never gives a heartbeat. The check runs only
+    when an interval ends, so a task that goes quiet between two checks does
+    not end the call before the next one.
 
     When a task that the call did not wait for settles, send its
     completion notice
@@ -436,8 +455,9 @@ component PiExtension {
     A mid-turn user message must never cancel a task or end a turn of the
     pi session, and a wait that it ends must leave every child running.
 
-    The heartbeat must never cancel a task, end a child run or be read from
-    the call of a tool, and no reply of PiExtension may tell the parent model
+    The heartbeat and the ceiling must never cancel a task, end a child run
+    or be read from the call of a tool, a deferred check must never mark a
+    result collected, and no reply of PiExtension may tell the parent model
     that it need not wait again for tasks that are still running.
 
     A cancel through the subzero_cancel tool must never give the parent model a
@@ -519,9 +539,34 @@ component PiExtension {
     and says to wait for them.
 
     A subzero_await call that names one task that has run for 25 minutes
-    returns at the heartbeat with the status line and live part of that task
-    and the offer to await again, leaves it running, and a second call waits
-    for another interval.
+    and that streams events without pause does not return at 10 or 20
+    minutes. It returns at 30 minutes with the status line and live part of
+    that task and a headline that says it waited 30 minutes, leaves the task
+    running, and a second call starts a new wait.
+
+    A subzero_await call that names two running tasks, one of which streams
+    and one of which has run a command without output for four minutes,
+    returns at the heartbeat.
+
+    A subzero_await call that names one running task that streams and one
+    queued task keeps waiting past the heartbeat, and a call that names only
+    queued tasks returns at the heartbeat.
+
+    A subzero_await call that names a running task with no live status yet
+    returns at the heartbeat.
+
+    With the default heartbeat, a subzero_await call that names one task that
+    streams until 650 seconds and then goes quiet defers at 600 seconds and
+    returns at 1200 seconds.
+
+    With a maximum of 1000 seconds and a heartbeat of 600, a subzero_await
+    call that names a streaming task defers at 600 seconds and returns at
+    1000 seconds, and with a maximum equal to the heartbeat it returns at the
+    heartbeat.
+
+    A subzero_await call that has deferred at the heartbeat twice returns the
+    reply of a typed message when one arrives, and returns the plain result
+    when its task settles.
 
     A subzero_await call that names two tasks, one of which settles after four
     minutes, returns at the heartbeat with the whole result of the settled task
@@ -703,11 +748,16 @@ component PiExtension {
     child only during a turn, and the /subzero command stops them while pi is
     idle.
 
-    The heartbeat is fixed in the configuration and is not a parameter of the
-    tool, because a timeout that the parent model chooses is what the first
-    design removed, and a parameter that a model never sets leaves a hung
-    child blocking its parent until a person types. It returns a calm snapshot
-    and cancels nothing, because a quiet child may be computing.
+    The heartbeat and the ceiling are set in the configuration and are not
+    a parameter of the tool, because a timeout that the parent model
+    chooses is what the first design removed, and a parameter that a model
+    never sets leaves a hung child blocking its parent until a person
+    types. It returns a calm snapshot and cancels nothing, because a quiet
+    child may be computing. The wait extends past the heartbeat only while
+    every running task is active, so that a busy child does not wake the
+    parent at each interval, and a ceiling bounds it, because a child that
+    runs nonstop with no limit set would otherwise block the parent as the
+    first design did.
 
     A cancel through the subzero_cancel tool sends no stop notice because its
     result already tells the parent model, and a notice that arrives a turn

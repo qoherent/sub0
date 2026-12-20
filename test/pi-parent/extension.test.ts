@@ -1272,11 +1272,16 @@ describe('pi await heartbeat', () => {
     (fake.messages as [{ customType: string; content: string }, unknown][]).filter(([message]) => message.customType === 'subzero-completion').map(([message]) => message.content);
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  async function session(heartbeat: number | null) {
-    const root = makeProject(heartbeat === null ? TIERED_YAML : `${TIERED_YAML}await:\n  heartbeat: ${heartbeat}\n`);
+  async function session(heartbeat: number | null, options: { maxHeartbeat?: number; yaml?: string } = {}) {
+    const base = options.yaml ?? TIERED_YAML;
+    const block = heartbeat === null && options.maxHeartbeat === undefined
+      ? ''
+      : `await:\n${heartbeat !== null ? `  heartbeat: ${heartbeat}\n` : ''}${options.maxHeartbeat !== undefined ? `  max_heartbeat: ${options.maxHeartbeat}\n` : ''}`;
+    const root = makeProject(`${base}${block}`);
     const { port, runs } = manualPort({ steers: true, resume: true });
     const fake = fakePi(root);
-    registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} }));
+    const svc = new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel: kernelWithPort(port), warn: () => {} });
+    registerPiExtension(fake.api, () => svc);
     await fake.emit('session_start');
     const run = (name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
       fake.tools.get(name)!.execute('call', args, signal, undefined, fake.context as any);
@@ -1286,8 +1291,257 @@ describe('pi await heartbeat', () => {
       for (const r of runs) r.emit({ kind: 'prompt_sent' });
       return ids;
     };
-    return { root, runs, fake, run, start };
+    return { root, runs, fake, run, start, svc };
   }
+
+  /** A live status whose last event is `ageSeconds` old. */
+  const liveAt = (ageSeconds: number) => {
+    const at = new Date(Date.now() - ageSeconds * 1000).toISOString();
+    return { kind: 'live_status', status: { piTurns: 1, lastEventAt: at, tokens: 1, contextPercent: 1, updatedAt: at } } as const;
+  };
+  /** How long a call took to settle, in seconds, with its reply text. */
+  async function timed(call: Promise<{ content: { type: string; text?: string }[] }>) {
+    const began = Date.now();
+    const reply = await call;
+    return { seconds: (Date.now() - began) / 1000, text: textOf(reply) };
+  }
+
+  it('peeks a running task without marking it and reads its live status (the stop condition of the activity check)', async () => {
+    const { runs, fake, svc, start } = await session(null);
+    const [id] = await start('long job');
+    runs[0]!.emit(liveAt(2));
+    const peek = await svc.collect(id!, { onlyNew: true, mark: false });
+    expect(peek).toMatchObject({ kind: 'running', live: { lastEventAt: expect.any(String) } });
+    // A second peek still sees it: a non-marking peek takes nothing.
+    expect((await svc.collect(id!, { onlyNew: true, mark: false })).kind).toBe('running');
+    runs[0]!.settle({ lastAssistantText: 'done' });
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE1: keeps waiting while the task streams, returns at the ceiling saying what it waited, and a new await starts a new cycle', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const [id] = await start('long job');
+    runs[0]!.emit(liveAt(0));
+    let returned = false;
+    const first = timed(run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; }));
+    await sleep(500);
+    expect(returned).toBe(false);
+    const { seconds, text } = await first;
+    expect(seconds).toBeGreaterThanOrEqual(0.85);
+    expect(seconds).toBeLessThan(1.3);
+    expect(text).toMatch(/^heartbeat: this call waited 0\.9 seconds and returns a status snapshot/);
+    expect(runs[0]!.cancelled).toBe(false);
+    runs[0]!.emit(liveAt(0));
+    returned = false;
+    const second = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await sleep(500);
+    expect(returned).toBe(false);
+    expect(textOf(await second)).toMatch(/^heartbeat: this call waited 0\.9 seconds/);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE2: returns at the first interval when one running task is quiet', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const ids = await start('streaming', 'in a long command');
+    runs[0]!.emit(liveAt(0));
+    runs[1]!.emit(liveAt(300));
+    const { seconds, text } = await timed(run('subzero_await', { tasks: ids }));
+    expect(seconds).toBeLessThan(0.6);
+    expect(text).toMatch(/^heartbeat: this call waited 0\.3 seconds/);
+    for (const r of runs) r.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE4: returns at the first interval for a running task that has no live status yet', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const [id] = await start('just started');
+    const { seconds, text } = await timed(run('subzero_await', { tasks: [id] }));
+    expect(seconds).toBeLessThan(0.6);
+    expect(text).toMatch(/^heartbeat: this call waited 0\.3 seconds/);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE5: defers at the first check and returns at the second when the task went quiet in between', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const [id] = await start('long job');
+    runs[0]!.emit(liveAt(0));
+    setTimeout(() => runs[0]!.emit(liveAt(61)), 400);
+    const { seconds, text } = await timed(run('subzero_await', { tasks: [id] }));
+    expect(seconds).toBeGreaterThanOrEqual(0.55);
+    expect(seconds).toBeLessThan(0.85);
+    expect(text).toMatch(/^heartbeat: this call waited 0\.6 seconds/);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('turns a peek that rejects into a heartbeat return, with no unhandled rejection and no timer left', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    const realSet = globalThis.setTimeout;
+    const armed: unknown[] = [];
+    const cleared = new Set<unknown>();
+    const realClear = globalThis.clearTimeout;
+    const set = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      const handle = realSet(fn, ms, ...rest);
+      if (ms === 300) armed.push(handle);
+      return handle;
+    }) as typeof setTimeout);
+    const clear = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((handle: Parameters<typeof clearTimeout>[0]) => {
+      cleared.add(handle);
+      return realClear(handle);
+    }) as typeof clearTimeout);
+    try {
+      const { runs, fake, run, start, svc } = await session(0.3);
+      const [id] = await start('long job');
+      runs[0]!.emit(liveAt(0));
+      const pending = timed(run('subzero_await', { tasks: [id] }));
+      await sleep(100);
+      vi.spyOn(svc, 'collect').mockRejectedValueOnce(new Error('store unreadable'));
+      const { seconds, text } = await pending;
+      expect(seconds).toBeLessThan(0.6);
+      expect(text).toMatch(/^heartbeat: this call waited 0\.3 seconds/);
+      await sleep(50);
+      expect(unhandled).toEqual([]);
+      expect(armed).toHaveLength(1);
+      expect(armed.every((handle) => cleared.has(handle))).toBe(true);
+      runs[0]!.settle();
+      await fake.emit('session_shutdown', { reason: 'quit' });
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('covers AE6: returns at max_heartbeat, shortening the last wait', async () => {
+    const { runs, fake, run, start } = await session(0.3, { maxHeartbeat: 0.5 });
+    const [id] = await start('long job');
+    runs[0]!.emit(liveAt(0));
+    const { seconds, text } = await timed(run('subzero_await', { tasks: [id] }));
+    expect(seconds).toBeGreaterThanOrEqual(0.45);
+    expect(seconds).toBeLessThan(0.8);
+    expect(text).toMatch(/^heartbeat: this call waited 0\.5 seconds/);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE7: a max_heartbeat equal to the heartbeat never waits past the first interval', async () => {
+    const { runs, fake, run, start } = await session(0.3, { maxHeartbeat: 0.3 });
+    const [id] = await start('long job');
+    runs[0]!.emit(liveAt(0));
+    const { seconds, text } = await timed(run('subzero_await', { tasks: [id] }));
+    expect(seconds).toBeLessThan(0.6);
+    expect(text).toMatch(/^heartbeat: this call waited 0\.3 seconds/);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE8: a typed message after a deferral gives the typed-message reply, with no heartbeat text', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const [id] = await start('long job');
+    runs[0]!.emit(liveAt(0));
+    const pending = run('subzero_await', { tasks: [id] });
+    await sleep(450);
+    await fake.emit('input', STEER);
+    const text = textOf(await pending);
+    expect(text).toMatch(/you sent a message, so this call stopped waiting/);
+    expect(text).not.toMatch(/heartbeat/);
+    runs[0]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE8: a task that settles after a deferral gives its plain result, with no heartbeat text', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const [id] = await start('long job');
+    runs[0]!.emit(liveAt(0));
+    const pending = run('subzero_await', { tasks: [id] });
+    await sleep(450);
+    runs[0]!.settle({ lastAssistantText: 'finished after a deferral' });
+    const text = textOf(await pending);
+    expect(text).toContain('finished after a deferral');
+    expect(text).not.toMatch(/heartbeat/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('covers AE3: a running task that streams and a queued task behind it defer past the first interval', async () => {
+    const limited = TIERED_YAML.replace('  parallel:\n', '  parallel:\n    r9700/Qwen3.8: 1\n');
+    const { runs, fake, run } = await session(0.3, { yaml: limited });
+    const first = idOf(textOf(await run('subagent', { task: 'runs first' })));
+    await until(() => runs.length === 1);
+    runs[0]!.emit({ kind: 'prompt_sent' });
+    const second = idOf(textOf(await run('subagent', { task: 'queued behind' })));
+    runs[0]!.emit(liveAt(0));
+    const { seconds, text } = await timed(run('subzero_await', { tasks: [first, second] }));
+    expect(seconds).toBeGreaterThanOrEqual(0.85);
+    expect(text).toMatch(/^heartbeat: this call waited 0\.9 seconds/);
+    runs[0]!.settle();
+    await until(() => runs.length === 2);
+    runs[1]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('does not mark a result delivered early: a task that settles during a deferral is whole in the reply at the ceiling', async () => {
+    const { runs, fake, run, start } = await session(0.3);
+    const ids = await start('one', 'two');
+    runs[0]!.emit(liveAt(0));
+    runs[1]!.emit(liveAt(0));
+    const pending = timed(run('subzero_await', { tasks: ids }));
+    await sleep(450);
+    runs[0]!.settle({ lastAssistantText: 'the result that settled in between' });
+    runs[1]!.emit(liveAt(0));
+    const { text } = await pending;
+    expect(text).toMatch(/^heartbeat: this call waited/);
+    expect(text).toContain('1 result is given below');
+    expect(text).toContain('the result that settled in between');
+    expect(text).not.toMatch(/already delivered|delivered earlier/);
+    runs[1]!.settle();
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('leaves no heartbeat timer pending after a call that deferred twice and then returned', async () => {
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const armed: unknown[] = [];
+    const cleared = new Set<unknown>();
+    const set = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      const handle = realSet(fn, ms, ...rest);
+      if (ms === 300) armed.push(handle);
+      return handle;
+    }) as typeof setTimeout);
+    const clear = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((handle: Parameters<typeof clearTimeout>[0]) => {
+      cleared.add(handle);
+      return realClear(handle);
+    }) as typeof clearTimeout);
+    try {
+      const { runs, fake, run, start } = await session(0.3);
+      const [id] = await start('long job');
+      runs[0]!.emit(liveAt(0));
+      expect(textOf(await run('subzero_await', { tasks: [id] }))).toMatch(/^heartbeat: this call waited 0\.9 seconds/);
+      expect(armed).toHaveLength(3);
+      expect(cleared.has(armed[armed.length - 1])).toBe(true);
+      runs[0]!.settle();
+      await fake.emit('session_shutdown', { reason: 'quit' });
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
+  });
+
+  it('covers a broken config: the reader falls back to the 600 s heartbeat and its 1800 s ceiling', async () => {
+    const { root, runs, fake, run, start } = await session(0.3);
+    const [id] = await start('long job');
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'await: { heartbeat: 5, max_heartbeat: 1 }\n');
+    let returned = false;
+    const pending = run('subzero_await', { tasks: [id] }).then((reply) => { returned = true; return reply; });
+    await sleep(500);
+    expect(returned).toBe(false);
+    runs[0]!.settle({ lastAssistantText: 'late' });
+    expect(textOf(await pending)).toContain('late');
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
 
   it('covers AE1: returns a snapshot after the interval, stops nothing, and a second await waits another interval', async () => {
     const { runs, fake, run, start } = await session(0.3);
@@ -1401,11 +1655,39 @@ describe('pi await heartbeat', () => {
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 
-  it('covers R2: the await tool has no interval parameter, and the description names the fixed interval', async () => {
+  const awaitText = (fake: ReturnType<typeof fakePi>) => fake.tools.get('subzero_await')!.prepareLoadout?.({} as any)?.descriptions?.subzero_await as string;
+
+  it('covers R2 and R13: the await tool has no interval parameter, and the description names the default interval and the ceiling', async () => {
     const { fake } = await session(null);
     const tool = fake.tools.get('subzero_await')!;
     expect(Object.keys((tool.parameters as { properties: object }).properties)).toEqual(['tasks', 'wait_for']);
-    expect(tool.description).toMatch(/fixed interval, 10 minutes unless configured/);
+    for (const text of [tool.description, awaitText(fake)]) {
+      expect(text).toMatch(/after an interval of 10 minutes, and up to 30 minutes while every running task is still active/);
+      expect(text).not.toMatch(/fixed interval/);
+    }
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('states the project\'s own interval and ceiling in the description the model sees', async () => {
+    const heartbeat = await session(120);
+    expect(awaitText(heartbeat.fake)).toMatch(/after an interval of 2 minutes, and up to 6 minutes while every running task is still active/);
+    await heartbeat.fake.emit('session_shutdown', { reason: 'quit' });
+    const maximum = await session(120, { maxHeartbeat: 1800 });
+    expect(awaitText(maximum.fake)).toMatch(/after an interval of 2 minutes, and up to 30 minutes while/);
+    await maximum.fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('drops the ceiling clause when max_heartbeat equals the heartbeat', async () => {
+    const { fake } = await session(120, { maxHeartbeat: 120 });
+    expect(awaitText(fake)).toMatch(/The wait also returns after an interval of 2 minutes, with the results/);
+    expect(awaitText(fake)).not.toMatch(/up to/);
+    await fake.emit('session_shutdown', { reason: 'quit' });
+  });
+
+  it('falls back to the default figures in the description when the agent file does not load', async () => {
+    const { root, fake } = await session(120);
+    writeFileSync(path.join(root, '.agents', 'subzero.yaml'), 'await: 5\n');
+    expect(awaitText(fake)).toMatch(/after an interval of 10 minutes, and up to 30 minutes while/);
     await fake.emit('session_shutdown', { reason: 'quit' });
   });
 

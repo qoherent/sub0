@@ -134,8 +134,15 @@ export const AWAIT_HEARTBEAT_DEFAULT = 600;
 const AWAIT_HEARTBEAT_MAX = 2147483;
 
 export interface AwaitSettings {
-  /** Seconds a pi await waits before it returns a snapshot of the tasks still running. */
+  /** Seconds a pi await waits before it checks whether to return a snapshot of the tasks still running. */
   heartbeat: number;
+  /** The longest, in seconds, a pi await waits for the heartbeat to pass; left out when no file sets it. */
+  maxHeartbeat?: number;
+}
+
+/** The longest a pi await waits for the heartbeat to pass, in seconds: the maximum when set, else 3 times the heartbeat. */
+export function awaitCeiling(settings: AwaitSettings): number {
+  return settings.maxHeartbeat ?? Math.min(3 * settings.heartbeat, AWAIT_HEARTBEAT_MAX);
 }
 
 export interface AgentCatalog {
@@ -299,7 +306,7 @@ export function modelEndpoint(model: string): string {
 const TIER_KEYS = ['host', 'model', 'thinking'] as const;
 const AGENT_KEYS = ['description', 'skills', 'tools', 'extensions', 'workspace', 'timeout', 'idle_timeout', 'max_turns', 'max_tokens', 'tier', 'tiers'];
 const ROUTING_KEYS = ['hook', 'generic_agents'];
-const AWAIT_KEYS = ['heartbeat'];
+const AWAIT_KEYS = ['heartbeat', 'max_heartbeat'];
 
 const agentSchema = z.object({
   description: z.string().min(1, 'needs a description').optional(),
@@ -526,6 +533,10 @@ function build(readGlobal: () => string | null, projectText: string | null, opti
   }
   const routing = { ...global?.routing, ...project?.routing };
   const awaitSettings = { ...global?.awaitSettings, ...project?.awaitSettings };
+  const heartbeat = awaitSettings.heartbeat ?? AWAIT_HEARTBEAT_DEFAULT;
+  if (awaitSettings.maxHeartbeat !== undefined && awaitSettings.maxHeartbeat < heartbeat) {
+    throw new LoadError(`await: max_heartbeat (${awaitSettings.maxHeartbeat}) must be at least heartbeat (${heartbeat}), in ${agentFile}`);
+  }
 
   const entries = new Map<string, AgentEntry>();
   inFile(agentFile, () => {
@@ -571,7 +582,7 @@ function build(readGlobal: () => string | null, projectText: string | null, opti
     entries,
     tiers,
     routing: { hook: routing.hook ?? true, ...(routing.genericAgents !== undefined ? { genericAgents: routing.genericAgents } : {}) },
-    awaitSettings: { heartbeat: awaitSettings.heartbeat ?? AWAIT_HEARTBEAT_DEFAULT },
+    awaitSettings: { heartbeat, ...(awaitSettings.maxHeartbeat !== undefined ? { maxHeartbeat: awaitSettings.maxHeartbeat } : {}) },
     requireAgent: project?.requireAgent === true,
     limits,
     legacyEndpoints,
@@ -916,12 +927,16 @@ function validateAwait(raw: unknown): Partial<AwaitSettings> {
   for (const key of Object.keys(raw)) {
     if (!AWAIT_KEYS.includes(key)) throw new LoadError(`await: unknown key "${key}"`);
   }
-  const beat = raw.heartbeat;
-  if (beat === undefined) return {};
-  if (typeof beat !== 'number' || !Number.isFinite(beat) || beat <= 0 || beat > AWAIT_HEARTBEAT_MAX) {
-    throw new LoadError(`await: heartbeat must be a positive number of seconds, at most ${AWAIT_HEARTBEAT_MAX}`);
+  const out: Partial<AwaitSettings> = {};
+  for (const [key, field] of [['heartbeat', 'heartbeat'], ['max_heartbeat', 'maxHeartbeat']] as const) {
+    const value = raw[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > AWAIT_HEARTBEAT_MAX) {
+      throw new LoadError(`await: ${key} must be a positive number of seconds, at most ${AWAIT_HEARTBEAT_MAX}`);
+    }
+    out[field] = value;
   }
-  return { heartbeat: beat };
+  return out;
 }
 
 /** The identity name of a definition: its entry name, or its name for a task record written before the entry name was kept. */
