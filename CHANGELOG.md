@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The `general` and `fallback` entries that `subzero init <model>` writes now carry containment limits: `max_turns` and `max_tokens` of 140 and 40,000,000 for `general` and 50 and 20,000,000 for `fallback`, and the init report names them. No starter entry carries `idle_timeout`. Existing project files, the built-in agents (which still carry no limit) and the `await` default are unchanged, and an entry already in a file is never rewritten. A file written by this version is rejected with an unknown-key error by versions before 0.2.0-preview.3.
+
 ## 0.2.0-preview.4
 
 - A pi `subzero_await` now waits past the heartbeat while every running task it waits on has had a pi event in the last 60 seconds, and returns the usual snapshot at a ceiling of 3 × the heartbeat at the latest (30 minutes by default), with the time actually waited in its headline. A quiet task still surfaces at the first heartbeat. The new optional `await.max_heartbeat` setting (seconds, merged by key like `heartbeat`) sets the ceiling, and a value equal to `heartbeat` keeps the old behavior of one fixed interval; a value smaller than `heartbeat` fails to load. A global file that holds `await.max_heartbeat` is rejected with an unknown-key error by older subzero versions. The `subzero_await` tool description now states the project's own interval and ceiling. Claude Code's `await` is unchanged.

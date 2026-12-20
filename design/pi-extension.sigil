@@ -352,7 +352,9 @@ component PiExtension {
     under the
     project root of the session core, as subzero init does on the command line.
     Rebuild the description of the subagent tool from the agent file when it
-    added any, and show which it added, which ends the flow. The init with a
+    added any, and show which it added, with the line that names the limits
+    written for a general agent or a fallback agent that it added, which ends
+    the flow. The init with a
     model writes only the agent file, whether or not a global file exists.
 
     On the /subzero command with init and no model, refuse when pi has no user

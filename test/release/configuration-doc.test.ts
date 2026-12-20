@@ -370,6 +370,28 @@ describe('docs/configuration.md', () => {
     });
   });
 
+  describe('the changelog entry for the starter limits', () => {
+    const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
+
+    it('has an Unreleased heading above the released preview.4', () => {
+      expect(CHANGELOG.indexOf('## Unreleased')).toBeGreaterThan(-1);
+      expect(CHANGELOG.indexOf('## Unreleased')).toBeLessThan(CHANGELOG.indexOf('## 0.2.0-preview.4'));
+    });
+
+    it('states the starter values and that no starter carries idle_timeout', () => {
+      expect(unreleased).toMatch(/`max_turns` and `max_tokens` of 140 and 40,000,000 for `general` and 50 and 20,000,000 for `fallback`/);
+      expect(unreleased).toMatch(/No starter entry carries `idle_timeout`/);
+    });
+
+    it('says existing files, the built-ins and the await default are unchanged', () => {
+      expect(unreleased).toMatch(/Existing project files, the built-in agents \(which still carry no limit\) and the `await` default are unchanged/);
+    });
+
+    it('says versions before 0.2.0-preview.3 reject a file written by this version', () => {
+      expect(unreleased).toMatch(/rejected with an unknown-key error by versions before 0\.2\.0-preview\.3/);
+    });
+  });
+
   describe('containing a runaway child', () => {
     const KINDS = ['idle_timeout', 'max_turns', 'max_tokens'];
 

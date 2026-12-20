@@ -749,7 +749,9 @@ These were decided one at a time with the user while planning area C of the `pi-
 72. **Opt-in containment limits and a sweep of the processes a child leaves behind.** This adds three optional limits
     next to decision 67's optional `timeout`, and changes neither it nor the rest of decision 43.
     - **Three optional agent keys.** `idle_timeout` (seconds), `max_turns` and `max_tokens`. An agent that omits one has
-      no such limit; built-in and generated agents carry none, and no setup path writes a value. A value that is not
+      no such limit; built-in and generated agents carry none, and no setup path writes a value. _Amended by decision 75:
+      the `general` and `fallback` entries that `init <model>` writes carry `max_turns` and `max_tokens`; the built-in
+      agents still carry none and no starter entry carries `idle_timeout`._ A value that is not
       positive, not finite, or (for the two counts) not a whole number fails to load with the agent named. They are
       frozen with the task, so a continuation keeps the values the task was created with. Chosen over a default-on
       `idle_timeout` and over defaults for all three: a slow local model can spend many minutes prefilling a long
@@ -871,3 +873,37 @@ These were decided one at a time with the user while planning area C of the `pi-
       A change to the agent file shows in the description the next time the tools are declared.
     - **A global file that holds `await.max_heartbeat` is refused as an unknown key by an older subzero.**
     Plan: [plans/2026-12-19-1533-feat-activity-aware-await-heartbeat-plan.md](plans/2026-12-19-1533-feat-activity-aware-await-heartbeat-plan.md).
+
+## Decisions for optimized default agent parameters (2026-12-20)
+
+75. **The starter `general` and `fallback` entries carry containment limits, and the built-in agents still carry none.**
+    This amends decision 72's statements that built-in and generated agents carry none of the three limits and that no
+    setup path writes a value. It keeps the rest of decision 72: the three keys are opt-in at runtime, a trip fails the
+    task and keeps the session, and a slow local model can be killed by a short idle limit.
+    - **Backstops go into new files, not into the built-ins.** `init <model>` writes visible, editable `max_turns` and
+      `max_tokens` into the `general` and `fallback` entries it adds. The built-ins and every existing project file run
+      as before. Chosen over changing no default, which leaves the 204M-token runaway (`sz-mwsdto`, 826 consecutive
+      calls) unprotected for anyone who never reads the docs, and over runtime caps on the built-ins, which kill runs
+      that used to work and are the surprise decision 72 rejected.
+    - **Starter `general` is 140 turns and 40,000,000 tokens; starter `fallback` is 50 turns and 20,000,000 tokens.**
+      Chosen over 100 turns: three heavy MiniTorch builders (`tensor_ops`, `tensor_functions`, `fast_ops`) tripped
+      `max_turns: 100` in final testing, while 140 and 40M still stop the 250 to 826 turn and 75M to 204M token
+      runaways. A trip is recoverable (the session and any worktree stay), so a cap that is a little tight costs less
+      than none. The fallback is read-only and reached only by a mistyped agent name.
+    - **No starter entry carries `idle_timeout`.** A model that prefills a long context or compiles quietly sends no pi
+      event, and a short idle limit would kill it. This keeps decision 72's safety reason for the one key it still
+      applies to. The archetypes carry one, because their author knows the role.
+    - **The `await` default stays.** Heartbeat 600 with the ceiling of 3 × 600 seconds was validated on MiniTorch and
+      Spaceship Titanic, so starter files get no `await:` block.
+    - **The limits are constants of AgentConfig, written by the starter writer (KTD1, KTD2).** `StarterSpec`, the CLI
+      and the pi quick path do not change, and the init report names the limits from the same constants. Chosen over
+      passing the numbers through `StarterSpec`, which makes both callers repeat them and lets them drift.
+    - **One archetype table with provenance, scaled to the model (KTD5, KTD8).** `skills/new-agent/archetypes.md` holds
+      explorer, builder, reviewer and trainer presets with the benchmark behind each, and scales `max_tokens` by the
+      usable context over 200K, with floors of 5M (read-only) and 10M (writer). A test loads every preset. Chosen over a
+      table copied without provenance and over a formula alone: `max_tokens` counts cache reads, so the same 40M means
+      very different things on a 32K and a 500K model.
+    - **Guided init is unchanged.** It writes tiers and limits only and cannot add a `general` or a `fallback`.
+    - **A file written by this version is rejected by versions before 0.2.0-preview.3,** which treat `max_turns` and
+      `max_tokens` as unknown keys.
+    Plan: [plans/2026-12-20-2204-feat-optimized-default-agent-parameters-plan.md](plans/2026-12-20-2204-feat-optimized-default-agent-parameters-plan.md).

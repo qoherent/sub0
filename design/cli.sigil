@@ -70,10 +70,13 @@ component Cli {
     thinking level, a general agent with the tool list for a general agent and
     a
     fallback agent with the tool list that only reads, both with that timeout
-    when one was given,
+    when one was given, and with the turn limit and token limit that
+    AgentConfig gives each,
     and
     print which entries it added and
-    which it found already there. Refuse with a message that says no child host
+    which it found already there, and, when it added a general agent or a
+    fallback agent, one line that names the limits written for each agent it
+    added. Refuse with a message that says no child host
     is
     registered when the driver registry lists none, refuse with a message that
     names every supported child host when the child host is missing and several
@@ -214,7 +217,10 @@ component Cli {
     medium tier on the one registered child host, the given model and the
     thinking level
     medium, and a general agent and a read-only fallback agent, each without a
-    timeout when none was given. Run again, it adds nothing, changes no line
+    timeout when none was given, and each with limits: 140 turns and 40000000
+    tokens for the general agent, 50 and 20000000 for the fallback agent, and
+    a line in the report that names them. Run again, it adds nothing, changes
+    no line
     and says that
     all
     three entries are already there. With a general agent already in the file,
