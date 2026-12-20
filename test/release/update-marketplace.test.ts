@@ -63,13 +63,16 @@ describe('scripts/update-marketplace.mjs', () => {
 
   it('works against the real package.json: the URL sits under qoherent/sub0 releases for the tag', () => {
     const out = tempDir('subzero-mkt-out-');
+    // The catalog is committed after the first release, so compare it before and after.
+    const catalog = marketplaceFile(REPO);
+    const before = existsSync(catalog) ? readFileSync(catalog, 'utf8') : null;
     const result = run(['--root', REPO, '--out', out, '--version', VERSION, '--sha256', SHA_A]);
     expect(result.status, result.stderr).toBe(0);
     const source = json(marketplaceFile(out)).plugins[0].source;
     expect(source.url.startsWith(`https://github.com/qoherent/sub0/releases/download/v${VERSION}/`)).toBe(true);
     expect(source.sha256).toMatch(/^[0-9a-f]{64}$/);
     // --out is where the file goes; the real tree is untouched.
-    expect(existsSync(marketplaceFile(REPO))).toBe(false);
+    expect(existsSync(catalog) ? readFileSync(catalog, 'utf8') : null).toBe(before);
   });
 
   it('follows package.json repository: changing the slug changes the URL and nothing else', () => {
