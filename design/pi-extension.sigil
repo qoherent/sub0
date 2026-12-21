@@ -154,7 +154,10 @@ component PiExtension {
     The *authoring command* is the /subzero command with new-agent and an
     optional brief. It guides a person from a goal to one agent entry in the
     agent file and a role skill, with the agent writing the files itself with
-    the own file tools of pi. It registers no tool and turns no tool on.
+    the own file tools of pi. It registers no tool and turns no tool on. For
+    an existing skill, it gives the agent the two commands of the standalone
+    skill-source script that the pi package ships next to the extension, to
+    run with the bash tool of pi.
 
     The *pi-subagents* extension is the existing pi extension that also gives
     the pi
@@ -378,7 +381,11 @@ component PiExtension {
     message that holds the shared guide text, the archetype table, the state
     with each model tier and the context window of its model when the model
     listing works, the brief, and the mapping of the steps of the guide to the
-    own tools of pi, which ends the flow.
+    own tools of pi, which ends the flow. When the skill-source script is
+    beside the extension the mapping holds the command lines of its stage and
+    install with its absolute path and the project root, and otherwise the
+    message leaves out the steps for an existing skill and says that the import
+    is unavailable.
 
     After the authoring command, check the agent file each time an agent run
     settles that the user did not abort, but only when the agent file or a
@@ -478,8 +485,10 @@ component PiExtension {
     PiExtension only checks the result. It must send no message and write
     nothing when the setup state is not ok, the model tier medium is missing,
     the project is switched off, pi has no user interface or the agent is
-    running. The check after a run must send at most two follow-up messages
-    in a row for a file that fails.
+    running. It must not run the skill-source script itself, and its message
+    must hold no command line when the script is missing. The check after a
+    run must send at most two follow-up messages in a row for a file that
+    fails.
 
     The subagent tool must run in pi's parallel execution mode, so that several
     calls

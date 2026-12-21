@@ -1062,6 +1062,45 @@ one agent for this project. Add a short brief if you like, such as
 Commit `.agents/subzero-skills/` with the agent file: the entry points at it, and
 a clone without it fails the first delegation.
 
+### Building an agent on an existing skill
+
+Name a skill in the brief, as in
+`/subzero:new-agent security review with skill: https://github.com/<owner>/<repo>/tree/main/skills/security-review`,
+or answer the question the command asks for each agent. A source is either a
+`github.com` folder link of a public repository (a branch, a tag or a full
+40-character commit id) or the path of a local folder that holds a `SKILL.md`
+and starts with `/`, `~/`, `./` or `../`. A bare skill name, another host, a
+repository root and a link to one file are refused, and nothing is written.
+
+- **What it copies.** Every file of the folder, unchanged and scripts included,
+  into `.agents/subzero-skills/<name>/`, named after the skill's own name. The
+  agent lists the role skill the command writes and the imported skill, so the
+  role skill keeps its read-only and stop-when-done rules and the imported skill
+  supplies the domain knowledge. A link inside the source is never followed out
+  of it: it is left out of the copy and named.
+- **What it shows before you confirm.** The skill's name and description, the
+  source with the commit it was read at, each file with its size, and flags: a
+  script and whether the agent has `bash` to run it, a file that is not text, a
+  link left out, a tool name the text uses that the agent does not have, a size
+  that is large for the context window of the agent's model, and a licence file
+  by name. You can ask to see the full text of any file. Nothing is written
+  until the one confirmation.
+- **What it records.** A comment above the `skills:` entry names the source and
+  the commit, or the local path. No config key is added.
+- **Commit the copy.** It is meant to be committed with the agent file, because
+  a clone without it fails the first delegation. Nothing is fetched again after
+  the copy, and a running child never reads the network for its skills.
+- **The flags are not a security scan.** They help you decide. A third party's
+  text becomes instructions for a child, and the confirmation and the agent's
+  `tools` are the limits.
+- **Limits.** A folder of more than 200 files or 5 MiB is refused. Only
+  `github.com` is read, over `https` and without credentials.
+
+Behind it are two commands, `subzero skill stage <source>` and
+`subzero skill install <stage id>`, which print one JSON document each. The pi
+package ships the same code as `dist/skill-source.js` next to its extension, and
+pi's agent runs it with its own `bash` tool.
+
 After adding agents, start a new Claude Code session so the routing text lists
 them. pi rebuilds the agent list of the `subagent` tool after the run that wrote
 the file, so it needs no new session.

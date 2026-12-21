@@ -3,7 +3,8 @@
   session cancel, stop notice, setup refusal, guide text,
 }
 @design/kernel.sigil from Kernel import { parent adapter, parent host }
-@design/cli.sigil from Cli import { config commands, subzero init }
+@design/cli.sigil from Cli import { config commands, subzero init, skill commands }
+@design/skill-source.sigil from SkillSource import { skill stage, skill install }
 @design/claude-routing-hooks.sigil from ClaudeRoutingHooks import { routing text }
 @design/agent-config.sigil from AgentConfig import {
   agent file, starter entries, change set, setup preview, preview fingerprint,
@@ -38,7 +39,8 @@ component ClaudePluginCommands {
     an optional short brief. It guides a person from a goal to one entry in
     the agent file and one *role skill* for it, which is a skill folder for
     one child under the skills folder of subzero in the project, that no
-    parent host loads.
+    parent host loads. The brief may name an existing skill, a GitHub folder
+    link or a local folder, as with skill and a source.
   }
 
   logic {
@@ -81,7 +83,13 @@ component ClaudePluginCommands {
     each role skill, confirm once through AskUserQuestion, and only then write
     them with the file tools of Claude Code, changing no line of the agent
     file that it did not need to change. Then run the config commands again
-    and repair a load error at most twice before it finishes. After a write
+    and repair a load error at most twice before it finishes. For an existing
+    skill, run the skill stage of the skill commands with the names that the
+    agent holds, its tools and the context window of its model, show the
+    skill summary with its flags in the proposal, offer the text of any file
+    of it on request, and run the skill install only after the confirmation,
+    before the edit of the agent file, with the comment line of the summary
+    placed above its entry. After a write
     that added agents, say to start a new Claude Code session, because the
     routing text is built when a session starts, which ends the flow.
   }
@@ -124,7 +132,11 @@ component ClaudePluginCommands {
     writing nothing, when a question is dismissed or a command is denied. It
     must never end its turn with a question in plain text before it finishes.
     A role skill must never go under the skills folders that Claude Code or
-    pi load for a person.
+    pi load for a person. The new-agent command must pre-approve for an
+    existing skill only the skill stage and the skill install of the skill
+    commands, and no fetch tool, no git command and no general shell grant,
+    so that a source reaches the project only through the code that checks
+    it. It must never write or edit a file of an imported skill itself.
   }
 
   cases {
@@ -143,6 +155,19 @@ component ClaudePluginCommands {
     preview, writes nothing. With the answer for every project and a project
     with no global file, the init command with no model writes the global
     file after the confirmation and nothing into the project.
+
+    The new-agent command with the brief rust test runner, in a project with
+    an agent file and a medium tier, asks which archetype and which tier,
+    proposes a reviewer entry and its role skill, and after one confirmation
+    writes both, and the config commands then report no error. In a project
+    with no agent file it writes nothing and says to run the init command.
+    When the person declines or dismisses the confirmation it writes no file.
+    Every line and comment of the agent file outside the new entries is
+    unchanged afterwards, and the global file is unchanged. With a skill
+    source in the brief, the proposal shows the summary and flags of the
+    skill, and after the confirmation its files in the project are identical
+    to the source. A source that is a bare skill name is refused and nothing
+    is written.
   }
 
   interface {
@@ -172,5 +197,14 @@ component ClaudePluginCommands {
     ClaudeMcpServer, so that the plugin skill can name each one in its allowed
     tools and pre-approve the write only for a run that a person started, with
     one confirmation after subzero shows its own setup preview.
+    The new-agent command edits the files with the file tools of Claude Code
+    and then checks them with the config commands, and adds no setup operation,
+    because a setup operation with preview and apply would touch the contracts
+    of AgentConfig, Cli and PiExtension for a gain that a check after the write
+    mostly gives. Its role skills live under the skills folder of subzero
+    because that path is read from the project at task start and copied into
+    the child, so a worktree needs no copy, and neither parent host loads it.
+    An existing skill is read and copied by the skill commands and not by the
+    model, so that the copy is exact and the grant names no fetch tool.
   }
 }

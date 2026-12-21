@@ -142,6 +142,9 @@ in pi, with an optional brief such as `rust test runner`. It starts from the
 measured presets in [`archetypes.md`](skills/new-agent/archetypes.md), shows the
 agent entry and its role skill, and writes them after one confirmation. See
 [Writing an agent with `new-agent`](docs/configuration.md#writing-an-agent-with-new-agent).
+To build the agent on an existing skill, add `with skill: <source>` to the brief,
+where the source is a `github.com` folder link or a local folder path; the copy
+goes into `.agents/subzero-skills/` and is meant to be committed.
 
 In pi, with the [pi extension](#install-the-pi-extension) loaded, run
 `/subzero init` instead. It is the same guided setup, with pi's own dialogs.

@@ -433,6 +433,46 @@ describe('docs/configuration.md', () => {
     });
   });
 
+  describe('building an agent on an existing skill', () => {
+    const SECTION = 'Writing an agent with `new-agent`';
+    const section = () => flat(sectionOfDoc(SECTION));
+
+    it('names the two source forms and refuses the rest', () => {
+      expect(section()).toContain('`github.com` folder link of a public repository');
+      expect(section()).toMatch(/a branch, a tag or a full 40-character commit id/);
+      expect(section()).toMatch(/starts with `\/`, `~\/`, `\.\/` or `\.\.\/`/);
+      expect(section()).toMatch(/A bare skill name, another host, a repository root and a link to one file are refused, and nothing is written/);
+    });
+
+    it('says what an import copies, shows, records and that the copy is meant to be committed', () => {
+      expect(section()).toMatch(/Every file of the folder, unchanged and scripts included/);
+      expect(section()).toMatch(/A link inside the source is never followed out of it/);
+      expect(section()).toMatch(/each file with its size, and flags/);
+      expect(section()).toMatch(/Nothing is written until the one confirmation/);
+      expect(section()).toMatch(/A comment above the `skills:` entry names the source and the commit/);
+      expect(section()).toMatch(/It is meant to be committed with the agent file/);
+      expect(section()).toMatch(/Nothing is fetched again after the copy/);
+    });
+
+    it('says the flags are not a security scan, and names the limits and the two commands', () => {
+      expect(section()).toMatch(/The flags are not a security scan/);
+      expect(section()).toMatch(/more than 200 files or 5 MiB is refused/);
+      expect(section()).toMatch(/Only `github\.com` is read, over `https` and without credentials/);
+      expect(section()).toContain('`subzero skill stage <source>`');
+      expect(section()).toContain('`subzero skill install <stage id>`');
+      expect(section()).toContain('`dist/skill-source.js`');
+    });
+
+    it('is mentioned in the README with the with skill form, and in the changelog with the two verbs and the second pi file', () => {
+      expect(flat(read('README.md'))).toMatch(/add `with skill: <source>` to the brief/);
+      const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
+      expect(unreleased).toMatch(/`new-agent` can build an agent on an existing skill/);
+      expect(unreleased).toContain('`subzero skill stage` and `subzero skill install`');
+      expect(unreleased).toContain('`dist/skill-source.js`');
+      expect(unreleased).toMatch(/the flags are not a security scan/);
+    });
+  });
+
   describe('the changelog entry for new-agent', () => {
     const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
 

@@ -519,6 +519,7 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
   // The authoring command registers no tool: the agent writes the files with pi's own tools.
   const authoring = kernel && registerPiAuthoring(pi, {
     kernel,
+    ownFile,
     projectRoot: async () => {
       const svc = getService();
       await svc.start();

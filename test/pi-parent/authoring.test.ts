@@ -20,11 +20,11 @@ function project(yaml: string | null): string {
 }
 
 /** A pi session with subzero loaded, on a kernel whose pi is the scripted fake. */
-async function session(root: string, mode: 'tui' | 'print' = 'tui', piCommand: string[] = FAKE_PI_COMMAND) {
+async function session(root: string, mode: 'tui' | 'print' = 'tui', piCommand: string[] = FAKE_PI_COMMAND, ownFile?: string) {
   const child = fakePiEnv();
   const fake = fakePi(root, mode);
   const { kernel } = piKernel({ piCommand, env: child.env, piAgentDir: tempDir(), killWaitMs: 300, log: () => {} });
-  registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel, warn: () => {} }), () => {}, undefined, kernel);
+  registerPiExtension(fake.api, () => new DelegationService({ env: { SUBZERO_PROJECT_DIR: root }, kernel, warn: () => {} }), () => {}, ownFile, kernel);
   await fake.emit('session_start');
   return { fake };
 }
@@ -154,3 +154,63 @@ describe('pi /subzero new-agent', () => {
   });
 });
 
+describe('the import mapping of /subzero new-agent', () => {
+  beforeEach(() => {
+    useGlobalConfig('');
+  });
+
+  /** An extension file with a skill-source.js beside it, or without one. */
+  function installed(withScript: boolean): string {
+    const folder = path.join(tempDir('subzero-pkg-'), 'it has space', 'dist');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, 'pi-extension.js'), '// extension\n');
+    if (withScript) writeFileSync(path.join(folder, 'skill-source.js'), '// skill source\n');
+    return path.join(folder, 'pi-extension.js');
+  }
+
+  it('AE28: with skill-source.js beside the extension, the kickoff gives both command lines with its absolute path and the project root, and registers no tool', async () => {
+    const own = installed(true);
+    const root = project(TIERS);
+    const { fake } = await session(root, 'tui', FAKE_PI_COMMAND, own);
+    const before = [...fake.tools.keys()].sort();
+    await fake.command('subzero', 'new-agent security review with skill: https://github.com/octo/skills/tree/main/skills/sec');
+    const kickoff = String(fake.userMessages[0]);
+    const script = path.join(path.dirname(own), 'skill-source.js');
+    expect(kickoff).toContain(`SUBZERO_PROJECT_DIR='${root}' node '${script}' stage <source> --taken <names> --tools <tools> --context-window <tokens>`);
+    expect(kickoff).toContain(`SUBZERO_PROJECT_DIR='${root}' node '${script}' install <stage id> [--replace]`);
+    expect(kickoff).toContain('### 9a. An existing skill');
+    expect(kickoff).toContain('### 9b. Stage the skill');
+    expect(kickoff).toContain('Run no other command to fetch or copy a skill');
+    expect(kickoff).not.toContain('unavailable in this install');
+    expect([...fake.tools.keys()].sort()).toEqual(before);
+  });
+
+  it('with no skill-source.js beside the extension, the kickoff cuts the import steps, holds no command line and says the import is unavailable', async () => {
+    const { fake } = await session(project(TIERS), 'tui', FAKE_PI_COMMAND, installed(false));
+    await fake.command('subzero', 'new-agent');
+    const kickoff = String(fake.userMessages[0]);
+    expect(kickoff).toContain('Importing an existing skill is unavailable in this install');
+    expect(kickoff).not.toContain('skill-source.js');
+    expect(kickoff).not.toContain('### 9a.');
+    expect(kickoff).not.toContain('### 9b.');
+    expect(kickoff).not.toContain('<!-- import:');
+    expect(kickoff).toContain('### 10. The proposal and the confirmation');
+  });
+
+  it('stays within the kickoff budget with the import steps included', async () => {
+    const { fake } = await session(project(TIERS), 'tui', FAKE_PI_COMMAND, installed(true));
+    await fake.command('subzero', 'new-agent');
+    expect(String(fake.userMessages[0]).length).toBeLessThanOrEqual(KICKOFF_BUDGET);
+  });
+
+  it('quotes a project root with a quote in it', async () => {
+    const own = installed(true);
+    const root = project(TIERS);
+    const odd = path.join(path.dirname(root), `it's`);
+    mkdirSync(path.join(odd, '.agents'), { recursive: true });
+    writeFileSync(path.join(odd, '.agents', 'subzero.yaml'), TIERS);
+    const { fake } = await session(odd, 'tui', FAKE_PI_COMMAND, own);
+    await fake.command('subzero', 'new-agent');
+    expect(String(fake.userMessages[0])).toContain(`SUBZERO_PROJECT_DIR='${odd.replace(/'/g, `'\\''`)}'`);
+  });
+});
