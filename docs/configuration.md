@@ -464,6 +464,9 @@ folder when it starts; a task keeps the copy it started with.
   the ones declared.
 - Keep skill folders out of `.claude/skills/` (Claude would load the skill
   itself) and out of `.agents/subzero/` (git ignores that folder).
+- The `new-agent` command puts the role skill it writes at
+  `.agents/subzero-skills/<role>/SKILL.md`, a folder neither Claude Code nor pi
+  loads for you. See [Writing an agent with `new-agent`](#writing-an-agent-with-new-agent).
 
 ## `models.parallel`: limits per model
 
@@ -1024,6 +1027,44 @@ refuses and writes
 nothing when the pi check fails, the existing file fails to load for a reason
 other than missing starter entries, or the medium tier is on another host.
 To add `small` or `large` afterwards, run guided init, or add them by hand.
+
+## Writing an agent with `new-agent`
+
+Run `/subzero:new-agent` in Claude Code, or `/subzero new-agent` in pi, to write
+one agent for this project. Add a short brief if you like, such as
+`/subzero:new-agent rust test runner`. Only you can start it: the model cannot.
+
+- It reads the project first and stops, writing nothing, for a project that
+  `init` has not set up (no agent file, an old `endpoints:` map, or no `medium`
+  tier). It tells you to run `/subzero:init` (pi: `/subzero init`). A file that
+  fails to load for another reason is shown unchanged, and a project switched off
+  by `enabled: false` is left alone.
+- It asks what the agent is for, picks one of the four measured presets of
+  [`archetypes.md`](../skills/new-agent/archetypes.md) (explorer, builder,
+  reviewer, trainer) or a custom role, and fills `description`, `skills`, `tools`,
+  `workspace`, `tier`, `idle_timeout`, `max_turns` and `max_tokens` from it. You
+  can change any value. It scales `max_tokens` down for a model with a small
+  context window and uses a tier your project has.
+- It shows every file it would write and asks once. A declined confirmation
+  writes nothing. It writes an entry in `.agents/subzero.yaml`, with every other
+  line and comment left as it was, and a role skill at
+  `.agents/subzero-skills/<role>/SKILL.md`. The role skill states the rules the
+  presets rest on: a read-only role stays read-only, builds no throwaway
+  prototypes and stops when done, and a worktree agent edits with relative paths
+  and reads files git does not track through `${SUBZERO_PROJECT_ROOT}`.
+- It never writes the global file, `models.tiers` or `models.parallel`, and it
+  never overwrites an existing agent or skill without saying so first.
+- After the write it checks the file again and fixes a load error, trying at most
+  twice. It also checks that each skill folder it named holds a `SKILL.md` with a
+  `description` and a `name` equal to the folder name, because a missing skill
+  fails a task only when the child starts.
+
+Commit `.agents/subzero-skills/` with the agent file: the entry points at it, and
+a clone without it fails the first delegation.
+
+After adding agents, start a new Claude Code session so the routing text lists
+them. pi rebuilds the agent list of the `subagent` tool after the run that wrote
+the file, so it needs no new session.
 
 ## The settle event (pi)
 

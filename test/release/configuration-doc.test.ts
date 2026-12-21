@@ -392,6 +392,47 @@ describe('docs/configuration.md', () => {
     });
   });
 
+  describe('writing an agent with new-agent', () => {
+    const SECTION = 'Writing an agent with `new-agent`';
+    const section = () => flat(sectionOfDoc(SECTION));
+
+    it('names both command forms and says only the person can start it', () => {
+      expect(section()).toContain('`/subzero:new-agent`');
+      expect(section()).toContain('`/subzero new-agent`');
+      expect(section()).toMatch(/Only you can start it: the model cannot/);
+    });
+
+    it('says it stops for a project init has not set up, shows every file and asks once', () => {
+      expect(section()).toMatch(/stops, writing nothing, for a project that `init` has not set up/);
+      expect(section()).toMatch(/shows every file it would write and asks once/);
+      expect(section()).toMatch(/A declined confirmation writes nothing/);
+    });
+
+    it('says what it writes and what it never writes', () => {
+      expect(section()).toContain('`.agents/subzero.yaml`');
+      expect(section()).toContain('`.agents/subzero-skills/<role>/SKILL.md`');
+      expect(section()).toMatch(/It never writes the global file, `models\.tiers` or `models\.parallel`/);
+    });
+
+    it('says what to do next on each parent', () => {
+      expect(section()).toMatch(/start a new Claude Code session/);
+      expect(section()).toMatch(/pi rebuilds the agent list of the `subagent` tool after the run/);
+    });
+
+    it('links to archetypes.md, and the link resolves', () => {
+      expect(section()).toContain('(../skills/new-agent/archetypes.md)');
+      expect(existsSync(path.resolve(REPO, 'docs', '../skills/new-agent/archetypes.md'))).toBe(true);
+    });
+
+    it('is mentioned in the skills section, and the README names both commands and links to the section', () => {
+      expect(flat(sectionOfDoc('`skills`: folders an agent loads'))).toContain('`.agents/subzero-skills/<role>/SKILL.md`');
+      const readme = flat(read('README.md'));
+      expect(readme).toContain('`/subzero:new-agent`');
+      expect(readme).toContain('`/subzero new-agent`');
+      expect(readme).toContain('docs/configuration.md#writing-an-agent-with-new-agent');
+    });
+  });
+
   describe('the changelog entry for new-agent', () => {
     const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
 

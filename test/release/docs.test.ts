@@ -56,7 +56,7 @@ describe('README.md', () => {
     expect(README).toContain('/plugin install subzero@qoherent');
     expect(README).toMatch(/\/subzero:init <model>/);
     expect(README).toContain('/subzero:tasks');
-    for (const skill of ['init', 'tasks']) expect(existsSync(path.join(REPO, 'skills', skill, 'SKILL.md'))).toBe(true);
+    for (const skill of ['init', 'new-agent', 'tasks']) expect(existsSync(path.join(REPO, 'skills', skill, 'SKILL.md'))).toBe(true);
   });
 
   it('makes guided init the first-run path in both parents and keeps init <model> as the quick path', () => {

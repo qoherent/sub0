@@ -82,7 +82,7 @@ In a Claude Code session the same two steps are `/plugin marketplace add
 qoherent/sub0@plugin` and `/plugin install subzero@qoherent`; the install command
 opens the plugin's details, where you choose a scope. Run `/reload-plugins` or
 start a new session. There is nothing to clone or build. Typing `/subzero:` should
-now list `init`, `tasks` and `cancel`.
+now list `init`, `new-agent`, `tasks` and `cancel`.
 
 When releases are published, the install command will change to the `qoherent`
 marketplace of the organization. Remove this one first, because both use the name
@@ -136,6 +136,12 @@ Set up once for every project, or per project:
 
 A project switches subzero off with `enabled: false` in its own file. Guided
 init writes tiers and limits only, never agents.
+
+To write an agent, run `/subzero:new-agent` in Claude Code or `/subzero new-agent`
+in pi, with an optional brief such as `rust test runner`. It starts from the
+measured presets in [`archetypes.md`](skills/new-agent/archetypes.md), shows the
+agent entry and its role skill, and writes them after one confirmation. See
+[Writing an agent with `new-agent`](docs/configuration.md#writing-an-agent-with-new-agent).
 
 In pi, with the [pi extension](#install-the-pi-extension) loaded, run
 `/subzero init` instead. It is the same guided setup, with pi's own dialogs.
