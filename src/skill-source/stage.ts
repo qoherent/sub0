@@ -5,6 +5,7 @@
 // folder. Nothing reaches the project. The summary it returns holds no file text, only
 // bounded, validated facts, so text of a third party reaches the model only when the person
 // asks to see a file.
+import { isUtf8 } from 'node:buffer';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, readdir, rm, stat, writeFile, chmod } from 'node:fs/promises';
 import os from 'node:os';
@@ -12,7 +13,7 @@ import path from 'node:path';
 import { frontmatter } from './frontmatter.js';
 import { openGithub, type GithubOptions, type Origin, type SourceEntry, type SourceHandle } from './github.js';
 import { openLocal } from './local.js';
-import { caseDuplicate, isSkillName, MAX_BYTES, MAX_FILES, oneLine, parseSource, SourceError, type ParsedSource } from './parse.js';
+import { caseDuplicate, CONTROL_CHARACTER, isSkillName, MAX_BYTES, MAX_FILES, oneLine, parseSource, SourceError, type ParsedSource } from './parse.js';
 
 export const SKILLS_FOLDER = path.join('.agents', 'subzero-skills');
 export const STAGE_ID = /^[0-9a-f]{32}$/;
@@ -78,15 +79,6 @@ export const stagingRootDefault = (): string => path.join(os.tmpdir(), 'subzero-
 
 export const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
 
-function isUtf8(bytes: Buffer): boolean {
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function classify(file: string, bytes: Buffer, executable: boolean): FileKind {
   if (!isUtf8(bytes)) return 'binary';
   if (executable || bytes.subarray(0, 2).toString('latin1') === '#!' || SCRIPT_EXTENSIONS.has(path.extname(file).toLowerCase())) return 'script';
@@ -147,8 +139,7 @@ export async function stage(request: StageRequest, deps: StageDeps = {}): Promis
       throw new SourceError('bad_source', 'the source is the folder the skill would be installed into');
     }
     const comment = handle.origin.kind === 'github' ? `# ${name}: ${handle.origin.url} @ ${handle.origin.commit}` : `# ${name}: ${handle.origin.path}`;
-    // eslint-disable-next-line no-control-regex
-    if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(comment)) throw new SourceError('bad_source', 'the source holds a control character or a line break');
+    if (CONTROL_CHARACTER.test(comment)) throw new SourceError('bad_source', 'the source holds a control character or a line break');
     const exists = await lstat(destination).then(() => true, () => false);
 
     const kinds = new Map<SourceEntry, FileKind>();

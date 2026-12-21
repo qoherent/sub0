@@ -13,11 +13,12 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { parse as parseYaml } from 'yaml';
-import { loadCatalog, PLACEHOLDER_STARTER_AGENTS } from '../config/agent-config.js';
+import { AGENT_FILE, loadCatalog, PLACEHOLDER_STARTER_AGENTS, type AgentCatalog } from '../config/agent-config.js';
 import { readSetupState, type SetupSnapshot, type SetupState } from '../config/agent-setup.js';
 import type { Kernel } from '../kernel/kernel.js';
+import { say } from './init.js';
 import { SetupService } from '../service/setup-service.js';
+import { frontmatter } from '../skill-source/frontmatter.js';
 import ARCHETYPES from '../../skills/new-agent/archetypes.md?raw';
 import GUIDE from '../../skills/new-agent/guided-agent.md?raw';
 
@@ -83,11 +84,6 @@ export interface PiAuthoring {
   command(brief: string, ctx: ExtensionContext): Promise<void>;
 }
 
-const say = (ctx: ExtensionContext, text: string, type?: 'info' | 'warning' | 'error') => {
-  if (ctx.hasUI) ctx.ui.notify(text, type);
-  else process.stderr.write(`subzero: ${text}\n`);
-};
-
 type ReadyState = SetupSnapshot & { status: 'ok' };
 
 /** The ready state, or what stops the command: the message to show, with no kickoff. */
@@ -108,7 +104,8 @@ export function readiness(state: SetupState): { ready: ReadyState } | { refusal:
 function stateBlock(state: ReadyState, windows: Map<string, number | undefined> | undefined): string {
   const lines = [`status: ${state.status}`, 'tiers:'];
   for (const tier of state.tiers) {
-    const window = windows === undefined ? 'unknown' : windows.get(tier.model) === undefined ? 'unknown' : String(windows.get(tier.model));
+    const size = windows?.get(tier.model);
+    const window = size === undefined ? 'unknown' : String(size);
     lines.push(`- ${tier.tier}: ${tier.model} (thinking ${tier.thinking}, context window ${window})`);
   }
   if (windows === undefined) lines.push('The model listing is unavailable, so the context windows are unknown. Say so, and do not scale `max_tokens` by a window you do not know.');
@@ -128,35 +125,27 @@ export function buildKickoff(state: ReadyState, windows: Map<string, number | un
   ].join('\n\n') + '\n';
 }
 
-const AGENT_FILE = path.join('.agents', 'subzero.yaml');
 const ROLE_SKILLS = path.join('.agents', 'subzero-skills');
 
 const textOrNull = (file: string): string | null => {
   try { return readFileSync(file, 'utf8'); } catch { return null; }
 };
 
-/** The frontmatter `name` and `description` of a SKILL.md text; empty strings when there are none. */
-function frontmatter(text: string): { name: string; description: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  if (match === null) return { name: '', description: '' };
-  try {
-    const doc = parseYaml(match[1]!) as Record<string, unknown> | null;
-    const pick = (key: string) => (typeof doc?.[key] === 'string' ? (doc[key] as string).trim() : '');
-    return { name: pick('name'), description: pick('description') };
-  } catch {
-    return { name: '', description: '' };
-  }
+type Named = { agents: string[]; folders: { agent: string; skill: string; folder: string }[] };
+
+/** What a loaded catalog names: its agents and their skill folders, by agent. */
+function namedIn(catalog: AgentCatalog): Named {
+  const entries = [...catalog.entries.values()].filter((entry) => entry.starter !== true);
+  return {
+    agents: entries.map((entry) => entry.name),
+    folders: entries.flatMap((entry) => entry.skills.map((skill) => ({ agent: entry.name, skill: skill.name, folder: skill.folder }))),
+  };
 }
 
-/** What an agent names: its skill folders, by agent; empty when the file does not load. */
-function namedFolders(root: string): { agents: string[]; folders: { agent: string; skill: string; folder: string }[] } | undefined {
+/** What the agent file names; undefined when the file does not load. */
+function namedFolders(root: string): Named | undefined {
   try {
-    const catalog = loadCatalog(root, { starterAgents: PLACEHOLDER_STARTER_AGENTS });
-    const entries = [...catalog.entries.values()].filter((entry) => entry.starter !== true);
-    return {
-      agents: entries.map((entry) => entry.name),
-      folders: entries.flatMap((entry) => entry.skills.map((skill) => ({ agent: entry.name, skill: skill.name, folder: skill.folder }))),
-    };
+    return namedIn(loadCatalog(root, { starterAgents: PLACEHOLDER_STARTER_AGENTS }));
   } catch {
     return undefined;
   }
@@ -180,12 +169,12 @@ type Verdict = { ok: true; agents: string[] } | { ok: false; message: string };
 
 /** Whether the agent file loads and each skill folder an agent names holds a SKILL.md pi can load. */
 function checkFiles(root: string): Verdict {
+  let named: Named;
   try {
-    loadCatalog(root, { starterAgents: PLACEHOLDER_STARTER_AGENTS });
+    named = namedIn(loadCatalog(root, { starterAgents: PLACEHOLDER_STARTER_AGENTS }));
   } catch (err) {
     return { ok: false, message: (err as Error).message };
   }
-  const named = namedFolders(root)!;
   const problems: string[] = [];
   for (const { agent, skill, folder } of named.folders) {
     const where = `skill "${skill}" of agent "${agent}"`;

@@ -30,19 +30,19 @@ export const ACCEPTED_FORMS =
   'a github.com folder link such as https://github.com/<owner>/<repo>/tree/<branch, tag or commit>/<folder> of a public repository, ' +
   'or the path of a local folder that holds a SKILL.md and starts with /, ~/, ./ or ../';
 
-/** The name an imported skill is installed under: also a folder name, so no separator and no leading dot. */
 /** Ceilings on what one import may bring in, decided from the listing before any file is read. */
 export const MAX_FILES = 200;
 export const MAX_BYTES = 5 * 1024 * 1024;
 
+/** The name an imported skill is installed under: also a folder name, so no separator and no leading dot. */
 export const SKILL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const isSkillName = (name: string): boolean => SKILL_NAME.test(name);
 
-const COMMIT_ID = /^[0-9a-fA-F]{40}$/;
+export const COMMIT_ID = /^[0-9a-fA-F]{40}$/;
 const OWNER_OR_REPO = /^[A-Za-z0-9_.-]+$/;
 /** A control character or a line separator: none may be in a source, a path or the one-line comment. */
 // eslint-disable-next-line no-control-regex
-const CONTROL_CHARACTER = /[\u0000-\u001f\u007f\u2028\u2029]/;
+export const CONTROL_CHARACTER = /[\u0000-\u001f\u007f\u2028\u2029]/;
 /** The same, and a backslash: none may be in a path inside a skill or in a link. */
 // eslint-disable-next-line no-control-regex
 const FORBIDDEN_CHARACTER = /[\u0000-\u001f\u007f\u2028\u2029\\]/;

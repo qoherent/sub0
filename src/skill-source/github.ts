@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { badEntryPath, SourceError, splitRef, type ParsedSource } from './parse.js';
+import { badEntryPath, COMMIT_ID, SourceError, splitRef, type ParsedSource } from './parse.js';
 
 export interface SourceEntry {
   /** The path inside the skill folder. */
@@ -129,7 +129,7 @@ export async function openGithub(source: Extract<ParsedSource, { kind: 'github' 
     // A commit id needs no listing; otherwise the remote says which words are the ref.
     const first = source.segments[0]!;
     let refs = { heads: new Set<string>(), tags: new Set<string>() };
-    if (!/^[0-9a-fA-F]{40}$/.test(first)) {
+    if (!COMMIT_ID.test(first)) {
       refs = parseRefs((await git(['ls-remote', '--heads', '--tags', repoUrl]).catch(unreadable)).toString('utf8'));
     }
     const choice = splitRef(source.segments, refs);
