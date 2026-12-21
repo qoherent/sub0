@@ -39,7 +39,7 @@ describe('the shared new-agent guide', () => {
     expect(rules).toMatch(/Ask every question with the ask step/);
     expect(rules).toMatch(/On Claude Code, never end your turn until the flow is finished or the user stops it/);
     expect(rules).toMatch(/On pi, ask in chat and wait for the reply/);
-    expect(rules).toMatch(/A dismissed question, or a "no", means the user stopped: say that nothing was written, and stop/);
+    expect(rules).toMatch(/A dismissed question, or a decline of the confirmation in step 10, means the user stopped: say that nothing was written, and stop\. A "no" to any other question is an answer to act on/);
     expect(rules).toMatch(/Never edit `~\/\.agents\/subzero\.yaml`/);
     expect(rules).toMatch(/Never write `models\.tiers`, `models\.parallel` or `enabled`/);
     expect(rules).toMatch(/confirm once/);
@@ -163,9 +163,15 @@ describe('the import steps of the new-agent guide', () => {
     expect(text).toMatch(/It copies nothing into the project/);
   });
 
+  it('keeps an existing skills map key rather than adding a second one, and leaves the archetypes steps for hand editing subordinate to the standing rules', () => {
+    expect(step('### 9b.', '### 10.')).toMatch(/unless the map already has that key: keep an existing entry that points at `subzero-skills\/<name>`, and stop and ask when it points elsewhere/);
+    expect(step('### 11.', '### 12.')).toMatch(/under `skills:` \(the path resolves against `\.agents\/`\), unless the key is already there/);
+    expect(GUIDE).toMatch(/Only its table, its presets and its "Scaling to your model" section apply: its "How to use this file" steps are for editing by hand and never override the standing rules/);
+  });
+
   it('AE24: puts the comment line above the map entry and changes no other line', () => {
     const text = step('### 9b.', '### 10.');
-    expect(text).toMatch(/Put the `comment` line that stage printed on the line directly above that map entry, as printed, and change no other line/);
+    expect(text).toMatch(/Put the `comment` line that stage printed on the line directly above that map entry, as printed, replacing an older comment line for the same skill, and change no other line/);
   });
 
   it('AE22: offers the full text of an imported file, writes nothing before the confirmation, and leaves no skill folder on a decline', () => {
@@ -186,7 +192,7 @@ describe('the import steps of the new-agent guide', () => {
   });
 
   it('checks the imported folders too', () => {
-    expect(step('### 12.', '### 13.')).toMatch(/an imported one included/);
+    expect(step('### 12.', '### 13.')).toMatch(/an imported folder was already checked by stage and install, so do not read it again/);
   });
 
   it('says nothing about a roster: each agent of a run has its own sources', () => {

@@ -90,6 +90,36 @@ describe('openGithub against a bare-repository fixture', () => {
   });
 });
 
+describe('the listing', () => {
+  it('refuses more than the file ceiling from the names alone, before any blob is listed with sizes or read', async () => {
+    const calls: string[][] = [];
+    const run: GitRunner = async (args) => {
+      calls.push(args);
+      if (args[0] === 'ls-remote') return Buffer.from('aaa\trefs/heads/main\n');
+      if (args[0] === 'rev-parse') return Buffer.from('a'.repeat(40));
+      if (args[0] === 'ls-tree' && args.includes('--name-only')) return Buffer.from(Array.from({ length: 201 }, (_, i) => `skills/a/f${i}.md\0`).join(''));
+      return Buffer.alloc(0);
+    };
+    const handle = await openGithub(link('https://github.com/octo/skills/tree/main/skills/a'), { run });
+    await expect(handle.list()).rejects.toMatchObject({ code: 'too_large' });
+    expect(calls.filter((args) => args[0] === 'ls-tree' && args.includes('-l'))).toEqual([]);
+    expect(calls.filter((args) => args[0] === 'cat-file')).toEqual([]);
+    await handle.dispose();
+  });
+
+  it('treats a folder name as a literal path: git pathspec magic in a link lists nothing', async () => {
+    const fixture = fixtureRepo({ 'skills/a/SKILL.md': 'x\n', 'other/file.txt': 'outside\n' });
+    expect(gitEnvironment('/tmp/home').GIT_LITERAL_PATHSPECS).toBe('1');
+    const handle = await openGithub(link('https://github.com/octo/skills/tree/main/:(top)'), fixture.github).catch((err) => err as SourceError);
+    if (handle instanceof SourceError) {
+      expect(handle.code).toBe('unreadable');
+    } else {
+      await expect(handle.list()).rejects.toMatchObject({ code: 'unreadable' });
+      await handle.dispose();
+    }
+  });
+});
+
 describe('what git is allowed to do', () => {
   it('builds the environment from an allowlist, with no GIT_, SSH_, GCM_ or askpass variable and the person\'s configuration off', () => {
     const env = gitEnvironment('/tmp/home', {

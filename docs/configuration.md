@@ -1089,7 +1089,9 @@ repository root and a link to one file are refused, and nothing is written.
   the commit, or the local path. No config key is added.
 - **Commit the copy.** It is meant to be committed with the agent file, because
   a clone without it fails the first delegation. Nothing is fetched again after
-  the copy, and a running child never reads the network for its skills.
+  the copy, and a running child never reads the network for its skills. The
+  files are installed read-only, so an agent's edit of an imported file fails;
+  change the mode yourself if you mean to edit a copy.
 - **The flags are not a security scan.** They help you decide. A third party's
   text becomes instructions for a child, and the confirmation and the agent's
   `tools` are the limits.

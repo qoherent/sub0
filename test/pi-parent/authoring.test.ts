@@ -176,7 +176,7 @@ describe('the import mapping of /subzero new-agent', () => {
     await fake.command('subzero', 'new-agent security review with skill: https://github.com/octo/skills/tree/main/skills/sec');
     const kickoff = String(fake.userMessages[0]);
     const script = path.join(path.dirname(own), 'skill-source.js');
-    expect(kickoff).toContain(`SUBZERO_PROJECT_DIR='${root}' node '${script}' stage <source> --taken <names> --tools <tools> --context-window <tokens>`);
+    expect(kickoff).toContain(`SUBZERO_PROJECT_DIR='${root}' node '${script}' stage '<source>' --taken <name,name> --tools <tool,tool> --context-window <tokens>`);
     expect(kickoff).toContain(`SUBZERO_PROJECT_DIR='${root}' node '${script}' install <stage id> [--replace]`);
     expect(kickoff).toContain('### 9a. An existing skill');
     expect(kickoff).toContain('### 9b. Stage the skill');
@@ -195,6 +195,8 @@ describe('the import mapping of /subzero new-agent', () => {
     expect(kickoff).not.toContain('### 9b.');
     expect(kickoff).not.toContain('<!-- import:');
     expect(kickoff).toContain('### 10. The proposal and the confirmation');
+    const rest = kickoff.replace(/Importing an existing skill is unavailable in this install[^\n]*/, '');
+    expect(rest).not.toMatch(/\*\*stage\*\*|\*\*install\*\*|imported|existing skill|skill stage|skill install/i);
   });
 
   it('stays within the kickoff budget with the import steps included', async () => {

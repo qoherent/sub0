@@ -75,7 +75,21 @@ export interface Manifest {
   files: { path: string; size: number; sha256: string; executable: boolean }[];
 }
 
-export const stagingRootDefault = (): string => path.join(os.tmpdir(), 'subzero-skill-stage');
+/** One staging folder per user, so another user of a shared temp folder cannot own it. */
+export const stagingRootDefault = (): string => path.join(os.tmpdir(), `subzero-skill-stage-${process.getuid?.() ?? 'user'}`);
+
+/**
+ * Refuses a staging folder that is a link, is not ours or that others can write: what install
+ * verifies is only the stage the person saw if nobody else could have changed it.
+ */
+export async function requirePrivate(root: string): Promise<void> {
+  const info = await lstat(root).catch(() => undefined);
+  if (info === undefined) return;
+  const uid = process.getuid?.();
+  if (!info.isDirectory() || (uid !== undefined && info.uid !== uid) || (info.mode & 0o077) !== 0) {
+    throw new SourceError('stage_missing', `the staging folder ${root} is not a private folder of yours; remove it and stage again`);
+  }
+}
 
 export const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
 
@@ -160,11 +174,12 @@ export async function stage(request: StageRequest, deps: StageDeps = {}): Promis
     if (licenceFiles.length > 0) flags.push({ code: 'licence_file', message: `the folder holds ${licenceFiles.join(', ')}; its terms are for you to read` });
     if (name !== upstream) flags.push({ code: 'installed_as', message: `installed as ${installFolder}, named after the skill's own name and not the folder ${JSON.stringify(upstream)}` });
 
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    await requirePrivate(root);
     await cleanStaging(root, now());
     const id = randomBytes(16).toString('hex');
     const dir = path.join(root, id);
     await mkdir(path.join(dir, 'files'), { recursive: true, mode: 0o700 });
-    await chmod(root, 0o700).catch(() => {});
     const manifest: Manifest = { version: 1, name, files: [] };
     for (const entry of entries) {
       const bytes = contents.get(entry)!;

@@ -75,8 +75,8 @@ describe('the name and path rules', () => {
   });
 
   it('refuses entry paths that are not relative and normalized, hold .git, a backslash or a control character', () => {
-    for (const bad of ['', '/etc/passwd', '../x', 'a/../b', 'a//b', './a', 'a/.git/config', '.GIT/x', 'a\\b', 'a\nb', 'a\u2028b', 'a\u0000b']) expect(badEntryPath(bad), JSON.stringify(bad)).toBeTypeOf('string');
-    for (const ok of ['SKILL.md', 'refs/a.md', '.hidden', 'a/.b/c']) expect(badEntryPath(ok), ok).toBeUndefined();
+    for (const bad of ['', '/etc/passwd', '../x', 'a/../b', 'a//b', './a', 'a/.git/config', '.GIT/x', 'a\\b', 'a\nb', 'a\u2028b', 'a\u0000b', `${'a/'.repeat(101)}b`, 'x'.repeat(101)]) expect(badEntryPath(bad), JSON.stringify(bad)).toBeTypeOf('string');
+    for (const ok of ['SKILL.md', 'refs/a.md', '.hidden', 'a/.b/c', 'x'.repeat(100)]) expect(badEntryPath(ok), ok).toBeUndefined();
   });
 
   it('finds paths that differ only in case', () => {

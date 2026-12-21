@@ -55,7 +55,7 @@ describe('the /subzero:new-agent skill', () => {
 
   it('maps stage and install with their exact command forms', () => {
     const text = flat(SKILL);
-    expect(text).toContain(`| stage | \`${PREFIX} skill stage <source> --taken <names> --tools <tools> --context-window <tokens>\``);
+    expect(text).toContain(`| stage | \`${PREFIX} skill stage '<source>' --taken <name,name> --tools <tool,tool> --context-window <tokens>\``);
     expect(text).toContain(`| install | \`${PREFIX} skill install <stage id> [--replace]\``);
   });
 
@@ -85,7 +85,7 @@ describe('the /subzero:new-agent skill', () => {
     const text = flat(SKILL);
     expect(text).toMatch(/AskUserQuestion tool, for every question/);
     expect(text).toMatch(/Never ask in plain text/);
-    expect(text).toMatch(/A dismissed question means the user stopped: say that nothing was written, and stop/);
+    expect(text).toMatch(/A dismissed question, or a decline of the confirmation, means the user stopped: say that nothing was written, and stop/);
     expect(text).toMatch(/Never edit the global file/);
     expect(text).toMatch(/Never fall back to editing the global file/);
   });

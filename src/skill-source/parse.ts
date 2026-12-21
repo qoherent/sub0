@@ -33,6 +33,9 @@ export const ACCEPTED_FORMS =
 /** Ceilings on what one import may bring in, decided from the listing before any file is read. */
 export const MAX_FILES = 200;
 export const MAX_BYTES = 5 * 1024 * 1024;
+/** The longest path inside a skill, and the longest part of one: a summary prints paths, so they are bounded too. */
+const MAX_PATH_LENGTH = 200;
+const MAX_PART_LENGTH = 100;
 
 /** The name an imported skill is installed under: also a folder name, so no separator and no leading dot. */
 export const SKILL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -128,6 +131,7 @@ export function badEntryPath(entry: string): string | undefined {
   const parts = entry.split('/');
   if (parts.some((part) => part === '' || part === '.' || part === '..')) return 'a path that is not normalized';
   if (parts.some((part) => part.toLowerCase() === '.git')) return 'a path with a .git part';
+  if (entry.length > MAX_PATH_LENGTH || parts.some((part) => part.length > MAX_PART_LENGTH)) return 'a path that is too long';
   return undefined;
 }
 

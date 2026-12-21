@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { badEntryPath, COMMIT_ID, SourceError, splitRef, type ParsedSource } from './parse.js';
+import { badEntryPath, COMMIT_ID, MAX_FILES, SourceError, splitRef, type ParsedSource } from './parse.js';
 
 export interface SourceEntry {
   /** The path inside the skill folder. */
@@ -66,6 +66,8 @@ export function gitEnvironment(home: string, options: GithubOptions = {}): NodeJ
   env.GIT_CONFIG_GLOBAL = os.devNull;
   env.GIT_CONFIG_NOSYSTEM = '1';
   env.GIT_TERMINAL_PROMPT = '0';
+  // A folder name from a link is a path, never git pathspec magic such as `:(top)`.
+  env.GIT_LITERAL_PATHSPECS = '1';
   env.GIT_ALLOW_PROTOCOL = options.fixture?.allowProtocols ?? 'https';
   return { ...env, ...(options.fixture?.env ?? {}) };
 }
@@ -104,7 +106,8 @@ function parseTree(output: Buffer, folder: string): { entries: SourceEntry[]; sk
     const [mode, type, id, size] = record.slice(0, tab).split(/\s+/);
     const full = record.slice(tab + 1);
     if (full === folder) throw new SourceError('unreadable', `${folder} is a file, not a folder`);
-    const relative = full.startsWith(`${folder}/`) ? full.slice(folder.length + 1) : full;
+    if (!full.startsWith(`${folder}/`)) throw new SourceError('bad_source', `the listing holds a path outside the folder: ${JSON.stringify(full)}`);
+    const relative = full.slice(folder.length + 1);
     const reason = badEntryPath(relative);
     if (reason !== undefined) throw new SourceError('bad_source', `the folder holds ${reason}: ${JSON.stringify(full)}`);
     if (mode === '120000') skipped.push({ path: relative, kind: 'link' });
@@ -142,6 +145,11 @@ export async function openGithub(source: Extract<ParsedSource, { kind: 'github' 
     return {
       origin: { kind: 'github', url: source.url, commit, upstreamFolder: folder },
       async list() {
+        // Names only, which reads trees and downloads no file: the count ceiling holds before any blob is fetched.
+        const names = await git(['ls-tree', '-r', '-z', '--name-only', 'FETCH_HEAD', '--', folder]).catch(unreadable);
+        const count = names.toString('utf8').split('\0').filter((name) => name !== '').length;
+        if (count > MAX_FILES) throw new SourceError('too_large', `the folder holds ${count} files; the ceiling is ${MAX_FILES}`);
+        // Sizes need the blobs; this one call is bounded by git's own timeout.
         const tree = await git(['ls-tree', '-r', '-l', '-z', 'FETCH_HEAD', '--', folder]).catch(unreadable);
         if (tree.length === 0) throw new SourceError('unreadable', `${repoUrl} has no folder ${folder} at ${commit}`);
         return parseTree(tree, folder);

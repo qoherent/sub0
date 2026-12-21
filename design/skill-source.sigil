@@ -48,9 +48,12 @@ component SkillSource {
     Install a staged skill. Check the manifest and hash every staged file
     again, refuse a difference, copy the files into a sibling temporary
     folder of the skills folder of the project, check the copy against the
-    manifest and rename it into place. An existing folder of that name is
-    refused unless the person asked to replace it, and then only that folder
-    is removed.
+    manifest and rename it into place, each file read-only so that an
+    agent's edit of an imported file fails. An existing folder of that name
+    is refused unless the person asked to replace it, and then only that
+    folder is set aside, and removed once the new one is in place; if the
+    move fails it is put back. Stage and install both refuse a staging
+    folder that is a link, is not the person's own or that others can write.
   }
 
   constraints {

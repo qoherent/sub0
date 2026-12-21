@@ -8,7 +8,7 @@ import { chmod, cp, lstat, mkdir, readdir, readFile, rename, rm } from 'node:fs/
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { badEntryPath, caseDuplicate, isSkillName, SourceError } from './parse.js';
-import { sha256, SKILLS_FOLDER, STAGE_ID, stagingRootDefault, type Manifest } from './stage.js';
+import { requirePrivate, sha256, SKILLS_FOLDER, STAGE_ID, stagingRootDefault, type Manifest } from './stage.js';
 
 export interface InstallRequest {
   id: string;
@@ -59,7 +59,9 @@ async function readManifest(dir: string): Promise<Manifest> {
 
 export async function install(request: InstallRequest, deps: InstallDeps = {}): Promise<InstallResult> {
   if (!STAGE_ID.test(request.id)) throw new SourceError('stage_missing', 'the stage id is not one that stage prints');
-  const stageDir = path.join(deps.stagingRoot ?? stagingRootDefault(), request.id);
+  const stagingRoot = deps.stagingRoot ?? stagingRootDefault();
+  await requirePrivate(stagingRoot);
+  const stageDir = path.join(stagingRoot, request.id);
   const manifest = await readManifest(stageDir);
   const filesDir = path.join(stageDir, 'files');
   const present = await filesUnder(filesDir).catch(() => { throw changed('its files are gone'); });
@@ -84,14 +86,26 @@ export async function install(request: InstallRequest, deps: InstallDeps = {}): 
       const target = path.join(temporary, ...file.path.split('/'));
       await mkdir(path.dirname(target), { recursive: true });
       await cp(path.join(filesDir, ...file.path.split('/')), target);
-      await chmod(target, file.executable ? 0o755 : 0o644);
+      // Read-only, so an agent's Edit or Write on an imported file fails: the copy stays what upstream held.
+      await chmod(target, file.executable ? 0o555 : 0o444);
     }
     for (const file of manifest.files) {
       if (sha256(await readFile(path.join(temporary, ...file.path.split('/')))) !== file.sha256) throw changed(`${file.path} differs after the copy`);
     }
-    // Only this folder is removed: the one the replacement names.
-    if (exists) await rm(destination, { recursive: true, force: true });
-    await rename(temporary, destination);
+    if (exists) {
+      // The old folder is set aside, not removed, until the new one is in place; only the folder the replacement names moves.
+      const aside = path.join(skills, `.${manifest.name}.replaced-${randomBytes(6).toString('hex')}`);
+      await rename(destination, aside);
+      try {
+        await rename(temporary, destination);
+      } catch (err) {
+        await rename(aside, destination).catch(() => {});
+        throw err;
+      }
+      await rm(aside, { recursive: true, force: true });
+    } else {
+      await rename(temporary, destination);
+    }
   } catch (err) {
     await rm(temporary, { recursive: true, force: true });
     throw err;

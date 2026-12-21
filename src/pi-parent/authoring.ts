@@ -33,11 +33,11 @@ const PI_MAPPING = `## In pi
 
 No tool is added for this command. Map the steps to pi's own tools:
 
-- **ask**: ask in plain chat, one question at a time, and wait for the reply. Never go on before the user answers. A reply that says no, or stops, means nothing is written.
+- **ask**: ask in plain chat, one question at a time, and wait for the reply. Never go on before the user answers. A reply that stops the run, or declines the confirmation in step 10, means nothing is written; a no to any other question is an answer to act on.
 - **show** and **models**: the project state below replaces them. It was read when the command ran.
 - **read**: pi's \`read\` tool on \`.agents/subzero.yaml\` and on each \`SKILL.md\` the guide names.
 - **write**: pi's \`write\` tool for a role skill and pi's \`edit\` tool for \`.agents/subzero.yaml\`. Write only after the user confirms the proposal.
-- **check**: subzero checks the file by itself when your run ends. If it fails to load, or a skill folder is missing, you receive the error as a message: fix it and stop. Read each skill folder's \`SKILL.md\` yourself too.
+- **check**: subzero checks the file by itself when your run ends. If it fails to load, or a skill folder is missing, you receive the error as a message: fix it and stop. Read each role skill you wrote yourself too.
 @IMPORT@
 In step 13: pi rebuilds the \`subagent\` tool's agent list after the run, so no new session is needed to see the new agents.`;
 
@@ -49,9 +49,8 @@ const quoted = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 
 /** The guide with the steps for an existing skill cut out, for an install that has no skill-source script. */
 function withoutImport(guide: string): string {
-  const start = guide.indexOf(IMPORT_START);
-  const end = guide.indexOf(IMPORT_END);
-  return start === -1 || end === -1 ? guide : `${guide.slice(0, start)}${guide.slice(end + IMPORT_END.length)}`.replace(/\n{3,}/g, '\n\n');
+  const marked = new RegExp(`${IMPORT_START}[\\s\\S]*?${IMPORT_END}`, 'g');
+  return guide.replace(marked, '').replace(/\n{3,}/g, '\n\n');
 }
 
 /** The pi mapping of **stage** and **install**: two command lines that run the shipped script with pi's own bash tool. */
@@ -60,9 +59,9 @@ function importMapping(script: string | undefined, root: string): string {
     return '\nImporting an existing skill is unavailable in this install, and the guide has no step for it. If the user names a source, say so and go on without one.\n';
   }
   const run = `SUBZERO_PROJECT_DIR=${quoted(root)} node ${quoted(script)}`;
-  return `- **stage**: run pi's \`bash\` tool with \`${run} stage <source> --taken <names> --tools <tools> --context-window <tokens>\`, with the source in single quotes. It prints one JSON document.
+  return `- **stage**: run pi's \`bash\` tool with \`${run} stage '<source>' --taken <name,name> --tools <tool,tool> --context-window <tokens>\`, with the source in single quotes (a single quote inside it written as \`'\\''\`) and each list as one comma-separated value. It prints one JSON document.
 - **install**: run pi's \`bash\` tool with \`${run} install <stage id> [--replace]\`. It prints one JSON document.
-- A document with \`ok: false\` is a refusal: relay its \`message\`. Run no other command to fetch or copy a skill, and never write or edit a file of an imported skill yourself. Read a staged file with pi's \`read\` tool when the user asks to see it.
+- A document with \`ok: false\` is a refusal: relay its \`message\`. Run no other command to fetch or copy a skill, and never write or edit a file of an imported skill yourself. Read a staged file with pi's \`read\` tool when the user asks to see it. An imported folder needs no reading in the check: stage and install checked it.
 `;
 }
 
