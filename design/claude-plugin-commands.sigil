@@ -33,6 +33,12 @@ component ClaudePluginCommands {
 
     The *init command* is the plugin skill /subzero:init. It takes an optional
     model with the named options of subzero init.
+
+    The *new-agent command* is the plugin skill /subzero:new-agent. It takes
+    an optional short brief. It guides a person from a goal to one entry in
+    the agent file and one *role skill* for it, which is a skill folder for
+    one child under the skills folder of subzero in the project, that no
+    parent host loads.
   }
 
   logic {
@@ -63,6 +69,21 @@ component ClaudePluginCommands {
     model tier, say to start a new Claude Code session, because the
     routing text is built when a Claude Code session starts, which ends the
     flow.
+
+    On the new-agent command, read the shared guide text and the archetype
+    table and follow them within one turn. Read the project state with the
+    config commands and the text of the agent file, and stop, writing nothing,
+    when the setup state is not ok or the model tier medium is missing, saying
+    to run the init command, or when the project is switched off. Ask every
+    question through AskUserQuestion, because the grants of the new-agent
+    command last only for the turn that invoked it. Propose every file it
+    would write, which is the change to the agent file and the full text of
+    each role skill, confirm once through AskUserQuestion, and only then write
+    them with the file tools of Claude Code, changing no line of the agent
+    file that it did not need to change. Then run the config commands again
+    and repair a load error at most twice before it finishes. After a write
+    that added agents, say to start a new Claude Code session, because the
+    routing text is built when a session starts, which ends the flow.
   }
 
   constraints {
@@ -90,6 +111,20 @@ component ClaudePluginCommands {
     setup preview and confirms it again. Any other setup refusal, the
     load error of a refused setup state and the write error included, must
     end it, writing nothing.
+
+    The new-agent command must be invoked only by the person, because it
+    writes project files and changes what a coordinator can spawn. It must
+    pre-approve only the config commands that show the state and the models,
+    the read of its own guide files, and writes limited to the agent file and
+    to the role skill files under the skills folder of subzero, only for its
+    own invocation, so that no other file is writable by it without a prompt.
+    It must never create, edit or delete the global file, and it must never
+    write a model tier or a parallel limit. It must write nothing before the
+    one confirmation, write no file that the proposal did not show, and stop,
+    writing nothing, when a question is dismissed or a command is denied. It
+    must never end its turn with a question in plain text before it finishes.
+    A role skill must never go under the skills folders that Claude Code or
+    pi load for a person.
   }
 
   cases {
@@ -120,6 +155,11 @@ component ClaudePluginCommands {
     optional model, so that it writes the starter entries, or runs a guided
     setup that writes the global file or the agent file only after the person
     confirms the setup preview.
+
+    Offer the new-agent command to a person in the Claude Code parent host,
+    with an optional brief, so that it writes one agent entry and its role
+    skill after the person confirms the proposal, and never touches the
+    global file.
   }
 
   decisions {

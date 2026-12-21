@@ -392,6 +392,29 @@ describe('docs/configuration.md', () => {
     });
   });
 
+  describe('the changelog entry for new-agent', () => {
+    const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
+
+    it('names the command on both parents and says it is person-only', () => {
+      expect(unreleased).toContain('`/subzero:new-agent`');
+      expect(unreleased).toContain('`/subzero new-agent [brief]`');
+      expect(unreleased).toMatch(/person-only/);
+    });
+
+    it('names the files it writes and the role skill folder', () => {
+      expect(unreleased).toContain('`.agents/subzero.yaml`');
+      expect(unreleased).toContain('`.agents/subzero-skills/<role>/`');
+    });
+
+    it('says it never touches the global file, models.tiers or models.parallel', () => {
+      expect(unreleased).toMatch(/never touches the global file, `models\.tiers` or `models\.parallel`/);
+    });
+
+    it('says the pi agent list refreshes after the run', () => {
+      expect(unreleased).toMatch(/on pi the `subagent` agent list refreshes after the run/);
+    });
+  });
+
   describe('containing a runaway child', () => {
     const KINDS = ['idle_timeout', 'max_turns', 'max_tokens'];
 

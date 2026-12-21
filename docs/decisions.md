@@ -867,7 +867,8 @@ These were decided one at a time with the user while planning area C of the `pi-
       `delivered` instead of the result text.
     - **The tool description states the project's own figures.** The `subzero_await` description gives the interval and
       the ceiling from the project's `await` settings, read each time pi declares the tools (`prepareLoadout`, as the
-      `subagent` description already is), and the defaults when the agent file does not load. With `max_heartbeat` equal to
+      `subagent` description already is; corrected by decision 76: the `subagent` text is cached and rebuilt only by the
+      extension), and the defaults when the agent file does not load. With `max_heartbeat` equal to
       `heartbeat` it names the interval only. Chosen over a fixed text with the default figures, which misstates the wait
       in a configured project, and over a text with no figures, which tells the model nothing about how long a wait runs.
       A change to the agent file shows in the description the next time the tools are declared.
@@ -907,3 +908,51 @@ These were decided one at a time with the user while planning area C of the `pi-
     - **A file written by this version is rejected by versions before 0.2.0-preview.3,** which treat `max_turns` and
       `max_tokens` as unknown keys.
     Plan: [plans/2026-12-20-2204-feat-optimized-default-agent-parameters-plan.md](plans/2026-12-20-2204-feat-optimized-default-agent-parameters-plan.md).
+
+## Decisions for the new-agent authoring skill (2026-12-20)
+
+76. **`/subzero:new-agent` and `/subzero new-agent` guide a person from a goal to an agent entry and a role skill.**
+    The command is new on both parents. It changes no config key and no setup-service operation, and it corrects decision
+    74's sentence about when pi reads the `subagent` description.
+    - **The command edits the files itself, then validates (KTD2).** It uses the parent's own edit and write tools after
+      one confirmation, then checks the result and fixes a load error before it finishes. Chosen over new setup-service
+      operations with preview and apply, which match `init` exactly but touch the AgentConfig, Cli and PiExtension
+      contracts and cost about three times the work, and over a separate `agent apply` command. The loss is the
+      stale-preview check and the refusal logic. Revisit if people break their files.
+    - **One command per parent, person-only.** `disable-model-invocation: true`, as `init`, `cancel` and `tasks` have.
+      It writes project files and changes what a coordinator can spawn, so only the person may start it. Chosen over a
+      model-invocable command.
+    - **Both parents in the same change.** Claude Code asks through `AskUserQuestion`. pi asks in plain chat, because a
+      pi run has no per-turn grant that ends it, so no gated tool is needed. Chosen over Claude Code first and over a new
+      gated ask tool for pi.
+    - **Role skills live under `.agents/subzero-skills/<role>/SKILL.md`, always.** The path is read from the main project
+      at task start and copied into the child's task folder, so a worktree needs no copy. It is not git-ignored, so a
+      clone does not fail with `skill_mismatch`, and neither parent loads it: it is outside `.claude/skills/`, outside
+      `.agents/skills/` and outside the git-ignored `.agents/subzero/` (P19). Chosen over `.claude/skills/` and
+      `.agents/skills/`, which load a child's skill into the person's own session.
+    - **One guide text, one owner (KTD1).** `skills/new-agent/guided-agent.md` owns the steps and the role skill
+      sentences, and cites `archetypes.md` for every number. Both parents map its steps, as `guided-init.md` is mapped.
+    - **State comes from three places (KTD3).** `config show` and `config models` (on pi, the extension's kickoff) give the
+      status, tiers and context windows. The agent file text gives the agents and `skills:` names, because `config show`
+      lists no agents. Chosen over adding agents to `config show`, which changes the Cli and setup contracts.
+    - **The grants are limited paths (KTD4).** `Edit` and `Write` only on `/.agents/subzero.yaml` and
+      `/.agents/subzero-skills/*/SKILL.md`, the two `config` reads, and the `cat` of its own guide files. No bare `Edit`,
+      `Write` or `Bash(*)`. A grant that does not pre-approve in a live session is removed, never broadened.
+    - **Writing rules (KTD5).** Make the smallest edit, say when a path is replaced, validate after the write and repair at
+      most twice, then stop and report the file state.
+    - **pi: the extension checks, composes the kickoff and registers no tool (KTD6, KTD7).** A new module reads the setup
+      state, refuses like `init` for the statuses that need `init`, and sends one user message. After each settled run
+      that changed the authored files it reads the state, checks each skill folder, sends the load error back as a
+      follow-up at most twice in a row, and rebuilds the `subagent` text. Chosen over reusing the init tools, which are
+      gated to a setup flow, over a new read-only tool, and over a hook on the agent's own write calls.
+    - **`refused` is not sent to `init`.** Only `no-file`, `repairable`, `repair-other-first` and a missing `medium` tier
+      are what `init` repairs. A refused file shows its load error with the fix-by-hand advice, as guided init does.
+    - **The generated entry (KTD9).** `description` is 100 characters or fewer, `skills` lists the role skill, and a
+      preset tier the project does not configure is replaced by a configured one. The kickoff is capped at 28,000
+      characters (KTD10), about 7,000 tokens, for a small local model.
+    - **Correction to decision 74.** pi's `subagent` text is cached and rebuilt at `session_start` and when the extension
+      calls `refreshTierText`, not each time pi declares the tools, so a plain edit of the agent file shows in the next
+      session. The agent file is read on every delegation, so a new agent can be named at once. Only its listing in the
+      tool text is late, and the authoring command rebuilds it after a run that changed the file.
+    - **Not changed.** `models.tiers`, `models.parallel`, `enabled` and the global file are never written by the command.
+    Plan: [plans/2026-12-20-2205-feat-new-agent-new-swarm-authoring-skills-plan.md](plans/2026-12-20-2205-feat-new-agent-new-swarm-authoring-skills-plan.md).
