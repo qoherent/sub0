@@ -4,7 +4,17 @@
 // with pi's own read, write and edit tools, guided by the shared guide text. This module
 // registers no tool and turns none on. It checks the project first and refuses, as guided
 // init does, when the project is not ready, and sends one kickoff message otherwise.
+//
+// After the command it also checks the authored files each time an agent run settles
+// with a change: the agent file must load and every skill folder an agent names must
+// hold a usable SKILL.md. A failure goes back to the agent as a follow-up message, at
+// most twice in a row; a file that loads rebuilds the `subagent` tool's agent list.
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
+import { loadCatalog, PLACEHOLDER_STARTER_AGENTS } from '../config/agent-config.js';
 import { readSetupState, type SetupSnapshot, type SetupState } from '../config/agent-setup.js';
 import type { Kernel } from '../kernel/kernel.js';
 import { SetupService } from '../service/setup-service.js';
@@ -34,7 +44,12 @@ export interface PiAuthoringOptions {
   kernel: Kernel;
   /** The project root the session's delegation service resolved. */
   projectRoot: () => Promise<string>;
+  /** Rebuilds the `subagent` tool's agent list from the agent file, and changes the active tools only when the text differs. */
+  refreshAgentText: () => void;
 }
+
+/** Follow-up messages sent in a row for a file that fails; a further failure only tells the user. */
+export const MAX_FOLLOW_UPS = 2;
 
 export interface PiAuthoring {
   /** Runs `/subzero new-agent` with the words after `new-agent` as the brief. */
@@ -86,7 +101,107 @@ export function buildKickoff(state: ReadyState, windows: Map<string, number | un
   ].join('\n\n') + '\n';
 }
 
+const AGENT_FILE = path.join('.agents', 'subzero.yaml');
+const ROLE_SKILLS = path.join('.agents', 'subzero-skills');
+
+const textOrNull = (file: string): string | null => {
+  try { return readFileSync(file, 'utf8'); } catch { return null; }
+};
+
+/** The frontmatter `name` and `description` of a SKILL.md text; empty strings when there are none. */
+function frontmatter(text: string): { name: string; description: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  if (match === null) return { name: '', description: '' };
+  try {
+    const doc = parseYaml(match[1]!) as Record<string, unknown> | null;
+    const pick = (key: string) => (typeof doc?.[key] === 'string' ? (doc[key] as string).trim() : '');
+    return { name: pick('name'), description: pick('description') };
+  } catch {
+    return { name: '', description: '' };
+  }
+}
+
+/** What an agent names: its skill folders, by agent; empty when the file does not load. */
+function namedFolders(root: string): { agents: string[]; folders: { agent: string; skill: string; folder: string }[] } | undefined {
+  try {
+    const catalog = loadCatalog(root, { starterAgents: PLACEHOLDER_STARTER_AGENTS });
+    const entries = [...catalog.entries.values()].filter((entry) => entry.starter !== true);
+    return {
+      agents: entries.map((entry) => entry.name),
+      folders: entries.flatMap((entry) => entry.skills.map((skill) => ({ agent: entry.name, skill: skill.name, folder: skill.folder }))),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** A hash of the agent file text and of the SKILL.md text of each skill folder, absent ones marked, so a created skill file counts as a change. */
+function fingerprint(root: string): string {
+  const folders = new Set<string>();
+  const ownDir = path.join(root, ROLE_SKILLS);
+  try {
+    for (const entry of readdirSync(ownDir, { withFileTypes: true })) if (entry.isDirectory()) folders.add(path.join(ownDir, entry.name));
+  } catch { /* No folder of role skills yet. */ }
+  for (const named of namedFolders(root)?.folders ?? []) folders.add(named.folder);
+  const hash = createHash('sha256');
+  hash.update(`file:${textOrNull(path.join(root, AGENT_FILE)) ?? '\u0000absent'}`);
+  for (const folder of [...folders].sort()) hash.update(`\u0001${folder}:${textOrNull(path.join(folder, 'SKILL.md')) ?? '\u0000absent'}`);
+  return hash.digest('hex');
+}
+
+type Verdict = { ok: true; agents: string[] } | { ok: false; message: string };
+
+/** Whether the agent file loads and each skill folder an agent names holds a SKILL.md pi can load. */
+function checkFiles(root: string): Verdict {
+  try {
+    loadCatalog(root, { starterAgents: PLACEHOLDER_STARTER_AGENTS });
+  } catch (err) {
+    return { ok: false, message: (err as Error).message };
+  }
+  const named = namedFolders(root)!;
+  const problems: string[] = [];
+  for (const { agent, skill, folder } of named.folders) {
+    const where = `skill "${skill}" of agent "${agent}"`;
+    const file = path.join(folder, 'SKILL.md');
+    if (!existsSync(folder)) { problems.push(`${where}: the folder ${folder} does not exist`); continue; }
+    const text = textOrNull(file);
+    if (text === null) { problems.push(`${where}: ${file} does not exist`); continue; }
+    const { name, description } = frontmatter(text);
+    if (description === '') problems.push(`${where}: ${file} has no description in its frontmatter`);
+    if (name !== '' && name !== path.basename(folder)) problems.push(`${where}: the name "${name}" in ${file} differs from its folder name "${path.basename(folder)}"`);
+  }
+  return problems.length > 0 ? { ok: false, message: problems.join('\n') } : { ok: true, agents: named.agents };
+}
+
 export function registerPiAuthoring(pi: ExtensionAPI, options: PiAuthoringOptions): PiAuthoring {
+  /** Set by the command: the project root to check, the fingerprint last seen, the failures in a row, the agents there at the start. */
+  let armed: { root: string; last: string; failures: number; known: Set<string> } | undefined;
+
+  pi.on('session_start', () => { armed = undefined; });
+  pi.on('session_shutdown', () => { armed = undefined; });
+  pi.on('agent_settled', (event, ctx) => {
+    const check = armed;
+    if (check === undefined || event.aborted) return;
+    const now = fingerprint(check.root);
+    // A run that only asked a question left the files as they were.
+    if (now === check.last) return;
+    check.last = now;
+    const verdict = checkFiles(check.root);
+    if (!verdict.ok) {
+      check.failures += 1;
+      say(ctx, `the agent file or a role skill is not usable yet:\n${verdict.message}`, 'warning');
+      if (check.failures <= MAX_FOLLOW_UPS) {
+        pi.sendUserMessage(`subzero checked the files you wrote and they do not load:\n\n${verdict.message}\n\nFix this, check the file again, and stop. Change nothing else.`);
+      }
+      return;
+    }
+    check.failures = 0;
+    const added = verdict.agents.filter((name) => !check.known.has(name));
+    say(ctx, `${AGENT_FILE} loads${added.length > 0 ? `, with the new agent${added.length > 1 ? 's' : ''} ${added.join(', ')}` : ''}.`);
+    for (const name of added) check.known.add(name);
+    options.refreshAgentText();
+  });
+
   return {
     async command(brief, ctx) {
       if (!ctx.hasUI) {
@@ -119,9 +234,11 @@ export function registerPiAuthoring(pi: ExtensionAPI, options: PiAuthoringOption
       } catch {
         windows = undefined;
       }
+      armed = { root, last: fingerprint(root), failures: 0, known: new Set(namedFolders(root)?.agents ?? []) };
       try {
         pi.sendUserMessage(buildKickoff(checked.ready, windows, brief.trim()));
       } catch (err) {
+        armed = undefined;
         say(ctx, `new-agent did not start: ${(err as Error).message}`, 'error');
       }
     },

@@ -524,6 +524,12 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       await svc.start();
       return svc.projectRoot ?? projectRoot;
     },
+    refreshAgentText: () => {
+      const next = subagentDescription(projectRoot);
+      if (next === description) return;
+      description = next;
+      pi.setActiveTools(pi.getActiveTools());
+    },
   });
   pi.registerCommand('subzero', {
     description: 'List or cancel subzero tasks for this session, set subzero up with init, or write a new agent with new-agent.',
