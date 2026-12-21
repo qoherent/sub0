@@ -7,10 +7,12 @@ import { tempDir } from '../helpers.js';
 const root = path.resolve(import.meta.dirname, '..', '..');
 const script = path.join(root, 'scripts', 'build-pi-package.mjs');
 const guide = path.join(root, 'skills', 'init', 'guided-init.md');
+const agentGuide = path.join(root, 'skills', 'new-agent', 'guided-agent.md');
+const archetypes = path.join(root, 'skills', 'new-agent', 'archetypes.md');
 
 /** The newest modification time among the bundle's inputs: the sources, the guide and the build script. */
 function newestInput(): number {
-  const files = [guide, path.join(root, 'build.mjs'), ...readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).map((f) => path.join(root, 'src', f))];
+  const files = [guide, agentGuide, archetypes, path.join(root, 'build.mjs'), ...readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' }).map((f) => path.join(root, 'src', f))];
   return Math.max(...files.map((file) => statSync(file).mtimeMs));
 }
 
@@ -40,6 +42,9 @@ describe('pi package staging', () => {
     expect(bundle).not.toMatch(/node_modules\/(?:typebox|@earendil-works)\//);
     // The guided init text is embedded in the bundle, since the package ships no skills folder.
     expect(bundle).toContain(JSON.stringify('Ask about `medium` first, because it is required.').slice(1, -1));
+    // The new-agent guide and its archetype table are embedded too.
+    expect(bundle).toContain(JSON.stringify('You help the user turn a goal into one agent entry').slice(1, -1));
+    expect(bundle).toContain(JSON.stringify('Four measured starting points for an agent').slice(1, -1));
     expect(spawnSync(process.execPath, [script, '--out', out], { cwd: root, encoding: 'utf8' }).status).toBe(0);
     writeFileSync(path.join(out, 'keep.txt'), 'keep');
     expect(spawnSync(process.execPath, [script, '--out', out], { cwd: root, encoding: 'utf8' }).status).not.toBe(0);

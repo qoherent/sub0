@@ -22,6 +22,9 @@ const BRANCH_FILES = [
   'skills/init/guided-init.md',
   'skills/cancel/SKILL.md',
   'skills/tasks/SKILL.md',
+  'skills/new-agent/SKILL.md',
+  'skills/new-agent/guided-agent.md',
+  'skills/new-agent/archetypes.md',
 ].sort();
 
 // Hermetic git: no global config, so the script's own identity fallback is what commits.
@@ -40,7 +43,7 @@ function sourceTree(options: { dist?: boolean; version?: string } = {}): string 
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     cpSync(path.join(REPO, file), path.join(root, file));
   }
-  for (const skill of ['init', 'tasks', 'cancel']) cpSync(path.join(REPO, 'skills', skill), path.join(root, 'skills', skill), { recursive: true });
+  for (const skill of ['init', 'tasks', 'cancel', 'new-agent']) cpSync(path.join(REPO, 'skills', skill), path.join(root, 'skills', skill), { recursive: true });
   mkdirSync(path.join(root, 'src'));
   writeFileSync(path.join(root, 'src', 'decoy.ts'), 'decoy\n');
   if (options.dist !== false) {
