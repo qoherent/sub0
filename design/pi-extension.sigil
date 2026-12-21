@@ -151,6 +151,14 @@ component PiExtension {
     /subzero command with init and no model starts with the shared guide text
     and the mapping of its steps to the init tools.
 
+    The *authoring command* is the /subzero command with new-agent and an
+    optional brief. It guides a person from a goal to one agent entry in the
+    agent file and a role skill, with the agent writing the files itself with
+    the own file tools of pi. It registers no tool and turns no tool on. For
+    an existing skill, it gives the agent the two commands of the standalone
+    skill-source script that the pi package ships next to the extension, to
+    run with the bash tool of pi.
+
     The *pi-subagents* extension is the existing pi extension that also gives
     the pi
     parent host a tool named subagent.
@@ -352,7 +360,9 @@ component PiExtension {
     under the
     project root of the session core, as subzero init does on the command line.
     Rebuild the description of the subagent tool from the agent file when it
-    added any, and show which it added, which ends the flow. The init with a
+    added any, and show which it added, with the line that names the limits
+    written for a general agent or a fallback agent that it added, which ends
+    the flow. The init with a
     model writes only the agent file, whether or not a global file exists.
 
     On the /subzero command with init and no model, refuse when pi has no user
@@ -360,6 +370,34 @@ component PiExtension {
     project root of the session core, turn the init tools on and send the
     guide text as a user message, which starts the guided init and ends the
     flow.
+
+    On the /subzero command with new-agent, refuse when pi has no user
+    interface or the agent is running. Otherwise read the setup state of the
+    project root of the session core and refuse, sending no message, when it
+    is not ok or the model tier medium is missing, saying to run the /subzero
+    command with init, when the agent file is refused, showing its load error
+    unchanged with the advice to fix the file by hand or move it aside, and
+    when the project is switched off, saying so. Otherwise send one user
+    message that holds the shared guide text, the archetype table, the state
+    with each model tier and the context window of its model when the model
+    listing works, the brief, and the mapping of the steps of the guide to the
+    own tools of pi, which ends the flow. When the skill-source script is
+    beside the extension the mapping holds the command lines of its stage and
+    install with its absolute path and the project root, and otherwise the
+    message leaves out the steps for an existing skill and says that the import
+    is unavailable.
+
+    After the authoring command, check the agent file each time an agent run
+    settles that the user did not abort, but only when the agent file or a
+    role skill file differs from the last time it was checked. Read the setup
+    state and check that each skill folder that an agent names exists with a
+    skill file that has a description and a name equal to its folder name. On a
+    failure, tell the user and send the agent the load error or the missing
+    folder unchanged as a follow-up user message, at most twice in a row, and
+    after that only tell the user. On success, tell the user that the file
+    loads and rebuild the description of the subagent tool from the agent
+    file, changing the active tools only when the description differs, which
+    ends the flow. A new pi session and the end of a pi session stop the check.
 
     On a call of subzero_init_preview or subzero_init_apply, take the
     setup scope from the call, which is the agent file when it gives none, so that
@@ -426,7 +464,8 @@ component PiExtension {
 
     PiExtension must reach the core only through the session core,
     AgentConfig and, for init, the guided setup and the prerequisites check
-    and the starter tools that Kernel provides,
+    and the starter tools that Kernel provides, and, for the authoring
+    command, the read of the setup state,
     and it must never be given a child driver: its entry point holds each
     child driver, and it names no child host.
 
@@ -439,6 +478,17 @@ component PiExtension {
     write the file of its setup scope only after the user confirms the diff of
     its setup preview in the confirmation dialog of pi, and it must refuse and
     write nothing when pi has no user interface.
+
+    The authoring command must be started only by the user with the /subzero
+    command, must register no tool and turn no tool on, and must never write
+    the agent file itself: the agent does, with the own tools of pi, and
+    PiExtension only checks the result. It must send no message and write
+    nothing when the setup state is not ok, the model tier medium is missing,
+    the project is switched off, pi has no user interface or the agent is
+    running. It must not run the skill-source script itself, and its message
+    must hold no command line when the script is missing. The check after a
+    run must send at most two follow-up messages in a row for a file that
+    fails.
 
     The subagent tool must run in pi's parallel execution mode, so that several
     calls
@@ -635,6 +685,20 @@ component PiExtension {
     the init tools are off. When pi has no user interface, the /subzero command
     with init and no model writes nothing and says to give a model.
 
+    With pi idle and a user interface, a project with an agent file and a
+    medium tier, the /subzero command with new-agent sends one user message
+    with the guide text, the archetype table, the state and the brief, and
+    registers no tool. With no agent file, an agent file that needs init, or no
+    medium tier, it sends no message and says to run the /subzero command with
+    init. With an agent file that fails to load it shows the load error and
+    sends no message. When the agent then writes an entry whose tier does not
+    exist and its run settles, the user is told the load error and the agent
+    gets it as a follow-up message; after the agent corrects the file and the
+    run settles again, the description of the subagent tool names the new
+    agent in the same pi session. A run that only asked a question changes
+    nothing, and after two follow-up messages a third failure only tells the
+    user.
+
     When pi cannot start the run of a guided init because no model is
     selected, the next agent run that the user starts begins with the
     init tools off, and a call of subzero_init_show is refused and writes
@@ -780,7 +844,12 @@ component PiExtension {
     the description of the subagent tool at the start of a session, so it is
     rebuilt after a write and the new model tiers route without a new session.
     A hand edit of the agent file shows in the description of the next
-    session, as the tiers do.
+    session, as the tiers do, and the authoring command rebuilds the
+    description after a run that changed the file, because pi declares the
+    tools again only when the active tools change and the check after a run
+    is the one place that knows the file changed. The authoring command
+    registers no tool because the agent can write files with the own tools of
+    pi, and the check after each run reads the file for it.
     Capping the tools of a child to the active tools
     of the
     pi session is left for a later change.

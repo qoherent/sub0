@@ -63,7 +63,7 @@ export interface PiInit {
   command(args: string[], ctx: ExtensionContext): Promise<void>;
 }
 
-const say = (ctx: ExtensionContext, text: string, type?: 'info' | 'warning' | 'error') => {
+export const say = (ctx: ExtensionContext, text: string, type?: 'info' | 'warning' | 'error') => {
   if (ctx.hasUI) ctx.ui.notify(text, type);
   else process.stderr.write(`subzero: ${text}\n`);
 };

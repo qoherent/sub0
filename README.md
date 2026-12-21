@@ -82,7 +82,7 @@ In a Claude Code session the same two steps are `/plugin marketplace add
 qoherent/sub0@plugin` and `/plugin install subzero@qoherent`; the install command
 opens the plugin's details, where you choose a scope. Run `/reload-plugins` or
 start a new session. There is nothing to clone or build. Typing `/subzero:` should
-now list `init`, `tasks` and `cancel`.
+now list `init`, `new-agent`, `tasks` and `cancel`.
 
 When releases are published, the install command will change to the `qoherent`
 marketplace of the organization. Remove this one first, because both use the name
@@ -137,6 +137,15 @@ Set up once for every project, or per project:
 A project switches subzero off with `enabled: false` in its own file. Guided
 init writes tiers and limits only, never agents.
 
+To write an agent, run `/subzero:new-agent` in Claude Code or `/subzero new-agent`
+in pi, with an optional brief such as `rust test runner`. It starts from the
+measured presets in [`archetypes.md`](skills/new-agent/archetypes.md), shows the
+agent entry and its role skill, and writes them after one confirmation. See
+[Writing an agent with `new-agent`](docs/configuration.md#writing-an-agent-with-new-agent).
+To build the agent on an existing skill, add `with skill: <source>` to the brief,
+where the source is a `github.com` folder link or a local folder path; the copy
+goes into `.agents/subzero-skills/` and is meant to be committed.
+
 In pi, with the [pi extension](#install-the-pi-extension) loaded, run
 `/subzero init` instead. It is the same guided setup, with pi's own dialogs.
 
@@ -154,7 +163,10 @@ Optional arguments are `--timeout <seconds>` (optional; no deadline by default) 
 `--thinking <level>` (default medium). If pi is not installed, it says so and
 writes nothing. In an existing file, init adds missing starter entries and
 keeps existing settings; it refuses incompatible or invalid entries. Empty or
-flow-style maps are rewritten to add missing entries.
+flow-style maps are rewritten to add missing entries. The `general` and `fallback`
+entries it adds carry `max_turns` and `max_tokens` limits (140 turns and 40M
+tokens, and 50 turns and 20M tokens) so a runaway child stops in a new project; see
+[the configuration page](docs/configuration.md#built-in-agents).
 
 Compound-engineering asks for the tiers `small`, `medium` and `large`. The
 `medium` tier routes mid-tier work, and `small` and `large` route theirs when

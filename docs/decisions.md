@@ -749,7 +749,9 @@ These were decided one at a time with the user while planning area C of the `pi-
 72. **Opt-in containment limits and a sweep of the processes a child leaves behind.** This adds three optional limits
     next to decision 67's optional `timeout`, and changes neither it nor the rest of decision 43.
     - **Three optional agent keys.** `idle_timeout` (seconds), `max_turns` and `max_tokens`. An agent that omits one has
-      no such limit; built-in and generated agents carry none, and no setup path writes a value. A value that is not
+      no such limit; built-in and generated agents carry none, and no setup path writes a value. _Amended by decision 75:
+      the `general` and `fallback` entries that `init <model>` writes carry `max_turns` and `max_tokens`; the built-in
+      agents still carry none and no starter entry carries `idle_timeout`._ A value that is not
       positive, not finite, or (for the two counts) not a whole number fails to load with the agent named. They are
       frozen with the task, so a continuation keeps the values the task was created with. Chosen over a default-on
       `idle_timeout` and over defaults for all three: a slow local model can spend many minutes prefilling a long
@@ -865,9 +867,133 @@ These were decided one at a time with the user while planning area C of the `pi-
       `delivered` instead of the result text.
     - **The tool description states the project's own figures.** The `subzero_await` description gives the interval and
       the ceiling from the project's `await` settings, read each time pi declares the tools (`prepareLoadout`, as the
-      `subagent` description already is), and the defaults when the agent file does not load. With `max_heartbeat` equal to
+      `subagent` description already is; corrected by decision 76: the `subagent` text is cached and rebuilt only by the
+      extension), and the defaults when the agent file does not load. With `max_heartbeat` equal to
       `heartbeat` it names the interval only. Chosen over a fixed text with the default figures, which misstates the wait
       in a configured project, and over a text with no figures, which tells the model nothing about how long a wait runs.
       A change to the agent file shows in the description the next time the tools are declared.
     - **A global file that holds `await.max_heartbeat` is refused as an unknown key by an older subzero.**
     Plan: [plans/2026-12-19-1533-feat-activity-aware-await-heartbeat-plan.md](plans/2026-12-19-1533-feat-activity-aware-await-heartbeat-plan.md).
+
+## Decisions for optimized default agent parameters (2026-12-20)
+
+75. **The starter `general` and `fallback` entries carry containment limits, and the built-in agents still carry none.**
+    This amends decision 72's statements that built-in and generated agents carry none of the three limits and that no
+    setup path writes a value. It keeps the rest of decision 72: the three keys are opt-in at runtime, a trip fails the
+    task and keeps the session, and a slow local model can be killed by a short idle limit.
+    - **Backstops go into new files, not into the built-ins.** `init <model>` writes visible, editable `max_turns` and
+      `max_tokens` into the `general` and `fallback` entries it adds. The built-ins and every existing project file run
+      as before. Chosen over changing no default, which leaves the 204M-token runaway (`sz-mwsdto`, 826 consecutive
+      calls) unprotected for anyone who never reads the docs, and over runtime caps on the built-ins, which kill runs
+      that used to work and are the surprise decision 72 rejected.
+    - **Starter `general` is 140 turns and 40,000,000 tokens; starter `fallback` is 50 turns and 20,000,000 tokens.**
+      Chosen over 100 turns: three heavy MiniTorch builders (`tensor_ops`, `tensor_functions`, `fast_ops`) tripped
+      `max_turns: 100` in final testing, while 140 and 40M still stop the 250 to 826 turn and 75M to 204M token
+      runaways. A trip is recoverable (the session and any worktree stay), so a cap that is a little tight costs less
+      than none. The fallback is read-only and reached only by a mistyped agent name.
+    - **No starter entry carries `idle_timeout`.** A model that prefills a long context or compiles quietly sends no pi
+      event, and a short idle limit would kill it. This keeps decision 72's safety reason for the one key it still
+      applies to. The archetypes carry one, because their author knows the role.
+    - **The `await` default stays.** Heartbeat 600 with the ceiling of 3 × 600 seconds was validated on MiniTorch and
+      Spaceship Titanic, so starter files get no `await:` block.
+    - **The limits are constants of AgentConfig, written by the starter writer (KTD1, KTD2).** `StarterSpec`, the CLI
+      and the pi quick path do not change, and the init report names the limits from the same constants. Chosen over
+      passing the numbers through `StarterSpec`, which makes both callers repeat them and lets them drift.
+    - **One archetype table with provenance, scaled to the model (KTD5, KTD8).** `skills/new-agent/archetypes.md` holds
+      explorer, builder, reviewer and trainer presets with the benchmark behind each, and scales `max_tokens` by the
+      usable context over 200K, with floors of 5M (read-only) and 10M (writer). A test loads every preset. Chosen over a
+      table copied without provenance and over a formula alone: `max_tokens` counts cache reads, so the same 40M means
+      very different things on a 32K and a 500K model.
+    - **Guided init is unchanged.** It writes tiers and limits only and cannot add a `general` or a `fallback`.
+    - **A file written by this version is rejected by versions before 0.2.0-preview.3,** which treat `max_turns` and
+      `max_tokens` as unknown keys.
+    Plan: [plans/2026-12-20-2204-feat-optimized-default-agent-parameters-plan.md](plans/2026-12-20-2204-feat-optimized-default-agent-parameters-plan.md).
+
+## Decisions for the new-agent authoring skill (2026-12-20)
+
+76. **`/subzero:new-agent` and `/subzero new-agent` guide a person from a goal to an agent entry and a role skill.**
+    The command is new on both parents. It changes no config key and no setup-service operation, and it corrects decision
+    74's sentence about when pi reads the `subagent` description.
+    - **The command edits the files itself, then validates (KTD2).** It uses the parent's own edit and write tools after
+      one confirmation, then checks the result and fixes a load error before it finishes. Chosen over new setup-service
+      operations with preview and apply, which match `init` exactly but touch the AgentConfig, Cli and PiExtension
+      contracts and cost about three times the work, and over a separate `agent apply` command. The loss is the
+      stale-preview check and the refusal logic. Revisit if people break their files.
+    - **One command per parent, person-only.** `disable-model-invocation: true`, as `init`, `cancel` and `tasks` have.
+      It writes project files and changes what a coordinator can spawn, so only the person may start it. Chosen over a
+      model-invocable command.
+    - **Both parents in the same change.** Claude Code asks through `AskUserQuestion`. pi asks in plain chat, because a
+      pi run has no per-turn grant that ends it, so no gated tool is needed. Chosen over Claude Code first and over a new
+      gated ask tool for pi.
+    - **Role skills live under `.agents/subzero-skills/<role>/SKILL.md`, always.** The path is read from the main project
+      at task start and copied into the child's task folder, so a worktree needs no copy. It is not git-ignored, so a
+      clone does not fail with `skill_mismatch`, and neither parent loads it: it is outside `.claude/skills/`, outside
+      `.agents/skills/` and outside the git-ignored `.agents/subzero/` (P19). Chosen over `.claude/skills/` and
+      `.agents/skills/`, which load a child's skill into the person's own session.
+    - **One guide text, one owner (KTD1).** `skills/new-agent/guided-agent.md` owns the steps and the role skill
+      sentences, and cites `archetypes.md` for every number. Both parents map its steps, as `guided-init.md` is mapped.
+    - **State comes from three places (KTD3).** `config show` and `config models` (on pi, the extension's kickoff) give the
+      status, tiers and context windows. The agent file text gives the agents and `skills:` names, because `config show`
+      lists no agents. Chosen over adding agents to `config show`, which changes the Cli and setup contracts.
+    - **The grants are limited paths (KTD4).** `Edit` and `Write` only on `/.agents/subzero.yaml` and
+      `/.agents/subzero-skills/*/SKILL.md`, the two `config` reads, and the `cat` of its own guide files. No bare `Edit`,
+      `Write` or `Bash(*)`. A grant that does not pre-approve in a live session is removed, never broadened.
+    - **Writing rules (KTD5).** Make the smallest edit, say when a path is replaced, validate after the write and repair at
+      most twice, then stop and report the file state.
+    - **pi: the extension checks, composes the kickoff and registers no tool (KTD6, KTD7).** A new module reads the setup
+      state, refuses like `init` for the statuses that need `init`, and sends one user message. After each settled run
+      that changed the authored files it reads the state, checks each skill folder, sends the load error back as a
+      follow-up at most twice in a row, and rebuilds the `subagent` text. Chosen over reusing the init tools, which are
+      gated to a setup flow, over a new read-only tool, and over a hook on the agent's own write calls.
+    - **`refused` is not sent to `init`.** Only `no-file`, `repairable`, `repair-other-first` and a missing `medium` tier
+      are what `init` repairs. A refused file shows its load error with the fix-by-hand advice, as guided init does.
+    - **The generated entry (KTD9).** `description` is 100 characters or fewer, `skills` lists the role skill, and a
+      preset tier the project does not configure is replaced by a configured one. The kickoff is capped at 28,000
+      characters (KTD10), about 7,000 tokens, for a small local model.
+    - **Correction to decision 74.** pi's `subagent` text is cached and rebuilt at `session_start` and when the extension
+      calls `refreshTierText`, not each time pi declares the tools, so a plain edit of the agent file shows in the next
+      session. The agent file is read on every delegation, so a new agent can be named at once. Only its listing in the
+      tool text is late, and the authoring command rebuilds it after a run that changed the file.
+    - **Not changed.** `models.tiers`, `models.parallel`, `enabled` and the global file are never written by the command.
+    Plan: [plans/2026-12-20-2205-feat-new-agent-new-swarm-authoring-skills-plan.md](plans/2026-12-20-2205-feat-new-agent-new-swarm-authoring-skills-plan.md).
+
+## Decisions for importing an existing skill (2026-12-21)
+
+77. **`new-agent` can build an agent on a skill from GitHub or from this machine, copied into the project unchanged.**
+    This adds the `SkillSource` contract, the CLI verbs `skill stage` and `skill install`, and a second file in the pi
+    package. It changes no config key and no setup-service operation.
+    - **Explicit sources only (KTD14, KTD15, KTD18).** A `github.com` folder link of a public repository (branch, tag or
+      full commit id) or a local folder path that starts with `/`, `~/`, `./` or `../`. Chosen over finding a skill by bare
+      name, which needs a search path and a trust rule, and over accepting any URL, which needs a general fetch grant.
+    - **Copied unchanged, and the generated role skill stays.** The agent lists both, so the role skill keeps the
+      read-only and stop-when-done rules and the imported skill supplies the domain knowledge. Chosen over rewriting the
+      copy for the child, which leaves model-edited third-party text that no longer matches upstream, and over importing
+      the skill alone, which drops the scope rules that stopped a 28-minute prototype run.
+    - **A summary with flags, and full text on request (KTD17).** The confirmation shows each file with its size, the
+      commit and advisory flags (scripts and whether the agent has `bash`, links left out, tool names the agent lacks, size
+      against the context window, licence files by name). Chosen over showing every file, a 34 KB dump per skill that
+      people skim, and over copying markdown only, which breaks a skill that refers to its own script. The flags are not a
+      security scan: the confirmation and the agent's `tools` are the limits.
+    - **Git reads GitHub, and only its https transport on `github.com` (KTD14).** One commit is fetched without blobs, the
+      folder is listed with modes and sizes, and each blob is read by id, so no checkout or filter touches the bytes. Every
+      call runs with the person's git configuration off, no prompt, no credential helper and an environment from an
+      allowlist, so a rewrite rule, a stored token or an askpass program cannot change the host or leak a credential.
+      Chosen over the GitHub contents API, which needs `api.github.com` and `raw.githubusercontent.com` beside `github.com`,
+      and over a tarball, which fetches the whole repository.
+    - **Stage, then install, bound by a manifest (KTD16).** `stage` writes the files and a manifest (path, size, SHA-256,
+      executable bit) into a short-lived folder of the OS temp folder; `install` hashes them again, copies into a sibling
+      folder and renames it into place, refusing an existing folder unless `--replace`. What the person saw is what lands.
+      Chosen over one verb that reads and writes, which cannot show the person anything in between.
+    - **Ceilings are 200 files and 5 MiB, decided from the listing (KTD17).** A skill is text with small assets. The 20%
+      share of the context window and the other thresholds are judgments, kept as named constants.
+    - **The copy is made by code (KTD13).** Two entries run one module: the `skill` verbs of `subzero` on Claude Code and a
+      standalone `dist/skill-source.js` that the pi package ships beside its extension and the agent runs with pi's `bash`.
+      Chosen over sources named only in the brief on pi, which makes the parents differ, and over the agent running `git`
+      itself from a recipe, which makes the listing, the flags and the checks vary from run to run.
+    - **An imported skill is committed with the agent file.** It lives in `.agents/subzero-skills/<name>/`, the shared
+      project folder, because the `skills:` entry points at it and a clone without it fails the first delegation. A
+      provenance comment above the entry records the source and the commit. Nothing is fetched again after the copy.
+    - **Claude Code pre-approves the two verbs, not a fetch tool (KTD20).** A `Bash` grant cannot name a host, so the
+      command holds the limit: it refuses any source that is not a `github.com` link or an existing local folder before it
+      opens a connection. No `WebFetch`, `curl`, `git` or `gh` grant is added.
+    Plan: [plans/2026-12-20-2205-feat-new-agent-new-swarm-authoring-skills-plan.md](plans/2026-12-20-2205-feat-new-agent-new-swarm-authoring-skills-plan.md).

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  STARTER_LIMITS,
   addStarterEntries,
   buildCatalog,
   configuredTierNames,
@@ -528,12 +529,53 @@ describe('AgentConfig starter entries', () => {
       expect(readFileSync(agentFileOf(root), 'utf8')).not.toMatch(/timeout:/);
     }
   });
-  it('never writes a containment limit into a starter entry', () => {
+  it('writes max_turns and max_tokens for both starter entries and never an idle_timeout (AE1, AE2)', () => {
     for (const timeout of [undefined, 60]) {
-      const root = makeProject('models: { tiers: {} }\nagents: {}\n');
-      addStarterEntries(root, { ...SPEC, timeout });
-      expect(readFileSync(agentFileOf(root), 'utf8')).not.toMatch(/idle_timeout|max_turns|max_tokens/);
+      for (const text of ['models: { tiers: {} }\nagents: {}\n', 'models:\n  tiers:\nagents:\n', '']) {
+        const root = makeProject(text);
+        addStarterEntries(root, { ...SPEC, timeout });
+        const written = readFileSync(agentFileOf(root), 'utf8');
+        expect(written.match(/max_turns:/g)).toHaveLength(2);
+        expect(written.match(/max_tokens:/g)).toHaveLength(2);
+        expect(written).not.toMatch(/idle_timeout/);
+        expect(written).not.toMatch(/await/);
+      }
     }
+  });
+  it('loads the starter limits back as 140 and 40000000 for general and 50 and 20000000 for fallback (AE1)', () => {
+    const root = makeProject('');
+    addStarterEntries(root, SPEC);
+    expect(getAgent(root, 'general')).toMatchObject({ maxTurns: 140, maxTokens: 40000000 });
+    expect(getAgent(root, 'fallback')).toMatchObject({ maxTurns: 50, maxTokens: 20000000 });
+    expect(getAgent(root, 'general')).not.toHaveProperty('idleTimeout');
+    expect(getAgent(root, 'fallback')).not.toHaveProperty('idleTimeout');
+    expect(STARTER_LIMITS).toEqual({ general: { max_turns: 140, max_tokens: 40000000 }, fallback: { max_turns: 50, max_tokens: 20000000 } });
+  });
+  it('puts the limits after the timeout, and omits the timeout line when none is given (AE2)', () => {
+    const withTimeout = makeProject('');
+    addStarterEntries(withTimeout, { ...SPEC, timeout: 60 });
+    expect(readFileSync(agentFileOf(withTimeout), 'utf8')).toContain('    timeout: 60\n    max_turns: 140\n    max_tokens: 40000000\n');
+    const without = makeProject('');
+    addStarterEntries(without, { ...SPEC, timeout: undefined });
+    const text = readFileSync(agentFileOf(without), 'utf8');
+    expect(text).not.toMatch(/timeout:/);
+    expect(text).toContain('    max_turns: 140\n    max_tokens: 40000000\n');
+    expect(text).toContain('    max_turns: 50\n    max_tokens: 20000000\n');
+  });
+  it('leaves a general without limits alone and adds a fallback with its limits (AE3)', () => {
+    const text = `${TIERS}agents:\n${GENERAL}`;
+    const root = makeProject(text);
+    expect(addStarterEntries(root, SPEC)).toEqual({ added: ['fallback'], present: ['medium', 'general'] });
+    keepsLines(text.trimEnd(), readFileSync(agentFileOf(root), 'utf8'));
+    expect(getAgent(root, 'general')).not.toHaveProperty('maxTurns');
+    expect(getAgent(root, 'general')).not.toHaveProperty('maxTokens');
+    expect(getAgent(root, 'fallback')).toMatchObject({ maxTurns: 50, maxTokens: 20000000 });
+  });
+  it('keeps a general that already carries its own max_turns', () => {
+    const root = makeProject(`${TIERS}agents:\n  general:\n    tools: [read]\n    max_turns: 7\n`);
+    addStarterEntries(root, SPEC);
+    expect(getAgent(root, 'general')).toMatchObject({ maxTurns: 7 });
+    expect(getAgent(root, 'general')).not.toHaveProperty('maxTokens');
   });
   it('adds starter entries to empty and flow-style maps while retaining existing entries', () => {
     for (const text of [
@@ -551,6 +593,8 @@ describe('AgentConfig starter entries', () => {
       expect(updated).toContain('# end\n');
       expect(getAgent(root, undefined).model).toBe(SPEC.model);
       expect(getAgent(root, 'fallback').tools).toEqual(SPEC.fallbackTools);
+      expect(getAgent(root, 'general')).toMatchObject({ maxTurns: 140, maxTokens: 40000000 });
+      expect(getAgent(root, 'fallback')).toMatchObject({ maxTurns: 50, maxTokens: 20000000 });
       if (text.includes('helper')) expect(getAgent(root, 'helper').description).toBe('h');
     }
   });
@@ -638,9 +682,13 @@ agents:
   general:
     tools: [ read, bash, edit, write, grep, find, ls ]
     timeout: 1200
+    max_turns: 140
+    max_tokens: 40000000
   fallback:
     tools: [ read, grep, find, ls ]
     timeout: 1200
+    max_turns: 50
+    max_tokens: 20000000
 `);
   });
 

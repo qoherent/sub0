@@ -11,6 +11,7 @@ import type { Kernel } from '../kernel/kernel.js';
 import type { CollectReply, DelegationService, DiscardReply } from '../service/delegation-service.js';
 import { parsePriority } from '../service/priority.js';
 import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, describeTaskReply, formatAttachInvocation, invalidTaskIdText, pendingOf, uniqueIds, unknownTaskIdText, withNotice } from '../service/status-text.js';
+import { AUTHORING_SYNTAX, registerPiAuthoring } from './authoring.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
 import { decideHeartbeat, secondsToMs, taskStateOf } from './heartbeat.js';
@@ -48,7 +49,7 @@ function anyHeadline(replies: CollectReply[]): string {
     + (rest > 0 ? `; ${rest} cannot be waited on here (see their status lines)` : '');
 }
 const DISCARD_USAGE = 'Usage: /subzero discard <id> [--force]';
-const USAGE = `Usage: /subzero [attach <id> | cancel [id] | discard <id> [--force] | ${INIT_SYNTAX}]`;
+const USAGE = `Usage: /subzero [attach <id> | cancel [id] | discard <id> [--force] | ${INIT_SYNTAX} | ${AUTHORING_SYNTAX}]`;
 const CONTINUE_HINT = 'When the user gives information that a running or finished task needs, subzero_continue sends that task a follow-up message, written self-contained like a brief.';
 const PRIORITY_DESCRIPTION =
   'Where the task waits for a free slot of its model: high starts before normal, normal before low, equal priorities in the order queued. It never stops a running child. Defaults to normal.';
@@ -515,14 +516,35 @@ export function registerPiExtension(pi: ExtensionAPI, createService: (ctx: Exten
       pi.setActiveTools(pi.getActiveTools());
     },
   });
+  // The authoring command registers no tool: the agent writes the files with pi's own tools.
+  const authoring = kernel && registerPiAuthoring(pi, {
+    kernel,
+    ownFile,
+    projectRoot: async () => {
+      const svc = getService();
+      await svc.start();
+      return svc.projectRoot ?? projectRoot;
+    },
+    refreshAgentText: () => {
+      const next = subagentDescription(projectRoot);
+      if (next === description) return;
+      description = next;
+      pi.setActiveTools(pi.getActiveTools());
+    },
+  });
   pi.registerCommand('subzero', {
-    description: 'List or cancel subzero tasks for this session, or set subzero up with init.',
+    description: 'List or cancel subzero tasks for this session, set subzero up with init, or write a new agent with new-agent.',
     async handler(args, ctx) {
       const words = args.trim().split(/\s+/);
       const [first, ...rest] = words;
       if (first === 'init') {
         if (!init) { ctx.ui.notify('subzero init is not available in this session'); return; }
         await init.command(rest, ctx);
+        return;
+      }
+      if (first === 'new-agent') {
+        if (!authoring) { ctx.ui.notify('subzero new-agent is not available in this session'); return; }
+        await authoring.command(rest.join(' '), ctx);
         return;
       }
       if (first === 'discard') {

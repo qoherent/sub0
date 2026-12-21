@@ -1055,6 +1055,16 @@ export interface StarterSpec {
   fallbackTools: string[];
 }
 
+/**
+ * The containment limits of a starter agent that `init <model>` writes (decision 75). No idle
+ * timeout: a model that prefills a long context or compiles quietly sends no event. The
+ * built-in agents carry none of these, and an entry already in a file is never changed.
+ */
+export const STARTER_LIMITS = {
+  general: { max_turns: 140, max_tokens: 40_000_000 },
+  fallback: { max_turns: 50, max_tokens: 20_000_000 },
+} as const;
+
 export type StarterEntry = 'medium' | 'general' | 'fallback';
 
 export interface StarterResult {
@@ -1097,8 +1107,9 @@ export function addStarterEntries(projectRoot: string, spec: StarterSpec): Start
   if (!hasDefault) spliceTiers(splicer, { [DEFAULT_TIER]: { host: spec.host, model: spec.model, thinking: spec.thinking } });
   if (!hasGeneral || !hasFallback) {
     const agents: Record<string, StarterAgent> = {};
-    if (!hasGeneral) agents[GENERAL_AGENT] = { tools: spec.generalTools, ...(spec.timeout !== undefined ? { timeout: spec.timeout } : {}) };
-    if (!hasFallback) agents[FALLBACK_AGENT] = { tools: spec.fallbackTools, ...(spec.timeout !== undefined ? { timeout: spec.timeout } : {}) };
+    const timeout = spec.timeout !== undefined ? { timeout: spec.timeout } : {};
+    if (!hasGeneral) agents[GENERAL_AGENT] = { tools: spec.generalTools, ...timeout, ...STARTER_LIMITS.general };
+    if (!hasFallback) agents[FALLBACK_AGENT] = { tools: spec.fallbackTools, ...timeout, ...STARTER_LIMITS.fallback };
     spliceAgents(splicer, agents);
   }
   const next = splicer.result();
@@ -1228,6 +1239,9 @@ export interface StarterAgent {
   tools: string[];
   /** Seconds. */
   timeout?: number;
+  /** The key names are the YAML keys, because the flow-style path writes the object as it is. */
+  max_turns?: number;
+  max_tokens?: number;
 }
 
 /** Plan new agent entries (no skills, no description) into agents, creating it when missing. */
@@ -1237,7 +1251,13 @@ export function spliceAgents(s: Splicer, agents: Record<string, StarterAgent>): 
   const agentsAt = s.mapAt(['agents']);
   const indent = agentsAt?.indent ?? '  ';
   const body = Object.entries(agents)
-    .map(([name, a]) => `${indent}${yamlKey(name)}:\n${indent}  tools: ${flowYaml(a.tools)}\n${a.timeout !== undefined ? `${indent}  timeout: ${a.timeout}\n` : ''}`)
+    .map(([name, a]) => [
+      `${indent}${yamlKey(name)}:\n`,
+      `${indent}  tools: ${flowYaml(a.tools)}\n`,
+      a.timeout !== undefined ? `${indent}  timeout: ${a.timeout}\n` : '',
+      a.max_turns !== undefined ? `${indent}  max_turns: ${a.max_turns}\n` : '',
+      a.max_tokens !== undefined ? `${indent}  max_tokens: ${a.max_tokens}\n` : '',
+    ].join(''))
     .join('');
   if (agentsAt !== undefined) s.insert(agentsAt.end, body);
   else if (s.doc.has('agents')) throw new LoadError('agent file: agents must be a map for init to add entries to it');

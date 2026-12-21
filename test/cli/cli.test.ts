@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { runCli } from '../../src/cli/cli.js';
 import { getAgent } from '../../src/config/agent-config.js';
 import { unavailableUsage } from '../../src/core/types.js';
@@ -294,6 +294,8 @@ writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NA
       expect(getAgent(root, 'general')).toMatchObject({ timeout: 7, tools: ['read'], model: 'a/b' });
       expect(getAgent(root, 'fallback').tools).toEqual(READ_ONLY);
       expect(out.join('\n')).toMatch(/added.*fallback/s);
+      expect(out.join('\n')).toContain('the fallback agent max_turns 50 and max_tokens 20000000');
+      expect(out.join('\n')).not.toContain('the general agent max_turns');
     });
 
     it('refuses naming both hosts, exits non-zero and writes nothing when default is on another host', async () => {
@@ -326,7 +328,10 @@ writeFileSync(process.env.DUMP, JSON.stringify({ a: process.env.SUBZERO_AGENT_NA
       const root = tempDir();
       const { run, out, err } = cli(root);
       expect(await run('init', 'local/qwen')).toBe(0);
-      expect(out).toEqual(['added the medium tier, the general agent, the fallback agent']);
+      expect(out).toEqual([
+        'added the medium tier, the general agent, the fallback agent',
+        'limits written to .agents/subzero.yaml (edit or remove them there): the general agent max_turns 140 and max_tokens 40000000; the fallback agent max_turns 50 and max_tokens 20000000',
+      ]);
       expect(err).toEqual([]);
       expect(getAgent(root, 'general')).toMatchObject({ model: 'local/qwen', thinking: 'medium' });
     });
@@ -612,5 +617,53 @@ describe('Cli worktrees', () => {
     expect(await run('attach', taskId)).toBe(0);
     expect(out.join('\n')).toContain(`SUBZERO_PROJECT_ROOT=${root}`);
     expect(out.join('\n')).not.toContain(`SUBZERO_PROJECT_ROOT=${working}`);
+  });
+
+  describe('skill stage and skill install', () => {
+    const SKILL = '---\nname: mine\ndescription: A local skill.\n---\nBody\n';
+    function localSkill() {
+      const folder = tempDir('subzero-skill-src-');
+      writeFileSync(path.join(folder, 'SKILL.md'), SKILL);
+      writeFileSync(path.join(folder, 'extra.md'), 'extra\n');
+      return folder;
+    }
+
+    it('prints the JSON of the module for stage and install, and writes the skill under .agents/subzero-skills', async () => {
+      vi.stubEnv('TMPDIR', tempDir('subzero-tmp-'));
+      try {
+        const root = makeProject();
+        const { run, out, err } = cli(root);
+        expect(await run('skill', 'stage', localSkill(), '--tools', 'read,grep', '--context-window', '131072')).toBe(0);
+        const summary = JSON.parse(out.at(-1)!);
+        expect(summary).toMatchObject({ ok: true, name: 'mine', installFolder: '.agents/subzero-skills/mine', exists: false });
+        expect(summary.files.map((file: { path: string }) => file.path)).toEqual(['SKILL.md', 'extra.md']);
+        expect(existsSync(path.join(root, '.agents', 'subzero-skills'))).toBe(false);
+        expect(await run('skill', 'install', summary.id)).toBe(0);
+        expect(JSON.parse(out.at(-1)!)).toMatchObject({ ok: true, installed: '.agents/subzero-skills/mine', replaced: false });
+        expect(readFileSync(path.join(root, '.agents', 'subzero-skills', 'mine', 'SKILL.md'), 'utf8')).toBe(SKILL);
+        expect(await run('skill', 'install', summary.id)).toBe(1);
+        expect(JSON.parse(out.at(-1)!)).toMatchObject({ ok: false, code: 'exists' });
+        expect(err).toEqual([]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it('prints ok: false with the code for a refusal, and the usage with status 2 for a malformed call', async () => {
+      vi.stubEnv('TMPDIR', tempDir('subzero-tmp-'));
+      try {
+        const { run, out, err } = cli(makeProject());
+        expect(await run('skill', 'stage', 'security-review')).toBe(1);
+        expect(JSON.parse(out.at(-1)!)).toMatchObject({ ok: false, code: 'bad_source' });
+        expect(await run('skill', 'stage')).toBe(2);
+        expect(await run('skill', 'bogus')).toBe(2);
+        expect(await run('skill', 'install')).toBe(2);
+        expect(err.join('\n')).toMatch(/subzero skill stage <source>/);
+        expect(await run()).toBe(2);
+        expect(err.join('\n')).toMatch(/subzero skill install <stage id>/);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
   });
 });

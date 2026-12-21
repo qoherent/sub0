@@ -22,6 +22,7 @@ const ALLOWLIST = [
   'skills/init',
   'skills/cancel',
   'skills/tasks',
+  'skills/new-agent',
   'bin/subzero',
   ...BUNDLES.map((name) => `dist/${name}.js`),
   'LICENSE',

@@ -39,6 +39,7 @@ describe('pi branch publisher', () => {
       cpSync(path.join(root, file), path.join(source, file));
     }
     writeFileSync(path.join(source, 'dist/pi-extension.js'), '// bundle\n');
+    writeFileSync(path.join(source, 'dist/skill-source.js'), '// skill source\n');
     expect(spawnSync('git', ['init', '-q', source], { env }).status).toBe(0);
     expect(spawnSync('git', ['-C', source, 'add', '.'], { env }).status).toBe(0);
     expect(spawnSync('git', ['-C', source, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'source'], { env }).status).toBe(0);
@@ -46,6 +47,6 @@ describe('pi branch publisher', () => {
     expect(run.status, run.stderr).toBe(0);
     expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!).pushed).toBe(true);
     const tree = spawnSync('git', ['--git-dir', remote, 'ls-tree', '-r', '--name-only', 'pi'], { env, encoding: 'utf8' });
-    expect(tree.stdout.trim().split('\n').sort()).toEqual(['CHANGELOG.md', 'LICENSE', 'dist/pi-extension.js', 'package.json']);
+    expect(tree.stdout.trim().split('\n').sort()).toEqual(['CHANGELOG.md', 'LICENSE', 'dist/pi-extension.js', 'dist/skill-source.js', 'package.json']);
   });
 });

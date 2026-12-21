@@ -27,6 +27,8 @@ const entries = {
   'agent-hook': 'src/routing/agent-hook.ts',
   cli: 'src/cli/main.ts',
   'pi-extension': 'src/pi-parent/main.ts',
+  // Run by pi's agent with node: no pi or typebox import, so no external list.
+  'skill-source': 'src/skill-source/main.ts',
 };
 
 for (const [name, entry] of Object.entries(entries)) {

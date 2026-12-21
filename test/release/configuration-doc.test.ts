@@ -370,6 +370,132 @@ describe('docs/configuration.md', () => {
     });
   });
 
+  describe('the changelog entry for the starter limits', () => {
+    const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
+
+    it('has an Unreleased heading above the released preview.4', () => {
+      expect(CHANGELOG.indexOf('## Unreleased')).toBeGreaterThan(-1);
+      expect(CHANGELOG.indexOf('## Unreleased')).toBeLessThan(CHANGELOG.indexOf('## 0.2.0-preview.4'));
+    });
+
+    it('states the starter values and that no starter carries idle_timeout', () => {
+      expect(unreleased).toMatch(/`max_turns` and `max_tokens` of 140 and 40,000,000 for `general` and 50 and 20,000,000 for `fallback`/);
+      expect(unreleased).toMatch(/No starter entry carries `idle_timeout`/);
+    });
+
+    it('says existing files, the built-ins and the await default are unchanged', () => {
+      expect(unreleased).toMatch(/Existing project files, the built-in agents \(which still carry no limit\) and the `await` default are unchanged/);
+    });
+
+    it('says versions before 0.2.0-preview.3 reject a file written by this version', () => {
+      expect(unreleased).toMatch(/rejected with an unknown-key error by versions before 0\.2\.0-preview\.3/);
+    });
+  });
+
+  describe('writing an agent with new-agent', () => {
+    const SECTION = 'Writing an agent with `new-agent`';
+    const section = () => flat(sectionOfDoc(SECTION));
+
+    it('names both command forms and says only the person can start it', () => {
+      expect(section()).toContain('`/subzero:new-agent`');
+      expect(section()).toContain('`/subzero new-agent`');
+      expect(section()).toMatch(/Only you can start it: the model cannot/);
+    });
+
+    it('says it stops for a project init has not set up, shows every file and asks once', () => {
+      expect(section()).toMatch(/stops, writing nothing, for a project that `init` has not set up/);
+      expect(section()).toMatch(/shows every file it would write and asks once/);
+      expect(section()).toMatch(/A declined confirmation writes nothing/);
+    });
+
+    it('says what it writes and what it never writes', () => {
+      expect(section()).toContain('`.agents/subzero.yaml`');
+      expect(section()).toContain('`.agents/subzero-skills/<role>/SKILL.md`');
+      expect(section()).toMatch(/It never writes the global file, `models\.tiers` or `models\.parallel`/);
+    });
+
+    it('says what to do next on each parent', () => {
+      expect(section()).toMatch(/start a new Claude Code session/);
+      expect(section()).toMatch(/pi rebuilds the agent list of the `subagent` tool after the run/);
+    });
+
+    it('links to archetypes.md, and the link resolves', () => {
+      expect(section()).toContain('(../skills/new-agent/archetypes.md)');
+      expect(existsSync(path.resolve(REPO, 'docs', '../skills/new-agent/archetypes.md'))).toBe(true);
+    });
+
+    it('is mentioned in the skills section, and the README names both commands and links to the section', () => {
+      expect(flat(sectionOfDoc('`skills`: folders an agent loads'))).toContain('`.agents/subzero-skills/<role>/SKILL.md`');
+      const readme = flat(read('README.md'));
+      expect(readme).toContain('`/subzero:new-agent`');
+      expect(readme).toContain('`/subzero new-agent`');
+      expect(readme).toContain('docs/configuration.md#writing-an-agent-with-new-agent');
+    });
+  });
+
+  describe('building an agent on an existing skill', () => {
+    const SECTION = 'Writing an agent with `new-agent`';
+    const section = () => flat(sectionOfDoc(SECTION));
+
+    it('names the two source forms and refuses the rest', () => {
+      expect(section()).toContain('`github.com` folder link of a public repository');
+      expect(section()).toMatch(/a branch, a tag or a full 40-character commit id/);
+      expect(section()).toMatch(/starts with `\/`, `~\/`, `\.\/` or `\.\.\/`/);
+      expect(section()).toMatch(/A bare skill name, another host, a repository root and a link to one file are refused, and nothing is written/);
+    });
+
+    it('says what an import copies, shows, records and that the copy is meant to be committed', () => {
+      expect(section()).toMatch(/Every file of the folder, unchanged and scripts included/);
+      expect(section()).toMatch(/A link inside the source is never followed out of it/);
+      expect(section()).toMatch(/each file with its size, and flags/);
+      expect(section()).toMatch(/Nothing is written until the one confirmation/);
+      expect(section()).toMatch(/A comment above the `skills:` entry names the source and the commit/);
+      expect(section()).toMatch(/It is meant to be committed with the agent file/);
+      expect(section()).toMatch(/Nothing is fetched again after the copy/);
+    });
+
+    it('says the flags are not a security scan, and names the limits and the two commands', () => {
+      expect(section()).toMatch(/The flags are not a security scan/);
+      expect(section()).toMatch(/more than 200 files or 5 MiB is refused/);
+      expect(section()).toMatch(/Only `github\.com` is read, over `https` and without credentials/);
+      expect(section()).toContain('`subzero skill stage <source>`');
+      expect(section()).toContain('`subzero skill install <stage id>`');
+      expect(section()).toContain('`dist/skill-source.js`');
+    });
+
+    it('is mentioned in the README with the with skill form, and in the changelog with the two verbs and the second pi file', () => {
+      expect(flat(read('README.md'))).toMatch(/add `with skill: <source>` to the brief/);
+      const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
+      expect(unreleased).toMatch(/`new-agent` can build an agent on an existing skill/);
+      expect(unreleased).toContain('`subzero skill stage` and `subzero skill install`');
+      expect(unreleased).toContain('`dist/skill-source.js`');
+      expect(unreleased).toMatch(/the flags are not a security scan/);
+    });
+  });
+
+  describe('the changelog entry for new-agent', () => {
+    const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
+
+    it('names the command on both parents and says it is person-only', () => {
+      expect(unreleased).toContain('`/subzero:new-agent`');
+      expect(unreleased).toContain('`/subzero new-agent [brief]`');
+      expect(unreleased).toMatch(/person-only/);
+    });
+
+    it('names the files it writes and the role skill folder', () => {
+      expect(unreleased).toContain('`.agents/subzero.yaml`');
+      expect(unreleased).toContain('`.agents/subzero-skills/<role>/`');
+    });
+
+    it('says it never touches the global file, models.tiers or models.parallel', () => {
+      expect(unreleased).toMatch(/never touches the global file, `models\.tiers` or `models\.parallel`/);
+    });
+
+    it('says the pi agent list refreshes after the run', () => {
+      expect(unreleased).toMatch(/on pi the `subagent` agent list refreshes after the run/);
+    });
+  });
+
   describe('containing a runaway child', () => {
     const KINDS = ['idle_timeout', 'max_turns', 'max_tokens'];
 
@@ -380,6 +506,21 @@ describe('docs/configuration.md', () => {
       expect(text).toContain('so `max_tokens` counts cache reads');
       expect(text).toContain('A child at 491K context spends about 0.5M tokens a round');
       expect(text).toContain('PYTHONUNBUFFERED=1');
+    });
+
+    it('says the built-ins carry none, init writes two of the keys and never idle_timeout, and links the archetypes', () => {
+      const raw = sectionOfDoc('Containing a runaway child');
+      const text = flat(raw);
+      expect(text).not.toContain('suggests none');
+      expect(text).toContain('the built-in agents carry none');
+      expect(text).toMatch(/they carry `max_turns` and `max_tokens`, never `idle_timeout`/);
+      expect(raw).toContain('(../skills/new-agent/archetypes.md)');
+    });
+
+    it('loads the page example and reads back 140 turns and 40000000 tokens', () => {
+      const [first] = yamlBlocks('Containing a runaway child');
+      const catalog = loadCatalog(projectWith(`${MINIMAL.split('agents:')[0]}${first!}`), { starterAgents: STARTER });
+      expect(catalog.entries.get('builder')).toMatchObject({ maxTurns: 140, maxTokens: 40000000, idleTimeout: 1800 });
     });
 
     it('names the three failure kinds in the settle-event row and the troubleshooting table', () => {
@@ -399,6 +540,28 @@ describe('docs/configuration.md', () => {
 
     it('tells an extension that a run carries one more internal variable', () => {
       expect(flat(sectionOfDoc('What a child run tells an extension'))).toContain('`SUBZERO_RUN_TASK`');
+    });
+  });
+
+  describe('the starter limits', () => {
+    it('Built-in agents says the built-ins carry no limit and gives the starter values', () => {
+      const text = flat(sectionOfDoc('Built-in agents'));
+      expect(text).toMatch(/they carry no `idle_timeout`, `max_turns` or `max_tokens`/);
+      expect(text).toMatch(/\| `general` \| 140 \| 40000000 \| none \|/);
+      expect(text).toMatch(/\| `fallback` \| 50 \| 20000000 \| none \|/);
+      expect(text).toContain('a short idle limit would stop it');
+      expect(text).toContain('An entry that is already in your file is never changed');
+    });
+
+    it('Writing the file with init says the quick path writes the limits and the report names them', () => {
+      const text = flat(sectionOfDoc('Writing the file with `init`'));
+      expect(text).toMatch(/`general` gets `max_turns: 140` and `max_tokens: 40000000`, and `fallback` gets 50 and 20000000/);
+      expect(text).toContain('The report of the command names the limits it wrote');
+      expect(text).toContain('It writes tiers and limits only, never agents');
+    });
+
+    it('the README quick-path paragraph mentions the limits', () => {
+      expect(README).toMatch(/`general` and `fallback` entries it adds carry `max_turns` and `max_tokens` limits \(140 turns and 40M tokens, and 50 turns and 20M tokens\)/);
     });
   });
 

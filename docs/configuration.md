@@ -149,8 +149,13 @@ Rules:
 
 `timeout` ends a child that runs too long, but nothing in it notices a child that
 has gone quiet or has spent too much. Three more keys on an agent do. All of them
-are off unless you set them: subzero writes none of them for you, `subzero init`
-suggests none, and an agent that omits them runs exactly as it did before.
+are off unless you set them: an agent that omits them runs exactly as it did
+before, and the built-in agents carry none. The one place subzero writes them for
+you is the `general` and `fallback` entries that `subzero init <model>` adds when
+a file lacks them: they carry `max_turns` and `max_tokens`, never `idle_timeout`. The values
+are in [Built-in agents](#built-in-agents), and
+[the archetypes](../skills/new-agent/archetypes.md) list measured values for
+an explorer, a builder, a reviewer and a trainer.
 
 ```yaml
 agents:
@@ -159,8 +164,8 @@ agents:
     tools: [read, bash, edit, write]
     timeout: 3600
     idle_timeout: 1800
-    max_turns: 100
-    max_tokens: 20000000
+    max_turns: 140
+    max_tokens: 40000000
 ```
 
 - **`idle_timeout`.** Seconds with no pi event of any kind. Streamed tool output
@@ -174,11 +179,11 @@ agents:
   nothing either. A short `idle_timeout` can trip in all of these. Leave it out
   for an agent that trains models, or widen it and set `PYTHONUNBUFFERED=1`.
 - **`max_turns`.** A pi turn is one model round inside a run, not a subzero turn.
-  With `max_turns: 100` a child may run 100 pi turns and the 101st stops it before
+  With `max_turns: 140` a child may run 140 pi turns and the 141st stops it before
   it spends tokens.
 - **`max_tokens`.** The tokens of the turn, measured as the `usage: tokens` line
   of a result measures them, so `max_tokens` counts cache reads. A child at 491K
-  context spends about 0.5M tokens a round, so `max_tokens: 20000000` is about 40
+  context spends about 0.5M tokens a round, so `max_tokens: 40000000` is about 80
   rounds. pi reports the figure after each finished message, so a run can pass the
   limit by one model response before it stops. When pi gives no figure, or the
   usage of a resumed turn cannot be measured, the limit does not trip and the task
@@ -459,6 +464,9 @@ folder when it starts; a task keeps the copy it started with.
   the ones declared.
 - Keep skill folders out of `.claude/skills/` (Claude would load the skill
   itself) and out of `.agents/subzero/` (git ignores that folder).
+- The `new-agent` command puts the role skill it writes at
+  `.agents/subzero-skills/<role>/SKILL.md`, a folder neither Claude Code nor pi
+  loads for you. See [Writing an agent with `new-agent`](#writing-an-agent-with-new-agent).
 
 ## `models.parallel`: limits per model
 
@@ -908,7 +916,24 @@ whatever other agents it defines:
   host: the general tool list for `general`, a read-only list for `fallback`
   (for pi, the same lists the example above shows);
 - there is no execution timeout, and there are no skills;
+- they carry no `idle_timeout`, `max_turns` or `max_tokens`: the built-in agents
+  run with no limit, as they always did;
 - a project agent with the same name replaces the built-in one.
+
+The starter entries that `subzero init <model>` writes are
+different from the built-ins: they are written into the file, where you can read,
+edit or remove them.
+
+| Starter entry | `max_turns` | `max_tokens` | `idle_timeout` |
+|---|---|---|---|
+| `general` | 140 | 40000000 | none |
+| `fallback` | 50 | 20000000 | none |
+
+The starter agents carry no `idle_timeout` because they must run on any model, and
+a model that is prefilling a long context or compiling quietly sends no event, so a
+short idle limit would stop it. A starter entry carries no `await:` block either;
+the `await` default of a 600 second heartbeat with a ceiling of three times that
+stays. An entry that is already in your file is never changed.
 
 If the child driver offers no starter tools, delegation fails with an error that
 names the host.
@@ -993,12 +1018,94 @@ setup needs an agent to run it.
 `init <model>` is unchanged by the global file. It writes the project file only, never the global file: it
 adds a `medium` tier (with that host, model and thinking), a `general` agent
 with the full tool list and a read-only `fallback` agent, each only when the
-file lacks it. It preserves existing entries and lines, except
+file lacks it. The two agents carry limits: `general` gets `max_turns: 140` and
+`max_tokens: 40000000`, and `fallback` gets 50 and 20000000, so a runaway child in
+a new project stops with no further setup. The report of the command names the
+limits it wrote, and an entry that is already in the file is left as it is. It preserves existing entries and lines, except
 that it rewrites an empty or flow-style map when adding entries to it. It
 refuses and writes
 nothing when the pi check fails, the existing file fails to load for a reason
 other than missing starter entries, or the medium tier is on another host.
 To add `small` or `large` afterwards, run guided init, or add them by hand.
+
+## Writing an agent with `new-agent`
+
+Run `/subzero:new-agent` in Claude Code, or `/subzero new-agent` in pi, to write
+one agent for this project. Add a short brief if you like, such as
+`/subzero:new-agent rust test runner`. Only you can start it: the model cannot.
+
+- It reads the project first and stops, writing nothing, for a project that
+  `init` has not set up (no agent file, an old `endpoints:` map, or no `medium`
+  tier). It tells you to run `/subzero:init` (pi: `/subzero init`). A file that
+  fails to load for another reason is shown unchanged, and a project switched off
+  by `enabled: false` is left alone.
+- It asks what the agent is for, picks one of the four measured presets of
+  [`archetypes.md`](../skills/new-agent/archetypes.md) (explorer, builder,
+  reviewer, trainer) or a custom role, and fills `description`, `skills`, `tools`,
+  `workspace`, `tier`, `idle_timeout`, `max_turns` and `max_tokens` from it. You
+  can change any value. It scales `max_tokens` down for a model with a small
+  context window and uses a tier your project has.
+- It shows every file it would write and asks once. A declined confirmation
+  writes nothing. It writes an entry in `.agents/subzero.yaml`, with every other
+  line and comment left as it was, and a role skill at
+  `.agents/subzero-skills/<role>/SKILL.md`. The role skill states the rules the
+  presets rest on: a read-only role stays read-only, builds no throwaway
+  prototypes and stops when done, and a worktree agent edits with relative paths
+  and reads files git does not track through `${SUBZERO_PROJECT_ROOT}`.
+- It never writes the global file, `models.tiers` or `models.parallel`, and it
+  never overwrites an existing agent or skill without saying so first.
+- After the write it checks the file again and fixes a load error, trying at most
+  twice. It also checks that each skill folder it named holds a `SKILL.md` with a
+  `description` and a `name` equal to the folder name, because a missing skill
+  fails a task only when the child starts.
+
+Commit `.agents/subzero-skills/` with the agent file: the entry points at it, and
+a clone without it fails the first delegation.
+
+### Building an agent on an existing skill
+
+Name a skill in the brief, as in
+`/subzero:new-agent security review with skill: https://github.com/<owner>/<repo>/tree/main/skills/security-review`,
+or answer the question the command asks for each agent. A source is either a
+`github.com` folder link of a public repository (a branch, a tag or a full
+40-character commit id) or the path of a local folder that holds a `SKILL.md`
+and starts with `/`, `~/`, `./` or `../`. A bare skill name, another host, a
+repository root and a link to one file are refused, and nothing is written.
+
+- **What it copies.** Every file of the folder, unchanged and scripts included,
+  into `.agents/subzero-skills/<name>/`, named after the skill's own name. The
+  agent lists the role skill the command writes and the imported skill, so the
+  role skill keeps its read-only and stop-when-done rules and the imported skill
+  supplies the domain knowledge. A link inside the source is never followed out
+  of it: it is left out of the copy and named.
+- **What it shows before you confirm.** The skill's name and description, the
+  source with the commit it was read at, each file with its size, and flags: a
+  script and whether the agent has `bash` to run it, a file that is not text, a
+  link left out, a tool name the text uses that the agent does not have, a size
+  that is large for the context window of the agent's model, and a licence file
+  by name. You can ask to see the full text of any file. Nothing is written
+  until the one confirmation.
+- **What it records.** A comment above the `skills:` entry names the source and
+  the commit, or the local path. No config key is added.
+- **Commit the copy.** It is meant to be committed with the agent file, because
+  a clone without it fails the first delegation. Nothing is fetched again after
+  the copy, and a running child never reads the network for its skills. The
+  files are installed read-only, so an agent's edit of an imported file fails;
+  change the mode yourself if you mean to edit a copy.
+- **The flags are not a security scan.** They help you decide. A third party's
+  text becomes instructions for a child, and the confirmation and the agent's
+  `tools` are the limits.
+- **Limits.** A folder of more than 200 files or 5 MiB is refused. Only
+  `github.com` is read, over `https` and without credentials.
+
+Behind it are two commands, `subzero skill stage <source>` and
+`subzero skill install <stage id>`, which print one JSON document each. The pi
+package ships the same code as `dist/skill-source.js` next to its extension, and
+pi's agent runs it with its own `bash` tool.
+
+After adding agents, start a new Claude Code session so the routing text lists
+them. pi rebuilds the agent list of the `subagent` tool after the run that wrote
+the file, so it needs no new session.
 
 ## The settle event (pi)
 

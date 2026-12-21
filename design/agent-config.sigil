@@ -118,8 +118,11 @@ component AgentConfig {
     limits the tokens that one turn uses, cache reads included. An entry that
     omits one has no such limit, so none applies by default, and an agent
     definition keeps the limits of its entry, whichever it has, so that a task
-    keeps the limits it was created with. The built-in agents, the starter
-    entries and the init write none of them. Each limit is independent of the
+    keeps the limits it was created with. The built-in agents carry none of
+    them. The starter general agent that the init with a model writes carries
+    a turn limit of 140 and a token limit of 40000000, the starter fallback
+    agent carries 50 and 20000000, and no starter entry carries an idle
+    timeout. Each limit is independent of the
     timeout, and the first to stop a child run wins.
 
     The merged configuration must hold an entry named general, the
@@ -620,7 +623,14 @@ component AgentConfig {
     Adding the starter entries to an agent file that holds general and fallback
     agents and no medium tier adds the medium tier and leaves every existing
     entry as it was. Adding them where no agent file exists creates the file
-    with all three.
+    with all three, and the general agent in it holds a turn limit of 140 and
+    a token limit of 40000000, the fallback agent holds 50 and 20000000, and
+    neither holds an idle timeout.
+
+    Adding them to a file whose general agent holds no limits and that holds
+    no fallback agent leaves the general agent without limits and adds the
+    fallback agent with its two limits. A project whose agent file holds no
+    general agent still resolves the built-in general agent with no limit.
 
     With no SUBZERO_PROJECT_DIR and no root reported by the parent adapter, the
     project root is not resolved and the caller gets the unresolved root error.
@@ -711,7 +721,9 @@ component AgentConfig {
     that its caller hands over: the medium tier from a child host, a model and
     a thinking level, and the general agent and the fallback agent from the
     starter tools that the caller gives and an optional timeout, each only when the
-    agent file does not hold it yet, with no skills, creating the agent file,
+    agent file does not hold it yet, with no skills, each with the turn limit
+    and the token limit of its kind, and with no idle timeout, creating the
+    agent file,
     its models map and its agents map when missing. Refuse with the load error
     when the file exists and does not load for a reason other than missing
     starter entries, and refuse with an error that names both child hosts,
@@ -823,6 +835,14 @@ component AgentConfig {
     reviewers. Only the child host knows which tool names only read, so the
     load cannot enforce read-only, and a person who edits the entry owns that
     change.
+
+    The starter entries carry a turn limit and a token limit and the built-in
+    agents carry none, so that a new project is protected from a runaway child
+    with values a person can read and edit in the file, while a project that
+    never ran the init, and a file that already holds an entry, behave as
+    before. The starter entries carry no idle timeout, because a model that
+    prefills a long context or compiles quietly sends no event and a short
+    idle limit would stop it, and the starter agents must run on any model.
 
     The tier word and the tier text mapping live here and not in a
     parent adapter, so that the Claude Code parent host and the pi parent host

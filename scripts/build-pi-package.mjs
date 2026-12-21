@@ -18,7 +18,9 @@ const readJson = (file) => JSON.parse(readFileSync(path.join(root, file), 'utf8'
 const pkg = readJson('package.json');
 const plugin = readJson('.claude-plugin/plugin.json');
 if (pkg.version !== plugin.version) fail('package and plugin versions do not match');
-for (const file of ['dist/pi-extension.js', 'LICENSE', 'CHANGELOG.md']) {
+// dist/skill-source.js is not an extension: the package manifest lists only pi-extension.js, and the extension runs the script by path.
+const DIST_FILES = ['pi-extension.js', 'skill-source.js'];
+for (const file of [...DIST_FILES.map((name) => `dist/${name}`), 'LICENSE', 'CHANGELOG.md']) {
   if (!existsSync(path.join(root, file))) fail(`${file} is missing; run the build first`);
 }
 if (existsSync(out) && readdirSync(out).length) {
@@ -29,13 +31,13 @@ if (existsSync(out) && readdirSync(out).length) {
   try { previous = JSON.parse(readFileSync(manifestFile, 'utf8')); } catch {}
   const dist = path.join(out, 'dist');
   if (previous?.name !== 'subzero-pi' || entries.some((entry) => !allowed.has(entry)) ||
-      (existsSync(dist) && readdirSync(dist).some((entry) => entry !== 'pi-extension.js'))) {
+      (existsSync(dist) && readdirSync(dist).some((entry) => !DIST_FILES.includes(entry)))) {
     fail(`destination ${out} contains files outside a previous pi package stage`);
   }
   for (const entry of entries) rmSync(path.join(out, entry), { recursive: true, force: true });
 }
 mkdirSync(path.join(out, 'dist'), { recursive: true });
-for (const file of ['dist/pi-extension.js', 'LICENSE', 'CHANGELOG.md']) cpSync(path.join(root, file), path.join(out, file));
+for (const file of [...DIST_FILES.map((name) => `dist/${name}`), 'LICENSE', 'CHANGELOG.md']) cpSync(path.join(root, file), path.join(out, file));
 const manifest = {
   name: 'subzero-pi', version: pkg.version, type: 'module', license: pkg.license,
   description: 'Delegate pi subagents to isolated subzero children.',

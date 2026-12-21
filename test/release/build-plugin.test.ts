@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { tempDir } from '../helpers.js';
@@ -22,6 +22,9 @@ const ALLOWLIST = [
   'skills/init/guided-init.md',
   'skills/cancel/SKILL.md',
   'skills/tasks/SKILL.md',
+  'skills/new-agent/SKILL.md',
+  'skills/new-agent/guided-agent.md',
+  'skills/new-agent/archetypes.md',
 ];
 
 const json = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as Record<string, any>;
@@ -54,7 +57,7 @@ function sourceTree(dist: 'real' | 'stub' | 'none' = 'stub'): string {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     cpSync(path.join(REPO, file), path.join(root, file));
   }
-  for (const skill of ['init', 'tasks', 'cancel', 'review']) cpSync(path.join(REPO, 'skills', skill), path.join(root, 'skills', skill), { recursive: true });
+  for (const skill of ['init', 'tasks', 'cancel', 'new-agent', 'review']) cpSync(path.join(REPO, 'skills', skill), path.join(root, 'skills', skill), { recursive: true });
   for (const decoy of ['src/a.ts', 'test/a.test.ts', 'bench/a.md', 'examples/a.md', 'design/a.sigil', 'docs/a.md', 'node_modules/a/index.js', '.agents/a.md', 'subzero.yaml']) {
     mkdirSync(path.dirname(path.join(root, decoy)), { recursive: true });
     writeFileSync(path.join(root, decoy), 'decoy\n');
@@ -228,6 +231,15 @@ describe('scripts/build-plugin.mjs', () => {
       expect(validated.stdout + validated.stderr).toMatch(/Validation passed/);
     }
   }, 60_000);
+
+  it('AE13: ships the new-agent skill and fails with the missing-path message when its folder is absent', () => {
+    const tree = sourceTree();
+    expect(build(tree).status).toBe(0);
+    rmSync(path.join(tree, 'skills', 'new-agent'), { recursive: true });
+    const run = build(tree);
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain('skills/new-agent is missing');
+  });
 
   it('exits non-zero and says to run the build first when dist/ is missing', () => {
     const run = build(sourceTree('none'));

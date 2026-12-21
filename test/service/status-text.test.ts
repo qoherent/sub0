@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FailureKind, LiveStatus } from '../../src/core/types.js';
-import { badTaskIdAt, completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatLiveStatus, formatResult, formatStatusLine, invalidTaskIdText, listingStatus, sessionTasksText, statusFacts, stopNotice, uniqueIds, unknownTaskIdText } from '../../src/service/status-text.js';
+import { badTaskIdAt, completionNotice, describeContinueReply, describeDiscardReply, describeTaskReply, describeWorkspace, formatAttachInvocation, formatElapsed, formatLiveStatus, formatResult, formatStatusLine, invalidTaskIdText, listingStatus, sessionTasksText, formatStarterResult, statusFacts, stopNotice, uniqueIds, unknownTaskIdText } from '../../src/service/status-text.js';
 
 describe('status text', () => {
   it('prints an attach invocation as environment assignments before the command, quoted for a shell', () => {
@@ -321,5 +321,39 @@ describe('live status line', () => {
     expect(running).toContain('; bash for 231m00s, pi turn 12');
     const other = describeTaskReply({ kind: 'other_process', taskId: 'sz-aaaaaa', enqueuedAt: STARTED, startedAt: STARTED, live: null }, undefined, { collect: 'await', cancel: 'cancel' }, NOW);
     expect(other).toContain('; no live status reported yet; it belongs to another process');
+  });
+
+  describe('formatStarterResult', () => {
+    const LIMITS = 'limits written to .agents/subzero.yaml (edit or remove them there)';
+    const GENERAL = 'the general agent max_turns 140 and max_tokens 40000000';
+    const FALLBACK = 'the fallback agent max_turns 50 and max_tokens 20000000';
+
+    it('names the added entries and the limits of both agents when all three were added (AE1)', () => {
+      expect(formatStarterResult({ added: ['medium', 'general', 'fallback'], present: [] })).toEqual([
+        'added the medium tier, the general agent, the fallback agent',
+        `${LIMITS}: ${GENERAL}; ${FALLBACK}`,
+      ]);
+    });
+
+    it('names only the fallback limits when only the fallback was added, after the already-there line (AE3)', () => {
+      expect(formatStarterResult({ added: ['fallback'], present: ['medium', 'general'] })).toEqual([
+        'added the fallback agent',
+        'already there: the medium tier, the general agent',
+        `${LIMITS}: ${FALLBACK}`,
+      ]);
+    });
+
+    it('prints no limits line when only the medium tier was added', () => {
+      expect(formatStarterResult({ added: ['medium'], present: ['general', 'fallback'] })).toEqual([
+        'added the medium tier',
+        'already there: the general agent, the fallback agent',
+      ]);
+    });
+
+    it('keeps the text exactly as it was when nothing was added', () => {
+      expect(formatStarterResult({ added: [], present: ['medium', 'general', 'fallback'] })).toEqual([
+        'all three entries (the medium tier, the general agent and the fallback agent) are already there; nothing changed',
+      ]);
+    });
   });
 });
