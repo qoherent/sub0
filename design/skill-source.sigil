@@ -1,0 +1,142 @@
+@design/agent-config.sigil from AgentConfig import { project root }
+
+component SkillSource {
+  goal {
+    Let a person build an agent on a skill that someone else wrote, from a
+    GitHub folder or a folder on this machine, by showing what would come in
+    and then copying it into the project unchanged, so that what runs in a
+    child is what the person saw.
+  }
+
+  state {
+    A *skill source* is what the person names: a github.com folder link of a
+    public repository, with a branch, a tag or a full 40-character commit
+    id, or the path of a local folder that holds a SKILL.md and starts with
+    a slash, ~/, ./ or ../. Any other form, such as a bare skill name,
+    another host, a repository root or a link to one file, is refused.
+
+    A *staged skill* is the files of a skill source written into a new
+    folder of the operating system temp folder with a random identifier,
+    together with a *manifest*: the path, size, SHA-256 and executable bit of
+    each file and the skill name. A staged skill lives a day.
+
+    The *skill summary* is the one JSON document that staging returns: the
+    skill name, a description cut to one line of 200 characters, the files
+    with their sizes and kinds, the commit that a GitHub source was read at,
+    the flags, and the one-line *provenance comment*. It holds no file
+    text.
+
+    The *flags* are advisory facts for the person: a file that is a script or
+    is not text and whether the agent has bash, a link or a submodule left
+    out, a tool name that the text uses and the agent does not have, a size
+    that is large for the context window of the agent's model, and a licence
+    file by name. They are not a security scan.
+  }
+
+  logic {
+    Stage a skill source. Parse it, refuse it when it is not one of the two
+    forms, read the listing of its folder, refuse a folder over 200 files or
+    5 MiB before any file is read, read the files, require a SKILL.md with a
+    description and a valid name, refuse a name that the agent already holds,
+    work out the flags, write the staged skill and return the skill summary.
+
+    Read a GitHub source with git alone: fetch one commit with no blobs,
+    list the folder with the mode and size of each entry, then read each
+    blob by its identifier. Read a local source by walking the folder with
+    lstat, leaving out links and special files.
+
+    Install a staged skill. Check the manifest and hash every staged file
+    again, refuse a difference, copy the files into a sibling temporary
+    folder of the skills folder of the project, check the copy against the
+    manifest and rename it into place. An existing folder of that name is
+    refused unless the person asked to replace it, and then only that folder
+    is removed.
+  }
+
+  constraints {
+    SkillSource must reach only github.com, over the https transport, and
+    must send no credentials, so that a stored token, a credential helper, an
+    askpass program or a rewrite rule of the person's git configuration cannot
+    change the host or leak a secret. *Reading a source* must rebuild the
+    repository address from validated parts and must run git with the
+    person's git configuration off and an environment built from a short list
+    of variables.
+
+    *Copying a skill* must copy every file byte for byte, edit no file and
+    follow no link: a link or a submodule is left out of the copy and named
+    in the flags, and a link inside a source is never followed out of the
+    source folder.
+
+    *Installing a skill* must write only under the skills folder of the
+    project, only what the manifest of its staged skill binds, and nothing
+    when a staged file, the list of files or the manifest differs from what
+    staging wrote. It must accept only a stage identifier of the exact form
+    that staging prints, so that an identifier cannot reach another folder.
+
+    *Refusing a hostile source* must refuse a skill name that is not a
+    lower-case folder name of at most 64 characters, a path that is not
+    relative and normalized, a path with a .git part, a backslash or a
+    control character, two paths that differ only in case, and a source with
+    a line break, before anything is written, so that the provenance comment
+    stays one line.
+
+    A *bounded summary* is required: the skill summary must be bounded
+    text, with flag messages from fixed templates that quote only a
+    validated name or path, and no file text reaches the model unless the
+    person asks to see a file.
+
+    The *dependency rule* is that SkillSource depends on AgentConfig for the
+    project root and on nothing that names a parent host.
+  }
+
+  cases {
+    Staging the folder of a public repository that holds a SKILL.md and one
+    more file returns both files with their sizes, the commit and the
+    provenance comment, and installing it writes both files identical to that
+    commit, with an executable file still executable.
+
+    A bare skill name, an http link, another host, a blob link, a link with
+    no folder and a path that does not start like one are refused, and no
+    process starts.
+
+    A folder with no SKILL.md, a SKILL.md with no description and a repository
+    that cannot be read are each refused with their own code and write
+    nothing. A skill whose name the agent already holds is refused.
+
+    A folder that holds a link to a file outside it stages without the link
+    and flags it. A staged file edited after staging makes install refuse and
+    write nothing.
+
+    A local path under the home folder is copied into the project and the
+    source folder and the global file are unchanged.
+  }
+
+  interface {
+    Offer *skill stage* with a skill source, the names the agent already
+    holds, the tools of the agent and the context window of its model, which
+    returns the skill summary or a refusal with a code: bad source,
+    unreadable, no skill, bad description, bad name, name taken or too large.
+    Nothing reaches the project.
+
+    Offer *skill install* with a stage identifier and the option replace,
+    which copies the staged skill into the skills folder of the project, or
+    refuses with a code: stage missing, stage changed, exists or bad name.
+
+    Offer the *two entries*: both verbs through the subzero command line
+    of the plugin and through a standalone script that the pi package ships
+    next to its extension, which run the same code and print one JSON
+    document.
+  }
+
+  decisions {
+    The read uses git and not the GitHub contents API or a tarball, because
+    the API needs hosts beside github.com and a tarball fetches a whole
+    repository, while git lists a folder with sizes and modes and reads only
+    its blobs. The copy is made by code and not retyped by a model, so that it
+    is exact. Staging and installing are two verbs bound by a manifest so that
+    what the person saw is what lands, and a source is copied once, so that a
+    running child never reads the network for its skills. The ceilings and
+    thresholds of the flags are judgments, kept as constants so that a later
+    change is one edit.
+  }
+}

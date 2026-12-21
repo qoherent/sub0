@@ -5,6 +5,8 @@
 //   subzero config models|show|check|preview|apply
 //                                    guided setup through the setup service, one JSON
 //                                    document on stdout per command
+//   subzero skill stage <source> | install <id>
+//                                    read a skill from GitHub or a local folder and install it, as JSON
 //   subzero run [--agent A] <brief...>  delegate, wait and print the result (no --agent: general, unless the project sets require_agent)
 //   subzero tasks                    list every task
 //   subzero attach <task id>         reopen the child session in the pi terminal interface
@@ -31,6 +33,7 @@ import {
 import type { Change, SetupScope } from '../config/agent-setup.js';
 import { isTaskId } from '../core/ids.js';
 import { UnsupportedHostError } from '../kernel/kernel.js';
+import { runSkillVerb } from '../skill-source/verbs.js';
 import { attachDirectoryProblem, DelegationService, EmptyBriefError, type DelegationServiceOptions } from '../service/delegation-service.js';
 import { isSetupError, parseStarterOptions, SetupService, setupRefusalBody, type ModelCheckInput } from '../service/setup-service.js';
 import {
@@ -59,6 +62,8 @@ const USAGE = `usage:
   subzero config check [--host <host>] <model>:<thinking>...
   subzero config preview [--host <host>] [--scope global|project] ${CHANGE_FLAGS}
   subzero config apply --expect <fingerprint> [--host <host>] [--scope global|project] ${CHANGE_FLAGS}
+  subzero skill stage <source> [--taken <name,name>] [--tools <tool,tool>] [--context-window <tokens>]
+  subzero skill install <stage id> [--replace]
   subzero run [--agent <agent>] <brief...>  (--agent is required when the project sets require_agent)
   subzero tasks
   subzero attach <task id>
@@ -98,6 +103,8 @@ export async function runCli(argv: string[], io: CliIo, options: CliOptions): Pr
         return await init(service, rest, io, options);
       case 'config':
         return await config(service, rest, io, options);
+      case 'skill':
+        return await runSkillVerb(rest, service.projectRoot!, io);
       case 'run':
         return await run(service, rest, io);
       case 'tasks':

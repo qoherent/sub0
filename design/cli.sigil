@@ -20,6 +20,9 @@
 @design/task-store.sigil from TaskStore import {
     task record, task status, parent session id, start-up sweep,
 }
+@design/skill-source.sigil from SkillSource import {
+  skill stage, skill install, skill summary,
+}
 
 component Cli {
   goal {
@@ -227,6 +230,12 @@ component Cli {
     it
     adds only the fallback agent and leaves the general agent as it was.
 
+    Subzero skill stage of a local folder that holds a SKILL.md prints the
+    skill summary with ok true and writes nothing into the project, and
+    subzero skill install of its identifier writes the folder under the
+    skills folder of the project. Subzero skill stage of a bare skill name
+    prints ok false with the code bad source and exits 1.
+
     Subzero init with no model, or with only the option thinking, prints the
     usage error that names /subzero:init and the /subzero command with init,
     exits 2 and writes
@@ -264,6 +273,14 @@ component Cli {
     and --no-limit <model>, which set or remove the parallel limit of a whole
     model, with the option scope for the setup scope, and
     apply also takes the preview fingerprint of that preview as --expect.
+
+    Offer the *skill commands* subzero skill stage and subzero skill install,
+    which run the skill stage and the skill install of SkillSource with the
+    project root and print the skill summary or the refusal as one JSON
+    document. Stage takes a source and the options taken, tools and
+    context-window. Install takes a stage identifier and the option replace.
+    A refusal prints ok false with its code and exits 1, and a malformed call
+    prints the usage and exits 2.
 
     Make the child session of a task, its transcript and its task record
     reachable

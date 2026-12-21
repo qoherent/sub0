@@ -956,3 +956,44 @@ These were decided one at a time with the user while planning area C of the `pi-
       tool text is late, and the authoring command rebuilds it after a run that changed the file.
     - **Not changed.** `models.tiers`, `models.parallel`, `enabled` and the global file are never written by the command.
     Plan: [plans/2026-12-20-2205-feat-new-agent-new-swarm-authoring-skills-plan.md](plans/2026-12-20-2205-feat-new-agent-new-swarm-authoring-skills-plan.md).
+
+## Decisions for importing an existing skill (2026-12-21)
+
+77. **`new-agent` can build an agent on a skill from GitHub or from this machine, copied into the project unchanged.**
+    This adds the `SkillSource` contract, the CLI verbs `skill stage` and `skill install`, and a second file in the pi
+    package. It changes no config key and no setup-service operation.
+    - **Explicit sources only (KTD14, KTD15, KTD18).** A `github.com` folder link of a public repository (branch, tag or
+      full commit id) or a local folder path that starts with `/`, `~/`, `./` or `../`. Chosen over finding a skill by bare
+      name, which needs a search path and a trust rule, and over accepting any URL, which needs a general fetch grant.
+    - **Copied unchanged, and the generated role skill stays.** The agent lists both, so the role skill keeps the
+      read-only and stop-when-done rules and the imported skill supplies the domain knowledge. Chosen over rewriting the
+      copy for the child, which leaves model-edited third-party text that no longer matches upstream, and over importing
+      the skill alone, which drops the scope rules that stopped a 28-minute prototype run.
+    - **A summary with flags, and full text on request (KTD17).** The confirmation shows each file with its size, the
+      commit and advisory flags (scripts and whether the agent has `bash`, links left out, tool names the agent lacks, size
+      against the context window, licence files by name). Chosen over showing every file, a 34 KB dump per skill that
+      people skim, and over copying markdown only, which breaks a skill that refers to its own script. The flags are not a
+      security scan: the confirmation and the agent's `tools` are the limits.
+    - **Git reads GitHub, and only its https transport on `github.com` (KTD14).** One commit is fetched without blobs, the
+      folder is listed with modes and sizes, and each blob is read by id, so no checkout or filter touches the bytes. Every
+      call runs with the person's git configuration off, no prompt, no credential helper and an environment from an
+      allowlist, so a rewrite rule, a stored token or an askpass program cannot change the host or leak a credential.
+      Chosen over the GitHub contents API, which needs `api.github.com` and `raw.githubusercontent.com` beside `github.com`,
+      and over a tarball, which fetches the whole repository.
+    - **Stage, then install, bound by a manifest (KTD16).** `stage` writes the files and a manifest (path, size, SHA-256,
+      executable bit) into a short-lived folder of the OS temp folder; `install` hashes them again, copies into a sibling
+      folder and renames it into place, refusing an existing folder unless `--replace`. What the person saw is what lands.
+      Chosen over one verb that reads and writes, which cannot show the person anything in between.
+    - **Ceilings are 200 files and 5 MiB, decided from the listing (KTD17).** A skill is text with small assets. The 20%
+      share of the context window and the other thresholds are judgments, kept as named constants.
+    - **The copy is made by code (KTD13).** Two entries run one module: the `skill` verbs of `subzero` on Claude Code and a
+      standalone `dist/skill-source.js` that the pi package ships beside its extension and the agent runs with pi's `bash`.
+      Chosen over sources named only in the brief on pi, which makes the parents differ, and over the agent running `git`
+      itself from a recipe, which makes the listing, the flags and the checks vary from run to run.
+    - **An imported skill is committed with the agent file.** It lives in `.agents/subzero-skills/<name>/`, the shared
+      project folder, because the `skills:` entry points at it and a clone without it fails the first delegation. A
+      provenance comment above the entry records the source and the commit. Nothing is fetched again after the copy.
+    - **Claude Code pre-approves the two verbs, not a fetch tool (KTD20).** A `Bash` grant cannot name a host, so the
+      command holds the limit: it refuses any source that is not a `github.com` link or an existing local folder before it
+      opens a connection. No `WebFetch`, `curl`, `git` or `gh` grant is added.
+    Plan: [plans/2026-12-20-2205-feat-new-agent-new-swarm-authoring-skills-plan.md](plans/2026-12-20-2205-feat-new-agent-new-swarm-authoring-skills-plan.md).
