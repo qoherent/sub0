@@ -19,6 +19,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
+import { readSetupState } from '../config/agent-setup.js';
 import {
   addStarterEntries,
   isThinkingLevel,
@@ -296,8 +297,20 @@ async function config(service: DelegationService, args: string[], io: CliIo, opt
     }
     return parsed;
   };
-  const setup = (host: string | undefined) =>
-    new SetupService({ kernel: options.kernel, projectRoot: service.projectRoot!, ...(host !== undefined ? { host } : {}) });
+  const setup = (host: string | undefined) => {
+    let resolved = host;
+    const supported = options.kernel.supportedHosts();
+    if (resolved === undefined && supported.length > 1) {
+      try {
+        const state = readSetupState(service.projectRoot!);
+        const existing = state.status !== 'refused' ? state.tiers.find((tier) => tier.tier === 'medium')?.host : undefined;
+        if (existing !== undefined && supported.includes(existing)) resolved = existing;
+      } catch {
+        // Leave resolved undefined so SetupService reports host_needed.
+      }
+    }
+    return new SetupService({ kernel: options.kernel, projectRoot: service.projectRoot!, ...(resolved !== undefined ? { host: resolved } : {}) });
+  };
 
   try {
     switch (sub) {

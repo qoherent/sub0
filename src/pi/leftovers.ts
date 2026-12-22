@@ -10,7 +10,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { LeftoverProcess, LeftoverReport } from '../core/types.js';
-import { RUN_TASK_ENV, realPathOf } from './launch.js';
+import { RUN_TASK_ENV, realPathOf } from '../core/identity.js';
 
 const run = promisify(execFile);
 

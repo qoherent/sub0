@@ -13,7 +13,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { parseArgs } from 'node:util';
 import { Type } from 'typebox';
 import { addStarterEntries, LoadError, StarterHostConflictError, type ThinkingLevel } from '../config/agent-config.js';
-import { SetupConflictError, SetupRefusedError, type Change, type SetupScope } from '../config/agent-setup.js';
+import { readSetupState, SetupConflictError, SetupRefusedError, type Change, type SetupScope } from '../config/agent-setup.js';
 import type { Kernel } from '../kernel/kernel.js';
 import { isSetupError, parseStarterOptions, SetupService, SetupServiceError, setupRefusalBody } from '../service/setup-service.js';
 import { formatStarterResult } from '../service/status-text.js';
@@ -30,7 +30,7 @@ export const INIT_TOOL_NAMES = [
 
 const OTHER = 'Other…';
 /** The syntax of `/subzero init`, shared with the `/subzero` usage line. */
-export const INIT_SYNTAX = 'init [<model> [--thinking <level>] [--timeout <seconds>]]';
+export const INIT_SYNTAX = 'init [<model> [--host <host>] [--thinking <level>] [--timeout <seconds>]]';
 const QUICK_USAGE = `Usage: /subzero ${INIT_SYNTAX}\n/subzero init <model> writes this project's file only (.agents/subzero.yaml); run /subzero init with no model for guided setup, which can write the global file.`;
 
 /** How each guide step maps to a pi tool, appended to the guide in the kickoff message. */
@@ -89,9 +89,15 @@ const known = (err: unknown) => isSetupError(err) || err instanceof LoadError ||
  * The host the starter entries are written for, chosen as `subzero init` chooses it: the one
  * supported child host. With several there is no option to name one, so it refuses and lists them.
  */
-function starterHost(kernel: Kernel): string {
+function starterHost(kernel: Kernel, named?: string): string {
   const supported = kernel.supportedHosts();
   if (supported.length === 0) throw new SetupServiceError('no_host', 'no host is registered, so init has no host to write the starter entries for');
+  if (named !== undefined) {
+    if (!supported.includes(named)) {
+      throw new SetupServiceError('unsupported_host', `the host "${named}" is not supported; supported hosts: ${supported.join(', ')}`);
+    }
+    return named;
+  }
   if (supported.length === 1) return supported[0]!;
   throw new SetupServiceError('host_needed', `init has these supported hosts to choose from: ${supported.join(', ')}`);
 }
@@ -253,7 +259,7 @@ export function registerPiInit(pi: ExtensionAPI, options: PiInitOptions): PiInit
   const quick = async (args: string[], ctx: ExtensionContext) => {
     let parsed;
     try {
-      parsed = parseArgs({ args, options: { thinking: { type: 'string' }, timeout: { type: 'string' } }, allowPositionals: true, strict: true });
+      parsed = parseArgs({ args, options: { host: { type: 'string' }, thinking: { type: 'string' }, timeout: { type: 'string' } }, allowPositionals: true, strict: true });
     } catch {
       say(ctx, QUICK_USAGE);
       return;
@@ -264,7 +270,7 @@ export function registerPiInit(pi: ExtensionAPI, options: PiInitOptions): PiInit
     if ('error' in starter) { say(ctx, starter.error, 'error'); return; }
     const { thinking, timeout } = starter;
     try {
-      const host = starterHost(options.kernel);
+      const host = starterHost(options.kernel, parsed.values.host);
       // A missing prerequisite stops init before anything is written.
       const problem = options.kernel.prerequisites(host)?.();
       if (problem !== undefined) { say(ctx, problem, 'error'); return; }
@@ -293,7 +299,24 @@ export function registerPiInit(pi: ExtensionAPI, options: PiInitOptions): PiInit
       return;
     }
     try {
-      setup = new SetupService({ kernel: options.kernel, projectRoot: await options.projectRoot() });
+      const root = await options.projectRoot();
+      const supported = options.kernel.supportedHosts();
+      let host: string | undefined;
+      if (supported.length > 1) {
+        try {
+          const state = readSetupState(root);
+          const existing = state.status !== 'refused' ? state.tiers.find((tier) => tier.tier === 'medium')?.host : undefined;
+          if (existing !== undefined && supported.includes(existing)) host = existing;
+        } catch {
+          // Unconfigured or unreadable config falls through to host selection.
+        }
+        if (host === undefined) {
+          const picked = await ctx.ui.select('Which child host should setup configure?', supported);
+          if (picked === undefined) return;
+          host = picked;
+        }
+      }
+      setup = new SetupService({ kernel: options.kernel, projectRoot: root, ...(host !== undefined ? { host } : {}) });
     } catch (err) {
       say(ctx, (err as Error).message, 'error');
       return;

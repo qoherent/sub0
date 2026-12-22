@@ -1,43 +1,23 @@
 // @sigil implements design/pi-driver.sigil PiDriver (launch spec, attach command)
-import { entryNameOf, type AgentDefinition } from '../config/agent-config.js';
-import { realpathSync, statSync } from 'node:fs';
+import { type AgentDefinition } from '../config/agent-config.js';
+import { statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChildHostOptions, LaunchSpec } from '../core/types.js';
+import {
+  IDENTITY_ENV,
+  RUN_TASK_ENV,
+  childEnvironment,
+  identityOf,
+  identityVariables,
+  realPathOf,
+  type ChildIdentity,
+} from '../core/identity.js';
+
+export { IDENTITY_ENV, RUN_TASK_ENV, identityOf, realPathOf, type ChildIdentity };
 
 /** Environment variables the driver sets for every child run. Names only are recorded. */
 export const CHILD_ENV: Readonly<Record<string, string>> = { PI_OFFLINE: '1', PI_TELEMETRY: '0' };
-
-/**
- * The identity variables of a child run of a task. Their names and meanings are a contract for the authors of a
- * pi extension. Subzero never reads them as input.
- */
-export const IDENTITY_ENV = ['SUBZERO_AGENT_NAME', 'SUBZERO_TASK_ID', 'SUBZERO_PROJECT_ROOT'] as const;
-
-/**
- * The tag of a child run of a task: its value is the task id, and every process the child starts inherits it, so
- * the driver can find what the run left behind. It is not an identity variable: the driver reads it, a pi extension
- * must not rely on it, and no attach command sets it, so a terminal attached to a task never looks like its run.
- */
-export const RUN_TASK_ENV = 'SUBZERO_RUN_TASK';
-
-/** The three variables with their values; the type keeps this in step with `IDENTITY_ENV`. */
-function identityVariables(identity: ChildIdentity): Record<(typeof IDENTITY_ENV)[number], string> {
-  return { SUBZERO_AGENT_NAME: identity.agentName, SUBZERO_TASK_ID: identity.taskId, SUBZERO_PROJECT_ROOT: identity.projectRoot };
-}
-
-/** Who a child run is: the values of the three identity variables. */
-export interface ChildIdentity {
-  /** The agent entry's name, never with a model tier. */
-  agentName: string;
-  taskId: string;
-  projectRoot: string;
-}
-
-/** The identity of a child run of a task. */
-export function identityOf(agent: Pick<AgentDefinition, 'name' | 'entryName'>, taskId: string, projectRoot: string): ChildIdentity {
-  return { agentName: entryNameOf(agent), taskId, projectRoot };
-}
 
 export interface PiEnvironmentOptions {
   /** Present only for a child run of a task, or an attach to one. */
@@ -53,13 +33,11 @@ export interface PiEnvironmentOptions {
  * variables, and the identity when given. A process that belongs to no task never inherits another task's identity.
  */
 export function piEnvironment(inherited: NodeJS.ProcessEnv, options: PiEnvironmentOptions = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...inherited };
-  for (const name of IDENTITY_ENV) delete env[name];
-  delete env[RUN_TASK_ENV];
-  if (options.runTask !== undefined) env[RUN_TASK_ENV] = options.runTask;
-  if (options.childEnv !== false) Object.assign(env, CHILD_ENV);
-  if (options.identity !== undefined) Object.assign(env, identityVariables(options.identity));
-  return env;
+  return childEnvironment(inherited, {
+    ...(options.identity !== undefined ? { identity: options.identity } : {}),
+    ...(options.runTask !== undefined ? { runTask: options.runTask } : {}),
+    ...(options.childEnv !== false ? { hostEnv: CHILD_ENV } : {}),
+  });
 }
 
 /** The variables a child run of a task sets and an attach sets too, so that whoever attaches acts as that agent. */
@@ -97,14 +75,6 @@ function isFile(file: string): boolean {
     return statSync(file).isFile();
   } catch {
     return false;
-  }
-}
-
-export function realPathOf(file: string): string {
-  try {
-    return realpathSync(file);
-  } catch {
-    return file;
   }
 }
 

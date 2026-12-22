@@ -250,7 +250,8 @@ export function registerPiAuthoring(pi: ExtensionAPI, options: PiAuthoringOption
       // The model listing is for the context windows only: a listing that fails is not a refusal.
       let windows: Map<string, number | undefined> | undefined;
       try {
-        const listed = await new SetupService({ kernel: options.kernel, projectRoot: root }).models();
+        const host = checked.ready.tiers.find((tier) => tier.tier === 'medium')?.host;
+        const listed = await new SetupService({ kernel: options.kernel, projectRoot: root, ...(host !== undefined ? { host } : {}) }).models();
         windows = new Map(listed.models.map((model) => [model.name, model.contextWindow]));
       } catch {
         windows = undefined;

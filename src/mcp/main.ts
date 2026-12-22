@@ -7,6 +7,7 @@
 // first request.
 import { randomUUID } from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { ANTIGRAVITY_HOST, AntigravityDriver } from '../antigravity/driver.js';
 import { Kernel } from '../kernel/kernel.js';
 import { PI_HOST, PiDriver } from '../pi/driver.js';
 import { DelegationService } from '../service/delegation-service.js';
@@ -26,9 +27,12 @@ const antigravitySessionId = isAntigravity ? `antigravity-${randomUUID()}` : und
 
 let server: ReturnType<typeof createSubzeroServer>;
 const pi = setting(env.SUBZERO_PI);
+const agy = setting(env.SUBZERO_AGY);
 const piDriver = new PiDriver(pi !== undefined ? { piCommand: [pi] } : {});
+const antigravityDriver = new AntigravityDriver(agy !== undefined ? { agyCommand: [agy] } : {});
 const kernel = new Kernel();
 kernel.registerChildDriver(PI_HOST, piDriver);
+kernel.registerChildDriver(ANTIGRAVITY_HOST, antigravityDriver);
 kernel.registerParentAdapter(adapter);
 const service = new DelegationService({
   env,
@@ -89,7 +93,10 @@ async function shutdown(): Promise<void> {
   closing = true;
   // Leave no child run behind: past the deadline the service kills what is left.
   // If this process is killed first, pi still sees EOF on its stdin and exits.
-  if (!(await service.shutdown(8000))) piDriver.killAll();
+  if (!(await service.shutdown(8000))) {
+    piDriver.killAll();
+    antigravityDriver.killAll();
+  }
   process.exit(0);
 }
 process.stdin.on('end', () => void shutdown());
