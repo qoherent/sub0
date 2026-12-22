@@ -564,7 +564,14 @@ component ClaudeMcpServer {
     child. Refuse a priority that is none of the three with an error that
     names them, before any task starts or any turn opens. The Claude Code
     parent has no structured settle event, and the delegate tool takes no
-    task meta. Offer a *discard tool*,
+    task meta. When started in Antigravity parent adapter mode
+    (SUBZERO_PARENT_ADAPTER=antigravity), the server disables Claude readiness,
+    wake, and typing markers, runs with a stable per-process session id and
+    non-interactive false so background delegation never blocks on a missing
+    TTY, uses host-neutral pass-back text, and enables shared coordinator
+    parity (task meta, active-task key deduplication, await wait_for all or
+    any with activity-aware heartbeats, tasks status filtering, and batch
+    discard). Offer a *discard tool*,
     mcp__plugin_subzero_subzero__discard, with a task id and an optional force,
     which reaches only the tasks of the current parent session id and whose
     description says that force loses the unmerged commits of the task branch.

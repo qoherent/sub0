@@ -14,9 +14,9 @@ import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply
 import { AUTHORING_SYNTAX, registerPiAuthoring } from './authoring.js';
 import { INIT_SYNTAX, registerPiInit } from './init.js';
 import { mapPiRequest } from './request.js';
-import { decideHeartbeat, secondsToMs, taskStateOf } from './heartbeat.js';
-import { formatDiscardBatch, formatInterval, formatTaskListing, heartbeatHeadline, parseStatusFilter, STATUS_VALUES, stillRunningClause } from './replies.js';
-import { SETTLE_CHANNEL, settleEvent } from './settle-event.js';
+import { decideHeartbeat, secondsToMs, taskStateOf } from '../parent/heartbeat.js';
+import { anyHeadline, formatDiscardBatch, formatInterval, formatTaskListing, heartbeatHeadline, IDLE_ANY_NOTE, parseStatusFilter, STATUS_VALUES } from '../parent/replies.js';
+import { SETTLE_CHANNEL, settleEvent } from '../service/settle-event.js';
 import { sendCompletion, sendReloadReport, sendStopped } from './notices.js';
 import { clashWarning, SessionWidget } from './ui.js';
 
@@ -36,18 +36,8 @@ function awaitDescription(settings: AwaitSettings): string {
     : `after an interval of ${interval}`;
   return `Collect task results. wait_for "all" (the default) waits until every named task has a result; "any" returns at the first result and lists the other tasks by status line, and each of them reports by completion notice when it ends; call this tool again if you need their results before finishing the turn. A message the user types ends either wait and the children keep running. The wait also returns ${wait}, with the results that are ready and a status line for each task still running; that is routine, no task is stopped, and you may call this tool again to keep waiting.`;
 }
-const WAIT_FOR_DESCRIPTION = 'all (the default): wait until every named task has a result. any: return as soon as one named task has a result that was not collected before.';
-const IDLE_ANY_NOTE = 'note: no named task can produce a new result (each one was collected, belongs to another process or was abandoned), so this call did not wait';
 const hasResult = (reply: CollectReply) => reply.kind === 'result' || reply.kind === 'results';
-/** The first line of an `any` reply: how many named tasks have a result, and what becomes of the rest. */
-function anyHeadline(replies: CollectReply[]): string {
-  const have = replies.filter(hasResult).length;
-  const running = replies.filter((reply) => !hasResult(reply) && pendingOf(reply) !== undefined).length;
-  const rest = replies.length - have - running;
-  return `any: ${have} of ${replies.length} named tasks have a result`
-    + (running > 0 ? `; ${stillRunningClause(running)}` : '')
-    + (rest > 0 ? `; ${rest} cannot be waited on here (see their status lines)` : '');
-}
+const WAIT_FOR_DESCRIPTION = 'all (the default): wait until every named task has a result. any: return as soon as one named task has a result that was not collected before.';
 const DISCARD_USAGE = 'Usage: /subzero discard <id> [--force]';
 const USAGE = `Usage: /subzero [attach <id> | cancel [id] | discard <id> [--force] | ${INIT_SYNTAX} | ${AUTHORING_SYNTAX}]`;
 const CONTINUE_HINT = 'When the user gives information that a running or finished task needs, subzero_continue sends that task a follow-up message, written self-contained like a brief.';

@@ -26,7 +26,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import type { AgentDefinition } from '../config/agent-config.js';
-import type { DomainEvent, LaunchSpec, LiveStatus, Result, ResultStatus, TaskMeta, WorkspaceRecord } from '../core/types.js';
+import type { DomainEvent, LaunchSpec, LiveStatus, Result, ResultStatus, SettleEvent, TaskMeta, WorkspaceRecord } from '../core/types.js';
 
 export type TaskStatus = 'running' | ResultStatus | 'abandoned';
 
@@ -237,6 +237,7 @@ export class TaskStore implements TaskRecordWriter {
   readonly storeFolder: string;
   readonly sessionsFolder: string;
   readonly indexPath: string;
+  readonly settlesPath: string;
   private readonly warn: (message: string) => void;
   private readonly probe: ProcessProbe;
   private ownerProcess: OwnerProcess | undefined;
@@ -246,6 +247,7 @@ export class TaskStore implements TaskRecordWriter {
     this.storeFolder = path.join(projectRoot, '.agents', 'subzero');
     this.sessionsFolder = path.join(this.storeFolder, 'sessions');
     this.indexPath = path.join(this.storeFolder, 'index.jsonl');
+    this.settlesPath = path.join(this.storeFolder, 'settles.jsonl');
     this.warn = options.warn ?? ((m) => process.stderr.write(`subzero: ${m}\n`));
     this.probe = options.probe ?? psProbe;
     this.ownerProcess = options.owner;
@@ -546,6 +548,12 @@ export class TaskStore implements TaskRecordWriter {
   appendEvent(taskId: string, event: DomainEvent, turn?: number): void {
     const line = JSON.stringify({ ts: new Date().toISOString(), ...event, ...(turn !== undefined && !('turn' in event) ? { turn } : {}) }) + '\n';
     appendFileSync(path.join(this.taskDir(taskId), 'events.jsonl'), line, { mode: 0o600 });
+  }
+
+  /** Append one generic, host-agnostic settle event record to `.agents/subzero/settles.jsonl`. */
+  appendSettle(event: SettleEvent): void {
+    this.ensureStoreFolder();
+    appendFileSync(this.settlesPath, `${JSON.stringify(event)}\n`, { mode: 0o600 });
   }
 
   readEvents(taskId: string, kinds?: LoggedEvent['kind'][]): LoggedEvent[] {

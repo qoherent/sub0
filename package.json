@@ -17,7 +17,8 @@
     "test": "vitest run",
     "release:branch": "npm run build && node scripts/publish-plugin-branch.mjs",
     "release:pi:build": "npm run build && node scripts/build-pi-package.mjs",
-    "release:pi:branch": "npm run build && node scripts/publish-pi-branch.mjs"
+    "release:pi:branch": "npm run build && node scripts/publish-pi-branch.mjs",
+    "release:antigravity:build": "npm run build && node scripts/build-antigravity-plugin.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
