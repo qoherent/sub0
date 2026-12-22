@@ -7,7 +7,9 @@ const report = (result: Partial<Result> = {}, extra: Partial<SettleReport> = {})
   taskId: 'sz-aaaaaa',
   turn: 1,
   agent: 'builder',
+  host: 'pi',
   parentSessionId: 'pi-session',
+  settledAt: '2026-12-22T10:00:00.000Z',
   result: { taskId: 'sz-aaaaaa', agent: 'builder', status: 'completed', summary: 'the child said this', usage: unavailableUsage('n/a'), ...result },
   ...extra,
 });
@@ -28,13 +30,22 @@ describe('settle event', () => {
       taskId: 'sz-aaaaaa',
       turn: 1,
       agent: 'builder',
+      host: 'pi',
       status: 'failed',
       failureKind: 'timeout',
       message: 'timed out after 30s',
       durationMs: 31000,
       usage,
+      settledAt: '2026-12-22T10:00:00.000Z',
       meta: { goal_id: 'g7' },
     });
+  });
+
+  it('omits sessionId when no parent session id is recorded', () => {
+    const event = settleEvent(report({}, { parentSessionId: undefined }));
+    expect(event).not.toHaveProperty('sessionId');
+    expect(event.host).toBe('pi');
+    expect(event.settledAt).toBe('2026-12-22T10:00:00.000Z');
   });
 
   it('leaves the child summary out', () => {

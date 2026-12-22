@@ -4,19 +4,26 @@
 // names them mcp__plugin_subzero_subzero__<tool>.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { AgentRequiredError, configuredTierNames, describedAgents, LoadError, MissingAgentFileError, requiresAgent, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, isWorkspace, WORKSPACES, type Workspace } from '../config/agent-config.js';
+import { AgentRequiredError, AWAIT_HEARTBEAT_DEFAULT, awaitCeiling, configuredTierNames, describedAgents, getAwaitSettings, LoadError, MissingAgentFileError, requiresAgent, routableTiers, TierError, UnknownAgentError, UnresolvedRootError, isWorkspace, WORKSPACES, type AwaitSettings, type Workspace } from '../config/agent-config.js';
 import { AGENT_PARAM_DESCRIPTION, agentListText, DEFAULT_AGENT_SENTENCE } from '../config/agent-list.js';
 import { mapRequest } from '../config/tier-words.js';
 import { isTaskId } from '../core/ids.js';
 import type { ChildRunState } from '../core/types.js';
 import { UnsupportedHostError } from '../kernel/kernel.js';
-import { BaseRefusedError, EmptyBriefError, type DelegationService } from '../service/delegation-service.js';
+import { decideHeartbeat, secondsToMs, taskStateOf } from '../parent/heartbeat.js';
+import { anyHeadline, formatDiscardBatch, formatTaskListing, heartbeatHeadline, IDLE_ANY_NOTE, parseStatusFilter, STATUS_VALUES } from '../parent/replies.js';
+import { MCP_PARENT_TOOL_NAMES } from '../parent/tool-names.js';
+import { BaseRefusedError, EmptyBriefError, type CollectReply, type DelegationService } from '../service/delegation-service.js';
 import { PRIORITIES, parsePriority } from '../service/priority.js';
 import { badTaskIdAt, cancelWarnings, cancellationDetails, describeContinueReply, describeDiscardReply, invalidTaskIdText, pendingOf, uniqueIds, unknownTaskIdText } from '../service/status-text.js';
+import { validateKey } from '../service/task-key.js';
+import { validateMeta } from '../service/task-meta.js';
 import { deliveredTurns, describeReply, formatAwaitWithShown, formatListing, MCP_TOOL_NAMES, REPLY_BUDGET_CHARS } from './format.js';
 import { readCallMarker, readPromptMarker } from './parent-session.js';
 import { ProgressReporter, type ProgressOptions } from './progress.js';
 import { WakeMarkers } from './wake-markers.js';
+
+export type McpParentAdapter = 'claude-code' | 'antigravity';
 
 export const SERVER_INSTRUCTIONS = [
   'Use the delegate tool to hand a task to a child on another model, naming an agent, a model tier, both or neither.',
@@ -125,6 +132,8 @@ export interface SubzeroServerOptions {
   service: DelegationService;
   /** The parent session id of the current conversation, when the hook recorded it. */
   parentSessionId: () => string | undefined;
+  /** Which parent adapter contract to expose; defaults to `claude-code`. */
+  parentAdapter?: McpParentAdapter;
   progress?: ProgressOptions;
   version?: string;
   wakeDataDir?: string;
@@ -137,17 +146,99 @@ function text(body: string, isError = false): CallToolResult {
 }
 
 /** What a caller does when delegate made no task because the tier or its host cannot run. */
-const PASS_BACK =
+const PASS_BACK_CLAUDE =
   "delegate made no task. Dispatch that subagent through Claude's own Agent tool instead, as a pass-back: call Agent with the same prompt and a short description that begins with passback.";
+const PASS_BACK_NEUTRAL =
+  'delegate made no task. Check the configured tier, host, and agent file, or run the task directly in this parent session.';
 
-function toolError(err: unknown): CallToolResult {
+function toolsForAdapter(adapter: McpParentAdapter) {
+  if (adapter !== 'antigravity') return TOOLS;
+  return TOOLS.map((tool) => {
+    if (tool.name === 'delegate') {
+      return {
+        ...tool,
+        inputSchema: {
+          ...tool.inputSchema,
+          properties: {
+            ...tool.inputSchema.properties,
+            key: {
+              type: 'string',
+              description: 'Names this task for active-task deduplication. 1 to 64 characters of letters, digits, _, ., - and :.',
+            },
+            meta: {
+              type: 'object',
+              additionalProperties: { type: 'string' },
+              description: 'Optional bookkeeping map (up to 8 short text values) echoed in settle records and never shown to the child.',
+            },
+          },
+        },
+      };
+    }
+    if (tool.name === 'tasks') {
+      return {
+        ...tool,
+        inputSchema: {
+          ...tool.inputSchema,
+          properties: {
+            ...tool.inputSchema.properties,
+            status: {
+              type: 'string',
+              enum: [...STATUS_VALUES],
+              description: 'running: running and queued tasks. settled: tasks that have ended. all: every task, newest first. Not with task.',
+            },
+          },
+        },
+      };
+    }
+    if (tool.name === 'await') {
+      return {
+        ...tool,
+        description: 'Collect task results, waiting with wait_for "all" (default) or "any". When timeout_s is omitted, waits use the project\'s activity-aware heartbeat interval (default 600s, ceiling 1800s).',
+        inputSchema: {
+          ...tool.inputSchema,
+          properties: {
+            ...tool.inputSchema.properties,
+            timeout_s: {
+              type: 'number',
+              minimum: 0,
+              description: `Optional explicit timeout in seconds (values above ${MAX_AWAIT_SECONDS} are capped; omit to use the heartbeat interval)`,
+            },
+            wait_for: {
+              type: 'string',
+              enum: ['all', 'any'],
+              description: 'all (default): wait until every named task has a result. any: return as soon as one named task has a new result.',
+            },
+          },
+        },
+      };
+    }
+    if (tool.name === 'discard') {
+      return {
+        name: tool.name,
+        description: tool.description,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            task: { type: 'string', description: 'One task id to discard' },
+            tasks: { type: 'array', items: { type: 'string' }, description: 'Multiple task ids to discard in one batch' },
+            force: { type: 'boolean', description: 'Discard even though unmerged commits or uncommitted changes would be lost' },
+          },
+        },
+      } as unknown as typeof tool;
+    }
+    return tool;
+  });
+}
+
+function toolError(err: unknown, adapter: McpParentAdapter): CallToolResult {
   if (err instanceof UnresolvedRootError) {
     return text(
       `${err.message} This is a configuration problem the user must fix; do not retry this call.`,
       true,
     );
   }
-  if (err instanceof TierError || err instanceof UnsupportedHostError || err instanceof MissingAgentFileError) return text(`${err.message}. ${PASS_BACK}`, true);
+  const passBack = adapter === 'antigravity' ? PASS_BACK_NEUTRAL : PASS_BACK_CLAUDE;
+  if (err instanceof TierError || err instanceof UnsupportedHostError || err instanceof MissingAgentFileError) return text(`${err.message}. ${passBack}`, true);
   if (err instanceof AgentRequiredError || err instanceof UnknownAgentError || err instanceof LoadError || err instanceof EmptyBriefError || err instanceof BaseRefusedError) {
     return text(err.message, true);
   }
@@ -162,7 +253,7 @@ function stringArg(args: Record<string, unknown>, key: string): string | undefin
 }
 
 /** Reject malformed optional arguments instead of silently treating them as omitted. */
-function argumentError(name: string, args: Record<string, unknown>): string | undefined {
+function argumentError(name: string, args: Record<string, unknown>, adapter: McpParentAdapter): string | undefined {
   if (name === 'cancel') {
     const unknown = Object.keys(args).find((key) => key !== 'task');
     if (unknown !== undefined) return `unknown cancel argument "${unknown}"; use task for one task, or omit it to cancel the session`;
@@ -171,12 +262,12 @@ function argumentError(name: string, args: Record<string, unknown>): string | un
     }
   }
   const fields: Record<string, Record<string, 'string' | 'boolean' | 'strings' | 'seconds'>> = {
-    delegate: { agent: 'string', tier: 'string', brief: 'string', files: 'strings', expected_output: 'string', base: 'string', wait: 'boolean' },
-    tasks: { task: 'string' },
-    await: { tasks: 'strings', timeout_s: 'seconds' },
+    delegate: { agent: 'string', tier: 'string', brief: 'string', files: 'strings', expected_output: 'string', base: 'string', wait: 'boolean', ...(adapter === 'antigravity' ? { key: 'string' } : {}) },
+    tasks: { task: 'string', ...(adapter === 'antigravity' ? { status: 'string' } : {}) },
+    await: { tasks: 'strings', timeout_s: 'seconds', ...(adapter === 'antigravity' ? { wait_for: 'string' } : {}) },
     continue: { task: 'string', message: 'string', wait: 'boolean' },
     cancel: { task: 'string' },
-    discard: { task: 'string', force: 'boolean' },
+    discard: { task: 'string', force: 'boolean', ...(adapter === 'antigravity' ? { tasks: 'strings' } : {}) },
   };
   for (const [key, type] of Object.entries(fields[name] ?? {})) {
     const value = args[key];
@@ -186,11 +277,33 @@ function argumentError(name: string, args: Record<string, unknown>): string | un
       : typeof value === type;
     if (!valid) return `${key} must be ${type === 'strings' ? 'an array of strings' : type === 'seconds' ? 'a non-negative number' : `a ${type}`}`;
   }
+  if (adapter === 'antigravity') {
+    if (name === 'delegate') {
+      const meta = validateMeta(args.meta);
+      if ('error' in meta) return meta.error;
+      const key = validateKey(args.key);
+      if ('error' in key) return key.error;
+    }
+    if (name === 'tasks') {
+      const status = parseStatusFilter(args.status);
+      if ('error' in status) return status.error;
+      if (args.task !== undefined && args.status !== undefined) return 'pass either task or status, not both';
+    }
+    if (name === 'await' && args.wait_for !== undefined && args.wait_for !== 'all' && args.wait_for !== 'any') {
+      return 'wait_for must be "all" or "any"';
+    }
+    if (name === 'discard') {
+      if (args.task !== undefined && args.tasks !== undefined) return 'pass either task or tasks, not both';
+      if (args.task === undefined && args.tasks === undefined) return 'discard needs task or tasks';
+    }
+  }
   return undefined;
 }
 
 export function createSubzeroServer(options: SubzeroServerOptions): Server {
   const { service } = options;
+  const adapter: McpParentAdapter = options.parentAdapter ?? 'claude-code';
+  const activeTools = toolsForAdapter(adapter);
   const server = new Server(
     { name: 'subzero', version: options.version ?? '0.0.0-dev' },
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
@@ -282,7 +395,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     try { await syncSession(); } catch { /* A later call reports the root error. */ }
     const description = await delegateDescription();
-    return { tools: TOOLS.map((tool) => (tool.name === 'delegate' ? { ...tool, description } : tool)) };
+    return { tools: activeTools.map((tool) => (tool.name === 'delegate' ? { ...tool, description } : tool)) };
   });
 
   /** The task ids of the conversation for an id error, or none when the conversation is not known. */
@@ -299,7 +412,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
     const toolUseId = request.params._meta?.['claudecode/toolUseId'];
     const startedAt = Date.now();
     try {
-      const invalid = argumentError(request.params.name, args);
+      const invalid = argumentError(request.params.name, args, adapter);
       if (invalid !== undefined) return text(invalid, true);
       const currentSession = await syncSession();
       switch (request.params.name) {
@@ -341,6 +454,10 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
                 options.progress,
               )
             : null;
+          const meta = adapter === 'antigravity' ? validateMeta(args.meta) : { meta: undefined };
+          if ('error' in meta) return text(meta.error, true);
+          const key = adapter === 'antigravity' ? validateKey(args.key) : { key: undefined };
+          if ('error' in key) return text(key.error, true);
           const delegation = {
             ...(mapped.agent !== undefined ? { agent: mapped.agent } : {}),
             ...(mapped.tier.kind === 'tier' ? { tier: mapped.tier.name } : {}),
@@ -350,6 +467,8 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
             ...(workspace !== undefined ? { workspace } : {}),
             ...(base !== undefined ? { base } : {}),
             ...(args.priority !== undefined ? { priority: priority.priority } : {}),
+            ...(meta.meta !== undefined ? { meta: meta.meta } : {}),
+            ...(key.key !== undefined ? { key: key.key } : {}),
             replyBudgetChars: REPLY_BUDGET_CHARS,
             ...(parentSessionId !== undefined ? { parentSessionId } : {}),
           };
@@ -412,6 +531,11 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
           await service.start();
           const parentSessionId = currentSession;
           const views = await service.list(parentSessionId);
+          if (adapter === 'antigravity') {
+            const parsed = parseStatusFilter(args.status);
+            if ('error' in parsed) return text(parsed.error, true);
+            return text(formatTaskListing(views, parsed.filter, Date.now(), MCP_PARENT_TOOL_NAMES));
+          }
           return text(formatListing(views, parentSessionId !== undefined));
         }
 
@@ -421,17 +545,101 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
           const idError = await taskIdError('tasks', listed, currentSession);
           if (idError !== undefined) return text(idError, true);
           const ids = uniqueIds(listed);
-          const seconds = typeof args.timeout_s === 'number' && args.timeout_s >= 0 ? Math.min(args.timeout_s, MAX_AWAIT_SECONDS) : 30;
+          const waitFor = adapter === 'antigravity' && args.wait_for === 'any' ? 'any' : 'all';
+          const hasExplicitTimeout = typeof args.timeout_s === 'number' && args.timeout_s >= 0;
+          const seconds = hasExplicitTimeout ? Math.min(args.timeout_s as number, MAX_AWAIT_SECONDS) : 30;
           const onAbort = () => {
             if (Date.now() - startedAt < 120_000) void service.cancelSession(currentSession);
           };
           if (extra.signal.aborted) onAbort();
           else extra.signal.addEventListener('abort', onAbort, { once: true });
           const typing = watchTyping(currentSession, startedAt, toolUseId);
-          let replies;
+          let replies: CollectReply[];
+          let headline: string | undefined;
           // The reply decides which results fit, so the turns are marked collected only once it has.
-          try { replies = await Promise.all(ids.map((id) => service.waitFor(id, seconds * 1000, { mark: false, ...(typing.signal ? { until: typing.signal } : {}) }))); }
-          finally { extra.signal.removeEventListener('abort', onAbort); typing.stop(); }
+          const loadAwaitSettings = (): AwaitSettings => {
+            const root = service.projectRoot;
+            if (root === undefined) return { heartbeat: AWAIT_HEARTBEAT_DEFAULT };
+            try { return getAwaitSettings(root); } catch { return { heartbeat: AWAIT_HEARTBEAT_DEFAULT }; }
+          };
+          const signalWithTimeout = (ms: number): { signal: AbortSignal; stop: () => void } => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), ms);
+            timer.unref();
+            const signal = typing.signal ? AbortSignal.any([typing.signal, controller.signal]) : controller.signal;
+            return { signal, stop: () => clearTimeout(timer) };
+          };
+          try {
+            if (adapter === 'antigravity' && waitFor === 'any') {
+              if (hasExplicitTimeout) {
+                const bounded = signalWithTimeout(seconds * 1000);
+                let anyResult;
+                try { anyResult = await service.waitAny(ids, { mark: false, until: bounded.signal }); }
+                finally { bounded.stop(); }
+                replies = anyResult.replies;
+                headline = anyResult.idle ? IDLE_ANY_NOTE : anyHeadline(replies, MCP_PARENT_TOOL_NAMES);
+              } else {
+                const settings = loadAwaitSettings();
+                const heartbeatMs = secondsToMs(settings.heartbeat);
+                const ceilingMs = secondsToMs(awaitCeiling(settings));
+                let waitedMs = 0;
+                let nextDelayMs = Math.min(heartbeatMs, ceilingMs);
+                while (true) {
+                  const bounded = signalWithTimeout(nextDelayMs);
+                  let anyResult;
+                  try { anyResult = await service.waitAny(ids, { mark: false, until: bounded.signal }); }
+                  finally { bounded.stop(); }
+                  replies = anyResult.replies;
+                  waitedMs += nextDelayMs;
+                  const hasNew = replies.some((r) => r.kind === 'result' || r.kind === 'results');
+                  if (anyResult.idle) {
+                    headline = IDLE_ANY_NOTE;
+                    break;
+                  }
+                  if (hasNew || typing.signal?.aborted === true) {
+                    headline = anyHeadline(replies, MCP_PARENT_TOOL_NAMES);
+                    break;
+                  }
+                  const decision = decideHeartbeat({ waitedMs, heartbeatMs, ceilingMs, nowMs: Date.now(), tasks: replies.map(taskStateOf) });
+                  if (decision.kind === 'return') {
+                    const running = replies.filter((r) => pendingOf(r) !== undefined).length;
+                    if (!typing.signal?.aborted && running > 0) headline = heartbeatHeadline({ seconds: waitedMs / 1000, results: 0, running }, MCP_PARENT_TOOL_NAMES);
+                    break;
+                  }
+                  nextDelayMs = decision.delayMs;
+                }
+              }
+            } else if (adapter === 'antigravity' && !hasExplicitTimeout) {
+              const settings = loadAwaitSettings();
+              const heartbeatMs = secondsToMs(settings.heartbeat);
+              const ceilingMs = secondsToMs(awaitCeiling(settings));
+              let waitedMs = 0;
+              let nextDelayMs = Math.min(heartbeatMs, ceilingMs);
+              while (true) {
+                replies = await Promise.all(ids.map((id) => service.waitFor(id, nextDelayMs, { mark: false, ...(typing.signal ? { until: typing.signal } : {}) })));
+                waitedMs += nextDelayMs;
+                const decision = decideHeartbeat({
+                  waitedMs,
+                  heartbeatMs,
+                  ceilingMs,
+                  nowMs: Date.now(),
+                  tasks: replies.map(taskStateOf),
+                });
+                if (typing.signal?.aborted === true || decision.kind === 'return') {
+                  const running = replies.filter((r) => pendingOf(r) !== undefined).length;
+                  const results = replies.filter((r) => r.kind === 'result' || r.kind === 'results').length;
+                  if (!typing.signal?.aborted && running > 0) headline = heartbeatHeadline({ seconds: waitedMs / 1000, results, running }, MCP_PARENT_TOOL_NAMES);
+                  break;
+                }
+                nextDelayMs = decision.delayMs;
+              }
+            } else {
+              replies = await Promise.all(ids.map((id) => service.waitFor(id, seconds * 1000, { mark: false, ...(typing.signal ? { until: typing.signal } : {}) })));
+            }
+          } finally {
+            extra.signal.removeEventListener('abort', onAbort);
+            typing.stop();
+          }
           const formatted = formatAwaitWithShown(replies);
           for (const { taskId, turn } of formatted.shown) service.markDelivered(taskId, turn);
           const markers = wakeMarkers();
@@ -453,8 +661,9 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
               }
             }
           }
+          const body = headline !== undefined ? `${headline}\n\n${formatted.body}` : formatted.body;
           // Whole results while they fit, the first always; a later one that does not fit is deferred, never cut.
-          return text(endedEarly ? `${formatted.body}\n\n${typedNote}` : formatted.body);
+          return text(endedEarly ? `${body}\n\n${typedNote}` : body);
         }
 
         case 'continue': {
@@ -534,6 +743,24 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
         }
 
         case 'discard': {
+          if (adapter === 'antigravity' && Array.isArray(args.tasks)) {
+            const list = args.tasks.filter((t): t is string => typeof t === 'string');
+            if (list.length === 0) return text('discard needs at least one task id', true);
+            if (currentSession === undefined) return text('this conversation could not be identified, so no task was discarded', true);
+            const idError = await taskIdError('tasks', list, currentSession);
+            if (idError !== undefined) return text(idError, true);
+            await service.start();
+            const ids = uniqueIds(list);
+            const replies = [];
+            for (const taskId of ids) {
+              try {
+                replies.push(await service.discard({ taskId, ...(args.force === true ? { force: true } : {}), parentSessionId: currentSession }));
+              } catch (err) {
+                replies.push({ kind: 'refused' as const, taskId, reason: (err as Error)?.message ?? String(err) });
+              }
+            }
+            return text(formatDiscardBatch(replies), replies.every((r) => r.kind === 'refused'));
+          }
           const task = stringArg(args, 'task');
           if (task === undefined) return text('discard needs a task id', true);
           if (currentSession === undefined) return text('this conversation could not be identified, so no task was discarded', true);
@@ -546,7 +773,7 @@ export function createSubzeroServer(options: SubzeroServerOptions): Server {
           return text(`unknown tool ${request.params.name}`, true);
       }
     } catch (err) {
-      return toolError(err);
+      return toolError(err, adapter);
     }
   });
 

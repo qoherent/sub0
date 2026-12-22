@@ -1,0 +1,65 @@
+@design/task-core.sigil from TaskCore import {
+  child port, domain event,
+}
+
+component AntigravityDriver {
+  goal {
+    Run isolated headless child turns via the local agy CLI using the
+    operator's existing agy login session, with no API key or Python SDK.
+  }
+
+  state {
+    The driver persists each task's captured *conversation id* in
+    agy-session.json inside the task's driver files folder so a follow-up
+    turn can resume that conversation with --resume.
+  }
+
+  logic {
+    Each child turn spawns agy with --output-format stream-json, --model,
+    --effort, --mode, --add-dir, optional --sandbox, --agent, --settings,
+    optional --resume=<id>, and --print=<prompt> attached directly to the
+    flag. Read-only tool sets always force --mode plan and omit
+    --disable-slash-commands so plan mode remains active for the
+    conversation id lifecycle.
+
+    Stdout NDJSON events (init, step_update, result) are parsed into
+    domain events, final response text, conversation id, and usage.
+    On close, cancel, or timeout, the driver sweeps leftover processes
+    using the shared SUBZERO_RUN_TASK tag.
+  }
+
+  constraints {
+    *shared child identity* Inject SUBZERO_AGENT_NAME, SUBZERO_TASK_ID,
+    SUBZERO_PROJECT_ROOT, and SUBZERO_RUN_TASK via the shared child
+    environment helper so identity matches PiDriver across hosts.
+
+    *no global mutation* Pass per-session flags only and never mutate
+    global Antigravity settings.
+
+    *no steering* Report steers false on the child port; follow-up turns
+    use session resume instead.
+  }
+
+  cases {
+    When agy is missing or not authenticated, the antigravity child driver
+    prerequisites and run failures return a clear diagnostic naming agy
+    login without hanging.
+
+    When resume runs without a saved agy-session.json conversation id,
+    throw SessionMissingError before spawning agy.
+  }
+
+  interface {
+    *antigravity child driver* Register under host antigravity as a
+    Kernel child driver providing child port (start, resume, steers
+    false), synchronous prerequisites (agy --version), listModels (agy
+    models tab-separated parser), checkModel, starterTools (general and
+    fallback), and killAll.
+  }
+
+  decisions {
+    Use agy CLI stream-json stdio instead of the Python SDK or ACP so
+    children reuse existing agy login auth with zero GEMINI_API_KEY
+    requirement and match PiDriver's lightweight line-framed model.
+  }
+}

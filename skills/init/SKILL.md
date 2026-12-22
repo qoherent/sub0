@@ -7,7 +7,9 @@ allowed-tools:
   - 'Bash(SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" init *)'
   - 'Bash(cat "${CLAUDE_PLUGIN_ROOT}/skills/init/guided-init.md")'
   - 'Bash(SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config show)'
+  - 'Bash(SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config show *)'
   - 'Bash(SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config models)'
+  - 'Bash(SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config models *)'
   - 'Bash(SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config check *)'
   - 'Bash(SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config preview *)'
   - 'Bash(SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config apply *)'
@@ -27,7 +29,7 @@ If the arguments above are not empty, run exactly this command, with the user's 
 SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" init $ARGUMENTS
 ```
 
-`init <model>` writes the project file (`.agents/subzero.yaml`) only, never the global file. The arguments are `<model>` (for pi, a `provider/model` name such as `local/qwen`) and, optionally, `--host <host>` (default `pi`), `--timeout <seconds>` and `--thinking <level>`. Show the command's output to the user unchanged, whether it succeeded or failed. If it reports that something is missing, such as Node 22 or pi, relay that message and stop.
+`init <model>` writes the project file (`.agents/subzero.yaml`) only, never the global file. The arguments are `<model>` (for pi, a `provider/model` name such as `local/qwen`) and, optionally, `--host <host>` (required when more than one host is registered, such as `pi` or `antigravity`), `--timeout <seconds>` and `--thinking <level>`. Show the command's output to the user unchanged, whether it succeeded or failed. If it reports that something is missing, such as Node 22 or pi, relay that message and stop.
 
 ## Without a model: guided setup
 
@@ -44,8 +46,8 @@ If the arguments above are empty, run the guided setup.
    | Guide step | What to run |
    |---|---|
    | ask | The AskUserQuestion tool, for every question. Never ask in plain text: that ends your turn and the guided setup with it. |
-   | show | `SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config show` |
-   | models | `SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config models` |
+   | show | `SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config show` (if it returns `host_needed`, ask the user which listed host to configure and pass `--host <host>`) |
+   | models | `SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config models` (pass `--host <host>` when multiple hosts are registered) |
    | check | `SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config check <model>:<thinking>`, once per model, with the Bash tool's timeout set to 180000 ms, because a cold local model can take two minutes to answer. |
    | preview | `SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config preview --scope <scope> <changes>` |
    | apply | `SUBZERO_PROJECT_DIR="${CLAUDE_PROJECT_DIR}" sh "${CLAUDE_PLUGIN_ROOT}/bin/subzero" config apply --scope <scope> --expect <fingerprint> <changes>` with exactly the changes you previewed. |

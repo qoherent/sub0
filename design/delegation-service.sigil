@@ -475,15 +475,18 @@ component DelegationService {
     flow. A task that a
     session cancel or a cancel ended gets the stop notice instead.
 
-    When the result of a turn of a task that has a parent session id has been
-    written to the task record and the turn is in an end state, offer its
-    settle report to every settle listener, once, for every status including
-    cancelled, whether or not a caller waited for it and whether or not it was
-    collected. A continuation that a session cancel stops while it claims its
-    turn still makes its settle report, with the status cancelled. A turn
-    cancelled while Pending has a result with no usage, and the settle listener
-    reads that as unavailable. A settle listener that fails is reported as a
-    warning and never stops another sink or the turn, which ends that flow.
+    When the result of a turn has been written to the task record and the turn
+    is in an end state, append its settle event to the TaskStore settle log
+    for every status including cancelled, even when no parent session id is
+    set. When the task has a parent session id, also offer its settle report
+    (carrying host and settled timestamp) to every settle listener, once, for
+    every status including cancelled, whether or not a caller waited for it
+    and whether or not it was collected. A continuation that a session cancel
+    stops while it claims its turn still makes its settle report, with the
+    status cancelled. A turn cancelled while Pending has a result with no
+    usage, and the settle listener reads that as unavailable. A settle log
+    write error or settle listener that fails is reported as a warning and
+    never stops another sink or the turn, which ends that flow.
 
     On a listing of the models in the guided setup, run the
     prerequisites check of the child driver of its child host when it offers

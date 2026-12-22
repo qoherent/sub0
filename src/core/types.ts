@@ -399,3 +399,28 @@ export interface ChildDriver {
   listModels?: ListModels;
   checkModel?: CheckModel;
 }
+
+/**
+ * The generic, host-agnostic record emitted when a task turn reaches an end state.
+ * Small on purpose: the child's own summary text is not carried here.
+ */
+export interface SettleEvent {
+  version: 1;
+  /** The parent session that started the task, when one was recorded. */
+  sessionId?: string;
+  taskId: string;
+  turn: number;
+  agent: string;
+  host: string;
+  status: Result['status'];
+  failureKind?: NonNullable<Result['failureKind']>;
+  message?: string;
+  durationMs?: number;
+  /** Always present: a measure that could not be reported is unavailable, never absent or zero. */
+  usage: SessionUsage;
+  workspace?: WorkspaceFacts;
+  /** ISO 8601 timestamp stamped once when the turn settled. */
+  settledAt: string;
+  /** The caller metadata of the task; empty when it has none. */
+  meta: TaskMeta;
+}

@@ -5,12 +5,14 @@
 // never from this process's working directory. This entry point imports and
 // registers the child driver and the parent adapter this process needs, before its
 // first request.
+import { randomUUID } from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { ANTIGRAVITY_HOST, AntigravityDriver } from '../antigravity/driver.js';
 import { Kernel } from '../kernel/kernel.js';
 import { PI_HOST, PiDriver } from '../pi/driver.js';
 import { DelegationService } from '../service/delegation-service.js';
 import { dataDir, parentIsNonInteractive, readParentSessionId, removeReadinessMarker, setting, writeReadinessMarker } from './parent-session.js';
-import { createSubzeroServer } from './server.js';
+import { createSubzeroServer, type McpParentAdapter } from './server.js';
 
 // Stamped by build.mjs from package.json; absent when this file runs unbundled.
 declare const __SUBZERO_VERSION__: string | undefined;
@@ -19,12 +21,19 @@ const version = typeof __SUBZERO_VERSION__ === 'string' ? __SUBZERO_VERSION__ : 
 const env = { ...process.env };
 if (setting(env.SUBZERO_PROJECT_DIR) === undefined) delete env.SUBZERO_PROJECT_DIR;
 
+const adapter: McpParentAdapter = setting(env.SUBZERO_PARENT_ADAPTER) === 'antigravity' ? 'antigravity' : 'claude-code';
+const isAntigravity = adapter === 'antigravity';
+const antigravitySessionId = isAntigravity ? `antigravity-${randomUUID()}` : undefined;
+
 let server: ReturnType<typeof createSubzeroServer>;
 const pi = setting(env.SUBZERO_PI);
+const agy = setting(env.SUBZERO_AGY);
 const piDriver = new PiDriver(pi !== undefined ? { piCommand: [pi] } : {});
+const antigravityDriver = new AntigravityDriver(agy !== undefined ? { agyCommand: [agy] } : {});
 const kernel = new Kernel();
 kernel.registerChildDriver(PI_HOST, piDriver);
-kernel.registerParentAdapter('claude-code');
+kernel.registerChildDriver(ANTIGRAVITY_HOST, antigravityDriver);
+kernel.registerParentAdapter(adapter);
 const service = new DelegationService({
   env,
   kernel,
@@ -41,6 +50,7 @@ const data = dataDir(env);
 // leaves a marker whose pid is dead, which counts as absent.
 let markedRoot: string | undefined;
 function markReady(): void {
+  if (isAntigravity) return;
   const root = service.projectRoot;
   if (root === undefined || markedRoot !== undefined) return;
   try {
@@ -59,13 +69,15 @@ process.on('exit', () => {
   }
 });
 
-const nonInteractive = parentIsNonInteractive();
+const nonInteractive = isAntigravity ? false : parentIsNonInteractive();
 server = createSubzeroServer({
   service,
   version,
-  wakeDataDir: data,
+  parentAdapter: adapter,
+  ...(isAntigravity ? {} : { wakeDataDir: data }),
   nonInteractive,
   parentSessionId: () => {
+    if (isAntigravity) return antigravitySessionId;
     markReady(); // a root that resolved later, through a reported root, is marked on the next call
     return readParentSessionId(data, service.projectRoot, process.ppid);
   },
@@ -81,7 +93,10 @@ async function shutdown(): Promise<void> {
   closing = true;
   // Leave no child run behind: past the deadline the service kills what is left.
   // If this process is killed first, pi still sees EOF on its stdin and exits.
-  if (!(await service.shutdown(8000))) piDriver.killAll();
+  if (!(await service.shutdown(8000))) {
+    piDriver.killAll();
+    antigravityDriver.killAll();
+  }
   process.exit(0);
 }
 process.stdin.on('end', () => void shutdown());

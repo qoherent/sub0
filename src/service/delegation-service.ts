@@ -25,6 +25,7 @@ import type { Kernel } from '../kernel/kernel.js';
 import { TaskStore, type LoggedEvent, type StopReason, type TaskRecord, type TaskJson, type TaskStoreOptions, type TaskView, type TurnFile } from '../store/task-store.js';
 import { cancellationDetails, completionNotice, describeWorkspace, formatResult, formatStatusLine, statusFacts, stopNotice } from './status-text.js';
 import { DEFAULT_PRIORITY, priorityRank, type Priority } from './priority.js';
+import { settleEvent } from './settle-event.js';
 
 /** The request of a front end. */
 export interface Delegation {
@@ -164,7 +165,10 @@ export interface SettleReport {
   taskId: string;
   turn: number;
   agent: string;
-  parentSessionId: string;
+  host: string;
+  parentSessionId?: string;
+  /** ISO 8601 timestamp stamped once when the turn settled. */
+  settledAt: string;
   /** The caller metadata of the task, as given; none for a task without any. */
   meta?: TaskMeta;
   result: Result;
@@ -459,23 +463,26 @@ export class DelegationService {
     return this.starting;
   }
 
-  /** Remember the task of a conversation, and forget it once its latest turn has settled. */
+  /** Remember the task of a conversation, persist its settle record, and notify listeners when a session id is present. */
   private track(task: Task, turn: Turn, parentSessionId: string | undefined): void {
     this.registry.set(task.taskId, task);
-    if (parentSessionId === undefined) return;
-    this.taskSessions.set(task.taskId, parentSessionId);
-    const session = this.sessions.get(parentSessionId) ?? new Set<string>();
-    this.sessions.set(parentSessionId, session);
-    session.add(task.taskId);
     void turn.result.then((result) => {
       const report: SettleReport = {
         taskId: task.taskId,
         turn: turn.number,
         agent: task.agent.name,
-        parentSessionId,
+        host: task.agent.host,
+        ...(parentSessionId !== undefined ? { parentSessionId } : {}),
+        settledAt: new Date().toISOString(),
         ...(task.meta !== undefined ? { meta: task.meta } : {}),
         result,
       };
+      try {
+        this.connected?.store.appendSettle(settleEvent(report));
+      } catch (err) {
+        this.warn(`could not write settle log: ${(err as Error).message}`);
+      }
+      if (parentSessionId === undefined) return;
       for (const listener of this.settleListeners) {
         try {
           listener(report);
@@ -484,6 +491,11 @@ export class DelegationService {
         }
       }
     });
+    if (parentSessionId === undefined) return;
+    this.taskSessions.set(task.taskId, parentSessionId);
+    const session = this.sessions.get(parentSessionId) ?? new Set<string>();
+    this.sessions.set(parentSessionId, session);
+    session.add(task.taskId);
     void turn.result.finally(() => {
       // A newer turn keeps the task live in its session.
       if (task.latest.settledResult === undefined) return;
@@ -1031,7 +1043,7 @@ export class DelegationService {
    * with no bound, and reads every task again, which marks exactly the turns it returns. A task that did not settle
    * keeps its result for its completion notice or a later collect.
    */
-  async waitAny(taskIds: readonly string[], options: { until?: AbortSignal } = {}): Promise<{ replies: CollectReply[]; idle: boolean }> {
+  async waitAny(taskIds: readonly string[], options: { until?: AbortSignal; mark?: boolean } = {}): Promise<{ replies: CollectReply[]; idle: boolean }> {
     const ids = [...new Set(taskIds)];
     const peeks = await Promise.all(ids.map((id) => this.collect(id, { onlyNew: true, mark: false })));
     const fresh = peeks.some((reply) => reply.kind === 'result' || reply.kind === 'results');
@@ -1044,7 +1056,8 @@ export class DelegationService {
     });
     if (!fresh && live.length === 0) return { replies: peeks, idle: true };
     if (!fresh) await Promise.race([...live.map((task) => task.result), untilPromise(options.until)]);
-    return { replies: await Promise.all(ids.map((id) => this.collect(id, { onlyNew: true }))), idle: false };
+    const mark = options.mark ?? true;
+    return { replies: await Promise.all(ids.map((id) => this.collect(id, { onlyNew: true, mark }))), idle: false };
   }
 
   async cancel(taskId: string): Promise<CollectReply> {
@@ -1258,7 +1271,10 @@ export class DelegationService {
       new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), deadlineMs))),
     ]);
     clearTimeout(timer);
-    if (!ended) for (const task of live) task.forceCancel();
+    if (!ended) {
+      for (const task of live) task.forceCancel();
+      await Promise.resolve();
+    }
     return ended;
   }
 }

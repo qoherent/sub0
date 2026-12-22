@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-release/
 dist-pi-package/
+dist-antigravity-plugin/
 # sigil generated state (sigil's own convention: only .sigil/config.json is tracked)
 .sigil/local.json
 .sigil/trees/
