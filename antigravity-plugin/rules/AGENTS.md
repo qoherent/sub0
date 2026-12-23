@@ -1,6 +1,6 @@
 # Subzero Delegation Rules
 
-When delegating work through Subzero MCP tools (`delegate`, `tasks`, `await`, `continue`, `cancel`, `discard`):
+When delegating work through Subzero MCP tools (`delegate`, `tasks`, `await`, `continue`, `cancel`, `discard`) — invoked via `call_mcp_tool` on server `subzero_subzero` when Antigravity loads plugin MCP tools lazily:
 
 - Write self-contained briefs: state the goal, relevant file paths, constraints, and expected output. The child cannot see this conversation.
 - Use `workspace: "worktree"` for parallel writers or isolated edits so workers do not overwrite each other. Use `base` to stack on an earlier task or git ref.
