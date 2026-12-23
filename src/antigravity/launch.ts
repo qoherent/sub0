@@ -109,7 +109,7 @@ export function agyArgs(inputs: AgyLaunchInputs): string[] {
   ];
   if (mode !== 'plan') args.push('--disable-slash-commands');
   if (inputs.hostConfig.sandbox === true) args.push('--sandbox');
-  if (!readOnly && inputs.hostConfig.dangerouslySkipPermissions === true) {
+  if (inputs.hostConfig.dangerouslySkipPermissions === true) {
     args.push('--dangerously-skip-permissions');
   }
   if (inputs.hostConfig.agent !== undefined) args.push('--agent', inputs.hostConfig.agent);

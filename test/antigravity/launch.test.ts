@@ -23,7 +23,7 @@ describe('antigravity launch & models & stream-json', () => {
     expect(args).toContain('--mode');
     expect(args[args.indexOf('--mode') + 1]).toBe('plan');
     expect(args).not.toContain('--disable-slash-commands');
-    expect(args).not.toContain('--dangerously-skip-permissions');
+    expect(args).toContain('--dangerously-skip-permissions');
     expect(args).toContain('--resume=conv-1');
     expect(args.at(-1)).toBe('--print=review code');
     expect(args.indexOf('--output-format')).toBeLessThan(args.indexOf('--print=review code'));
