@@ -371,24 +371,24 @@ describe('docs/configuration.md', () => {
   });
 
   describe('the changelog entry for the starter limits', () => {
-    const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
+    const release = CHANGELOG.slice(CHANGELOG.indexOf('## 0.2.0-preview.5'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
 
-    it('has an Unreleased heading above the released preview.4', () => {
-      expect(CHANGELOG.indexOf('## Unreleased')).toBeGreaterThan(-1);
-      expect(CHANGELOG.indexOf('## Unreleased')).toBeLessThan(CHANGELOG.indexOf('## 0.2.0-preview.4'));
+    it('has a 0.2.0-preview.5 heading above the released preview.4', () => {
+      expect(CHANGELOG.indexOf('## 0.2.0-preview.5')).toBeGreaterThan(-1);
+      expect(CHANGELOG.indexOf('## 0.2.0-preview.5')).toBeLessThan(CHANGELOG.indexOf('## 0.2.0-preview.4'));
     });
 
     it('states the starter values and that no starter carries idle_timeout', () => {
-      expect(unreleased).toMatch(/`max_turns` and `max_tokens` of 140 and 40,000,000 for `general` and 50 and 20,000,000 for `fallback`/);
-      expect(unreleased).toMatch(/No starter entry carries `idle_timeout`/);
+      expect(release).toMatch(/`max_turns` and `max_tokens` of 140 and 40,000,000 for `general` and 50 and 20,000,000 for `fallback`/);
+      expect(release).toMatch(/No starter entry carries `idle_timeout`/);
     });
 
     it('says existing files, the built-ins and the await default are unchanged', () => {
-      expect(unreleased).toMatch(/Existing project files, the built-in agents \(which still carry no limit\) and the `await` default are unchanged/);
+      expect(release).toMatch(/Existing project files, the built-in agents \(which still carry no limit\) and the `await` default are unchanged/);
     });
 
     it('says versions before 0.2.0-preview.3 reject a file written by this version', () => {
-      expect(unreleased).toMatch(/rejected with an unknown-key error by versions before 0\.2\.0-preview\.3/);
+      expect(release).toMatch(/rejected with an unknown-key error by versions before 0\.2\.0-preview\.3/);
     });
   });
 
@@ -465,34 +465,34 @@ describe('docs/configuration.md', () => {
 
     it('is mentioned in the README with the with skill form, and in the changelog with the two verbs and the second pi file', () => {
       expect(flat(read('README.md'))).toMatch(/add `with skill: <source>` to the brief/);
-      const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
-      expect(unreleased).toMatch(/`new-agent` can build an agent on an existing skill/);
-      expect(unreleased).toContain('`subzero skill stage` and `subzero skill install`');
-      expect(unreleased).toContain('`dist/skill-source.js`');
-      expect(unreleased).toMatch(/the flags are not a security scan/);
+      const release = CHANGELOG.slice(CHANGELOG.indexOf('## 0.2.0-preview.5'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
+      expect(release).toMatch(/`new-agent` can build an agent on an existing skill/);
+      expect(release).toContain('`subzero skill stage` and `subzero skill install`');
+      expect(release).toContain('`dist/skill-source.js`');
+      expect(release).toMatch(/the flags are not a security scan/);
     });
   });
 
   describe('the changelog entry for new-agent', () => {
-    const unreleased = CHANGELOG.slice(CHANGELOG.indexOf('## Unreleased'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
+    const release = CHANGELOG.slice(CHANGELOG.indexOf('## 0.2.0-preview.5'), CHANGELOG.indexOf('## 0.2.0-preview.4'));
 
     it('names the command on both parents and says it is person-only', () => {
-      expect(unreleased).toContain('`/subzero:new-agent`');
-      expect(unreleased).toContain('`/subzero new-agent [brief]`');
-      expect(unreleased).toMatch(/person-only/);
+      expect(release).toContain('`/subzero:new-agent`');
+      expect(release).toContain('`/subzero new-agent [brief]`');
+      expect(release).toMatch(/person-only/);
     });
 
     it('names the files it writes and the role skill folder', () => {
-      expect(unreleased).toContain('`.agents/subzero.yaml`');
-      expect(unreleased).toContain('`.agents/subzero-skills/<role>/`');
+      expect(release).toContain('`.agents/subzero.yaml`');
+      expect(release).toContain('`.agents/subzero-skills/<role>/`');
     });
 
     it('says it never touches the global file, models.tiers or models.parallel', () => {
-      expect(unreleased).toMatch(/never touches the global file, `models\.tiers` or `models\.parallel`/);
+      expect(release).toMatch(/never touches the global file, `models\.tiers` or `models\.parallel`/);
     });
 
     it('says the pi agent list refreshes after the run', () => {
-      expect(unreleased).toMatch(/on pi the `subagent` agent list refreshes after the run/);
+      expect(release).toMatch(/on pi the `subagent` agent list refreshes after the run/);
     });
   });
 

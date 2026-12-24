@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-preview.5
 
+- Documentation: added [docs/pi-setup.md](docs/pi-setup.md) as a step-by-step setup and usage guide for pi, updated [README.md](README.md) with pi verification, pi update steps, agent listing, skill import, and activity-aware heartbeat details, and refreshed [docs/status.md](docs/status.md).
 - New command to write an agent: the plugin gains `/subzero:new-agent` and pi gains `/subzero new-agent [brief]`. It is person-only (the model cannot start it), asks its questions, shows every file, and after one confirmation writes an entry in the project's `.agents/subzero.yaml` and a role skill under `.agents/subzero-skills/<role>/`, using the measured presets of `skills/new-agent/archetypes.md`. It never touches the global file, `models.tiers` or `models.parallel`, and stops for a project that `init` has not set up. It checks the file after the write and fixes a load error. On Claude Code, start a new session to see the new agents; on pi the `subagent` agent list refreshes after the run.
 - `new-agent` can build an agent on an existing skill: add `with skill: <source>` to the brief, where the source is a `github.com` folder link of a public repository or a local folder path. The skill's files are copied unchanged into `.agents/subzero-skills/<name>/` after the confirmation, which first shows the files, the commit they were read at and flags (scripts, links left out, tool names, size against the model's context window, licence files); the flags are not a security scan. The copy is meant to be committed, a comment above the `skills:` entry records the source and commit, and nothing is fetched again. It adds the commands `subzero skill stage` and `subzero skill install` (the plugin pre-approves only these two for it, and they reach only `github.com` over `https` with no credentials), and the pi package gains a second file, `dist/skill-source.js`, that pi's agent runs with its `bash` tool.
 
