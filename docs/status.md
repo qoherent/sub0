@@ -1,10 +1,13 @@
 # subzero: implementation status
 
-Status as of 2026-11-23 on branch `docs/v0.2-continue-steering`. The pi parent,
-Claude cancellation paths, background completion fallback, guided init, the
-global config file and v0.2 (`continue` with steering on both parents, parallel
-limits per model) are implemented. The live acceptance checks of the v0.2 plan
-and the real two-parent acceptance checks remain to be run by a person.
+Status as of 2026-12-24 on `main` (version `0.2.0-preview.5`).
+Beyond the v0.2 core (`continue` with steering, parallel limits per model,
+guided init, global config), `main` now includes per-agent extensions, worktree
+isolation and `base` stacking, advertised project agents, `require_agent` and
+active-task deduplication, containment limits with leftover-process cleanup,
+activity-aware `subzero_await` heartbeats and `wait_for: "any"`, and
+`/subzero:new-agent` / `/subzero new-agent` (with GitHub and local skill
+import). See [docs/pi-setup.md](pi-setup.md) for the pi onboarding guide.
 
 This page compares what is built with what the design asks for. It has two
 sources that do different jobs:
@@ -39,6 +42,9 @@ do, what it deferred, and how it was checked.
 | Per-child git worktree isolation | Built on both parents and the command line: `workspace: worktree` on an agent, `workspace` on `delegate` and `worktree` on `subagent`, a settle commit on `subzero/<task id>` reported in the result, and a discard action with force. Documented in the configuration reference; decision 64. Not yet done: the live checks L1 to L5 of [the plan](plans/2026-11-25-1805-feat-per-child-git-worktree-isolation-plan.md) (a person runs them on both parents) and the `sigil-align` run on the changed components. |
 | Agent list for the parent | Built on both parents: the `delegate` description (Claude Code, rebuilt at every tool listing) and the `subagent` description (pi, rebuilt at session start and after an init write) list the project's agents with a `(worktree)` mark, at most 10 and each description cut to 100 characters. Documented in the configuration reference; decision 65. Known limit, documented and not fixed: a name over 40 characters or with whitespace is listed in altered form and is then not callable as listed (code review 20261125-235717-b71d8e7a). Not yet done: the live checks L1 to L3 of [the plan](plans/2026-11-25-2342-feat-advertise-named-agents-to-parent-plan.md) (a person runs them) and the `sigil-align` run on the changed components. |
 | Settle event and queue priority | Built: the pi parent publishes a structured event on `subzero:turn-settled` for every ended turn (task, turn, agent, status, failure kind, duration, usage, worktree facts and the caller's `meta`), and `priority` (`low`, `normal`, `high`) orders the waiting tasks of a model on both parents. Documented in the configuration reference; decision 66. Not yet done: the live checks L1 to L3 of [the plan](plans/2026-11-26-1941-feat-structured-settle-events-and-queue-priority-plan.md) (a person runs them) and the `sigil-align` run on the changed components. |
+| Await controls, live status, and worktree stacking | Built: optional agent `timeout`, `subzero_await` `wait_for: "all" \| "any"`, activity-aware `await.heartbeat` and `await.max_heartbeat` (default 600s / 1800s), live status lines on running tasks, `subzero_tasks` `status` filtering, batch `subzero_discard`, quiet `subzero_cancel`, `base` worktree stacking, `require_agent: true`, and active-task deduplication (`key`). |
+| Containment limits and leftover cleanup | Built: optional `idle_timeout`, `max_turns`, and `max_tokens` per agent, starter limits written by `init <model>`, and `SUBZERO_RUN_TASK` leftover-process termination on stop or reporting on normal exit. |
+| Agent authoring and skill import | Built on both parents: `/subzero:new-agent` (Claude Code) and `/subzero new-agent [brief]` (pi) using `skills/new-agent/archetypes.md`, plus `with skill: <source>` importing public `github.com` folders or local folders into `.agents/subzero-skills/` via `subzero skill stage\|install` and `dist/skill-source.js`. |
 | Tiered subagent routing for compound-engineering | Built and accepted in the R17 live run and its probes. |
 | Plugin distribution (`subzero@qoherent`) | Built and tested locally. A previous `plugin` branch is published; these changes and the pi package branch have not been published. The release workflow, first tag and model-backed walkthroughs are still to do. |
 | Spike experiment (A/B on sigil-evaluate) | Partly run. Planned passes are missing; the go decision for v0.2 is written (2026-11-23). |

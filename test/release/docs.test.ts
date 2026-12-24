@@ -16,8 +16,10 @@ const flat = (text: string) => text.replace(/\s+/g, ' ');
 
 const README_RAW = read('README.md');
 const RELEASING_RAW = read('docs/releasing.md');
+const PI_SETUP_RAW = read('docs/pi-setup.md');
 const README = flat(README_RAW);
 const RELEASING = flat(RELEASING_RAW);
+const PI_SETUP = flat(PI_SETUP_RAW);
 const pkg = JSON.parse(read('package.json')) as { version: string; scripts: Record<string, string> };
 
 const SECTION_TITLE = 'After the transfer to qoherent/sub0';
@@ -231,6 +233,23 @@ describe('docs/releasing.md', () => {
   });
 });
 
+describe('docs/pi-setup.md', () => {
+  it('exists and is linked from README.md', () => {
+    expect(PI_SETUP_RAW).not.toBe('');
+    expect(README).toContain('(docs/pi-setup.md)');
+  });
+
+  it('covers installing, configuring, verifying, authoring, and updating subzero in pi', () => {
+    expect(PI_SETUP).toContain('pi install git:github.com/qoherent/sub0@pi');
+    expect(PI_SETUP).toContain('npm run release:pi:build');
+    expect(PI_SETUP).toContain('pi install ./dist-pi-package');
+    expect(PI_SETUP).toContain('/subzero init');
+    expect(PI_SETUP).toContain('/subzero new-agent');
+    expect(PI_SETUP).toContain('pi update --extensions');
+    expect(PI_SETUP).toMatch(/pi-subagents/i);
+  });
+});
+
 describe('both pages', () => {
   it('never name the old owner or the old folder, except in the search item of the transfer checklist', () => {
     const transfer = sectionRaw(RELEASING_RAW, SECTION_TITLE);
@@ -246,6 +265,7 @@ describe('both pages', () => {
     for (const old of OLD_NAMES) {
       expect(readmeWithoutInstall.toLowerCase()).not.toContain(old);
       expect(outside.toLowerCase()).not.toContain(old);
+      expect(PI_SETUP_RAW.toLowerCase()).not.toContain(old);
     }
     expect(flat(search)).toMatch(/install commands in `README\.md`/);
   });
@@ -254,6 +274,7 @@ describe('both pages', () => {
     for (const [file, text] of [
       ['README.md', README_RAW],
       ['docs/releasing.md', RELEASING_RAW],
+      ['docs/pi-setup.md', PI_SETUP_RAW],
     ] as const) {
       const links = [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((match) => match[1]!);
       for (const link of links) {
@@ -265,7 +286,7 @@ describe('both pages', () => {
   });
 
   it('carry no dash pileups and none of the marketing words the style rule bans', () => {
-    for (const text of [README_RAW, RELEASING_RAW]) {
+    for (const text of [README_RAW, RELEASING_RAW, PI_SETUP_RAW]) {
       expect(text).not.toContain('—');
       expect(text).not.toMatch(/\b(seamless(ly)?|powerful|robust|leverage|supercharge|effortless(ly)?|cutting-edge)\b/i);
     }

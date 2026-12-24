@@ -1,24 +1,26 @@
 # subzero
 
-subzero lets Claude Code or pi hand subagent work to a pi agent running on
+subzero lets pi or Claude Code hand subagent work to a pi agent running on
 a model you choose, such as a local model or a cheaper hosted one. The parent keeps
 the conversation and gets back the child's final reply. The child's reading,
 thinking and tool calls stay in a separate pi session.
 
-It is built for the compound-engineering plugin. That plugin asks for subagents by
-tier ("cheapest capable", "mid-tier", "session model"). When your project, or your
-global file in `~/.agents/`, has a matching tier, subzero sends those subagents to
-your model instead of Claude's. Tiers you do not configure stay on Claude.
+**Using pi?** Follow the [pi setup guide](docs/pi-setup.md) to install pi, load
+subzero, configure models, and run your first delegated task.
+
+For Claude Code users, subzero also integrates with the compound-engineering
+plugin. That plugin asks for subagents by tier ("cheapest capable", "mid-tier",
+"session model"). When your project, or your global file in `~/.agents/`, has a
+matching tier, subzero sends those subagents to your model instead of Claude's.
+Tiers you do not configure stay on Claude.
 
 ## Preview and known limits
 
-The pi extension and updated Claude plugin are built in this branch. The pi
-package branch must be published before the git install command below works.
-The live checks on both parents are still pending. A *parent host* is where you
-work (Claude Code or pi); a *child host* is what subzero starts (pi today).
-See [docs/design.md](docs/design.md) §5.5.
+The pi extension and Claude Code plugin are built in this repository. A *parent
+host* is where you work (pi or Claude Code); a *child host* is what subzero
+starts (pi today). See [docs/design.md](docs/design.md) §5.5.
 
-This is an experimental preview, version 0.2.0-preview.4. It makes no
+This is an experimental preview, version 0.2.0-preview.5. It makes no
 compatibility promise, and what it does may change between previews. Know these
 limits before you use it:
 
@@ -90,23 +92,34 @@ marketplace of the organization. Remove this one first, because both use the nam
 
 ### Install the pi extension
 
+See [docs/pi-setup.md](docs/pi-setup.md) for the pi setup guide.
+
 Remove pi-subagents from `~/.pi/agent/settings.json` before installing: both
-packages register `subagent`. Once the `pi` branch is published, run:
+packages register `subagent`. Install from the `pi` branch with:
 
 ```sh
 pi install git:github.com/qoherent/sub0@pi
 ```
 
-For a local checkout, run `npm run release:pi:build` and load the staged
-extension with `pi -e ./dist-pi-package/dist/pi-extension.js`. Set up the
-project from inside pi with `/subzero init` (see
-[Set up a model](#set-up-a-model)). The pi `subagent` tool runs in the background
-by default and reports completed results; `/subzero` shows tasks and
-`/subzero cancel` stops a task or the session's tasks, and `/subzero discard <id>`
-removes a finished worktree task's worktree and branch. On Claude, use
-`/subzero:cancel` to stop the current session's tasks.
-When a tool call supplies a task ID to cancel, an invalid ID returns an error;
-omitting the ID is how the tool requests cancellation of the session's tasks.
+For a local checkout (to run the latest commits on `main`), build the pi package
+and install the staged folder:
+
+```sh
+npm ci
+npm run release:pi:build
+pi install ./dist-pi-package
+```
+
+To try it for a single session without changing `~/.pi/agent/settings.json`,
+load it with `pi -e ./dist-pi-package/dist/pi-extension.js`. Set up the project
+from inside pi with `/subzero init` (see [Set up a model](#set-up-a-model)). The
+pi `subagent` tool runs in the background by default and reports completed
+results; `/subzero` shows tasks, `/subzero cancel` stops a task or the session's
+tasks, `/subzero discard <id>` removes a finished worktree task's worktree and
+branch, and `/subzero attach <id>` prints the command to reopen a child session.
+On Claude, use `/subzero:cancel` to stop the current session's tasks. When a
+tool call supplies a task ID to cancel, an invalid ID returns an error; omitting
+the ID is how the tool requests cancellation of the session's tasks.
 
 ## Set up a model
 
@@ -193,7 +206,17 @@ its model, the checks the files must pass and what is not supported yet are in t
 
 ## Confirm it works
 
-Ask Claude for a mid-tier subagent:
+**In pi:** ask pi for a mid-tier subagent:
+
+```text
+Use a mid-tier subagent to list the files in this folder and reply with their names.
+```
+
+Pi calls `subagent` in the background, displays the running task in the live
+widget, and receives the result as a completion notice when it finishes. Run
+`/subzero` to inspect the task list.
+
+**In Claude Code:** ask Claude the same prompt:
 
 ```text
 Use a mid-tier subagent to list the files in this folder and reply with their names.
@@ -298,20 +321,23 @@ as the same, and distinct keys start distinct tasks.
 All agent keys are in the [configuration reference](docs/configuration.md#agents-what-you-can-ask-for-by-name).
 Limits of named agents in this preview:
 
-- **Claude does not see your agents.** Their names and descriptions are not
-  shown to Claude, so only a request that names the agent runs it. A request
-  that fits the description but does not name the agent goes to `general` (or
-  stays on Claude), even when the description matches it word for word. Listing
-  agents for Claude is planned for a later version.
+- **The parent sees up to 10 project agents.** `delegate` (Claude Code) and
+  `subagent` (pi) list up to 10 named agents from `.agents/subzero.yaml` with
+  one-line descriptions (cut to 100 characters) and a `(worktree)` mark. Names
+  longer than 40 characters or containing spaces are altered in the listing, so
+  keep agent names short with no spaces.
 - **A misspelled name runs `fallback`** unless the file sets `require_agent: true`. The reply starts with a notice that the
   agent is not configured and lists the configured agents. Without a `fallback`
   entry it is an error and no task is made.
 - **A skill missing from the `skills` map fails the whole file to load**, so no
   delegation runs until it is fixed. A skill folder that does not exist fails
   the task as `skill_mismatch` before the child starts work.
-- **Skills are local folders only.** Git sources, a lock file, skills that ship
-  their own agent definition, and a personal local override file are planned
-  for a later version.
+- **Skills are copied into the repository, not fetched at runtime.** The
+  `skills:` map points to local folders. You can import a skill from a public
+  `github.com` folder link or local path with `new-agent` (`with skill: <source>`),
+  which copies its files into `.agents/subzero-skills/` to commit. A lock file,
+  skills that ship their own agent definition, and a personal local override
+  file are planned for a later version.
 - **The child copies the skill when it starts.** A task keeps the version of the
   skill it started with; an edit applies to the next task.
 - **`tools` is the only restriction on a child.** pi has no folder sandbox, so a
@@ -402,12 +428,13 @@ marker).
 
 - **pi:** any message typed during the wait ends it. `subzero_await` waits for every task it names by default;
   with `wait_for: "any"` it returns at the first result and reports the others by status line and later by completion
-  notice. After 10 minutes of waiting it also returns a status snapshot (the heartbeat) with every result so far and a
-  line for each running task that shows its active tool, turn count and last-event age. It stops no task, and the
-  model can call `subzero_await` again. The interval is the `await.heartbeat` setting in
-  [the configuration reference](docs/configuration.md#await-how-long-a-pi-await-waits), not a tool parameter.
-  `subzero_tasks` leads with the running and queued tasks and counts the settled ones; `status: "all"` lists every
-  task. Claude Code's `await` is unchanged.
+  notice. After 10 minutes (`await.heartbeat`, default 600s) it checks whether every running task has emitted a pi event
+  in the last 60 seconds; if all are active, it extends up to `await.max_heartbeat` (default 3 × `heartbeat`, 30 minutes)
+  before returning a status snapshot with every result so far and a live line for each running task (active tool, turn
+  count, last-event age, tokens, and context percent). It stops no task, and the model can call `subzero_await` again.
+  These intervals live in [the configuration reference](docs/configuration.md#await-how-long-a-pi-await-waits), not as
+  tool parameters. `subzero_tasks` leads with the running and queued tasks and counts the settled ones; `status: "all"`
+  lists every task. Claude Code's `await` is unchanged.
 - **Claude Code:** a hook records your message and the server follows it, for a
   waited `delegate`, `continue` or `await` that the main conversation made. A
   call made inside a Claude Code subagent never ends early, because your message
@@ -475,6 +502,20 @@ slash command; run `node <plugin folder>/dist/cli.js show <task id>` (or
 folder as `installPath`.
 
 ## Update
+
+### pi extension
+
+If you installed from the `pi` git branch, run:
+
+```sh
+pi update --extensions
+```
+
+Then restart pi or run `/reload`. If you installed from a local checkout
+(`pi install ./dist-pi-package`), pull `main`, rerun
+`npm ci && npm run release:pi:build`, and restart pi or run `/reload`.
+
+### Claude Code plugin
 
 A new version reaches you only when the `plugin` branch gets a new version
 number. A change that keeps the same number does not. Refresh the marketplace,
