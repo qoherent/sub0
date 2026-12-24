@@ -117,17 +117,17 @@ var require_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    function visit_(key2, node2, visitor, path9) {
-      const ctrl = callVisitor(key2, node2, visitor, path9);
+    function visit_(key2, node2, visitor, path10) {
+      const ctrl = callVisitor(key2, node2, visitor, path10);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key2, path9, ctrl);
-        return visit_(key2, ctrl, visitor, path9);
+        replaceNode(key2, path10, ctrl);
+        return visit_(key2, ctrl, visitor, path10);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node2)) {
-          path9 = Object.freeze(path9.concat(node2));
+          path10 = Object.freeze(path10.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = visit_(i, node2.items[i], visitor, path9);
+            const ci = visit_(i, node2.items[i], visitor, path10);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -138,13 +138,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node2)) {
-          path9 = Object.freeze(path9.concat(node2));
-          const ck = visit_("key", node2.key, visitor, path9);
+          path10 = Object.freeze(path10.concat(node2));
+          const ck = visit_("key", node2.key, visitor, path10);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = visit_("value", node2.value, visitor, path9);
+          const cv = visit_("value", node2.value, visitor, path10);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -165,17 +165,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key2, node2, visitor, path9) {
-      const ctrl = await callVisitor(key2, node2, visitor, path9);
+    async function visitAsync_(key2, node2, visitor, path10) {
+      const ctrl = await callVisitor(key2, node2, visitor, path10);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key2, path9, ctrl);
-        return visitAsync_(key2, ctrl, visitor, path9);
+        replaceNode(key2, path10, ctrl);
+        return visitAsync_(key2, ctrl, visitor, path10);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node2)) {
-          path9 = Object.freeze(path9.concat(node2));
+          path10 = Object.freeze(path10.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = await visitAsync_(i, node2.items[i], visitor, path9);
+            const ci = await visitAsync_(i, node2.items[i], visitor, path10);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -186,13 +186,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node2)) {
-          path9 = Object.freeze(path9.concat(node2));
-          const ck = await visitAsync_("key", node2.key, visitor, path9);
+          path10 = Object.freeze(path10.concat(node2));
+          const ck = await visitAsync_("key", node2.key, visitor, path10);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = await visitAsync_("value", node2.value, visitor, path9);
+          const cv = await visitAsync_("value", node2.value, visitor, path10);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -219,23 +219,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key2, node2, visitor, path9) {
+    function callVisitor(key2, node2, visitor, path10) {
       if (typeof visitor === "function")
-        return visitor(key2, node2, path9);
+        return visitor(key2, node2, path10);
       if (identity.isMap(node2))
-        return visitor.Map?.(key2, node2, path9);
+        return visitor.Map?.(key2, node2, path10);
       if (identity.isSeq(node2))
-        return visitor.Seq?.(key2, node2, path9);
+        return visitor.Seq?.(key2, node2, path10);
       if (identity.isPair(node2))
-        return visitor.Pair?.(key2, node2, path9);
+        return visitor.Pair?.(key2, node2, path10);
       if (identity.isScalar(node2))
-        return visitor.Scalar?.(key2, node2, path9);
+        return visitor.Scalar?.(key2, node2, path10);
       if (identity.isAlias(node2))
-        return visitor.Alias?.(key2, node2, path9);
+        return visitor.Alias?.(key2, node2, path10);
       return void 0;
     }
-    function replaceNode(key2, path9, node2) {
-      const parent = path9[path9.length - 1];
+    function replaceNode(key2, path10, node2) {
+      const parent = path10[path10.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key2] = node2;
       } else if (identity.isPair(parent)) {
@@ -847,10 +847,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path9, value) {
+    function collectionFromPath(schema, path10, value) {
       let v = value;
-      for (let i = path9.length - 1; i >= 0; --i) {
-        const k = path9[i];
+      for (let i = path10.length - 1; i >= 0; --i) {
+        const k = path10[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -869,7 +869,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path9) => path9 == null || typeof path9 === "object" && !!path9[Symbol.iterator]().next().done;
+    var isEmptyPath = (path10) => path10 == null || typeof path10 === "object" && !!path10[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -899,11 +899,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path9, value) {
-        if (isEmptyPath(path9))
+      addIn(path10, value) {
+        if (isEmptyPath(path10))
           this.add(value);
         else {
-          const [key2, ...rest] = path9;
+          const [key2, ...rest] = path10;
           const node2 = this.get(key2, true);
           if (identity.isCollection(node2))
             node2.addIn(rest, value);
@@ -917,8 +917,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path9) {
-        const [key2, ...rest] = path9;
+      deleteIn(path10) {
+        const [key2, ...rest] = path10;
         if (rest.length === 0)
           return this.delete(key2);
         const node2 = this.get(key2, true);
@@ -932,8 +932,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path9, keepScalar) {
-        const [key2, ...rest] = path9;
+      getIn(path10, keepScalar) {
+        const [key2, ...rest] = path10;
         const node2 = this.get(key2, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node2) ? node2.value : node2;
@@ -951,8 +951,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path9) {
-        const [key2, ...rest] = path9;
+      hasIn(path10) {
+        const [key2, ...rest] = path10;
         if (rest.length === 0)
           return this.has(key2);
         const node2 = this.get(key2, true);
@@ -962,8 +962,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path9, value) {
-        const [key2, ...rest] = path9;
+      setIn(path10, value) {
+        const [key2, ...rest] = path10;
         if (rest.length === 0) {
           this.set(key2, value);
         } else {
@@ -3478,9 +3478,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path9, value) {
+      addIn(path10, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path9, value);
+          this.contents.addIn(path10, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3555,14 +3555,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path9) {
-        if (Collection.isEmptyPath(path9)) {
+      deleteIn(path10) {
+        if (Collection.isEmptyPath(path10)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path9) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path10) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3577,10 +3577,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path9, keepScalar) {
-        if (Collection.isEmptyPath(path9))
+      getIn(path10, keepScalar) {
+        if (Collection.isEmptyPath(path10))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path9, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path10, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3591,10 +3591,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path9) {
-        if (Collection.isEmptyPath(path9))
+      hasIn(path10) {
+        if (Collection.isEmptyPath(path10))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path9) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path10) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3611,13 +3611,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path9, value) {
-        if (Collection.isEmptyPath(path9)) {
+      setIn(path10, value) {
+        if (Collection.isEmptyPath(path10)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path9), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path10), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path9, value);
+          this.contents.setIn(path10, value);
         }
       }
       /**
@@ -5578,9 +5578,9 @@ var require_cst_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    visit2.itemAtPath = (cst, path9) => {
+    visit2.itemAtPath = (cst, path10) => {
       let item = cst;
-      for (const [field, index] of path9) {
+      for (const [field, index] of path10) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5589,23 +5589,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit2.parentCollection = (cst, path9) => {
-      const parent = visit2.itemAtPath(cst, path9.slice(0, -1));
-      const field = path9[path9.length - 1][0];
+    visit2.parentCollection = (cst, path10) => {
+      const parent = visit2.itemAtPath(cst, path10.slice(0, -1));
+      const field = path10[path10.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path9, item, visitor) {
-      let ctrl = visitor(item, path9);
+    function _visit(path10, item, visitor) {
+      let ctrl = visitor(item, path10);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path9.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path10.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5616,10 +5616,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path9);
+            ctrl = ctrl(item, path10);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path9) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path10) : ctrl;
     }
     exports.visit = visit2;
   }
@@ -10599,8 +10599,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path9) {
-      let input2 = path9;
+    function removeDotSegments(path10) {
+      let input2 = path10;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -10674,11 +10674,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path9) {
-      if (path9 === "" || path9[0] === "/") {
-        return removeDotSegments(path9);
+    function removeDotSegmentsRelative(path10) {
+      if (path10 === "" || path10[0] === "/") {
+        return removeDotSegments(path10);
       }
-      const segments = path9.split("/");
+      const segments = path10.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -11041,8 +11041,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path9 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path9 && path9 !== "/" ? path9 : void 0;
+        const path10 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path10 && path10 !== "/" ? path10 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -15412,10 +15412,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path9) {
-  if (!path9)
+function getElementAtPath(obj, path10) {
+  if (!path10)
     return obj;
-  return path9.reduce((acc, key2) => acc?.[key2], obj);
+  return path10.reduce((acc, key2) => acc?.[key2], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -15755,11 +15755,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path9, issues) {
+function prefixIssues(path10, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path9);
+    iss.path.unshift(path10);
     return iss;
   });
 }
@@ -16221,16 +16221,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path9 = []) => {
+  const processError = (error63, path10 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path9, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
       } else {
-        const fullpath = [...path9, ...issue2.path];
+        const fullpath = [...path10, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -16269,17 +16269,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path9 = []) => {
+  const processError = (error63, path10 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path9, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
       } else {
-        const fullpath = [...path9, ...issue2.path];
+        const fullpath = [...path10, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -16318,8 +16318,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path9 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path9) {
+  const path10 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path10) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -33457,13 +33457,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path9 = ref.slice(1).split("/").filter(Boolean);
-  if (path9.length === 0) {
+  const path10 = ref.slice(1).split("/").filter(Boolean);
+  if (path10.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path9[0] === defsKey) {
-    const key2 = path9[1] === void 0 ? void 0 : decodeJSONPointerSegment(path9[1]);
+  if (path10[0] === defsKey) {
+    const key2 = path10[1] === void 0 ? void 0 : decodeJSONPointerSegment(path10[1]);
     if (!key2 || !ctx.defs[key2]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -34098,7 +34098,7 @@ function visit(schema, fnOrHandlers) {
     return h ? h(node2, rewritten) : node2;
   };
   const cache = /* @__PURE__ */ new Map();
-  function run(s) {
+  function run2(s) {
     const cached2 = cache.get(s);
     if (cached2 === RESOLVING) {
       return new $ZodLazy({
@@ -34124,21 +34124,21 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newShape = {};
         for (const k of keys) {
-          const mapped = run(oldShape[k]);
+          const mapped = run2(oldShape[k]);
           if (mapped !== oldShape[k])
             changed = true;
           newShape[k] = mapped;
         }
         let newCatchall = def.catchall;
         if (def.catchall) {
-          newCatchall = run(def.catchall);
+          newCatchall = run2(def.catchall);
           if (newCatchall !== def.catchall)
             changed = true;
         }
         return changed ? clone(s, { ...def, shape: newShape, catchall: newCatchall }) : s;
       }
       case "array": {
-        const mapped = run(def.element);
+        const mapped = run2(def.element);
         return mapped === def.element ? s : clone(s, { ...def, element: mapped });
       }
       case "tuple": {
@@ -34146,14 +34146,14 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newItems = [];
         for (const item of oldItems) {
-          const mapped = run(item);
+          const mapped = run2(item);
           if (mapped !== item)
             changed = true;
           newItems.push(mapped);
         }
         let newRest = def.rest;
         if (def.rest) {
-          newRest = run(def.rest);
+          newRest = run2(def.rest);
           if (newRest !== def.rest)
             changed = true;
         }
@@ -34161,12 +34161,12 @@ function visit(schema, fnOrHandlers) {
       }
       case "record":
       case "map": {
-        const newKey = run(def.keyType);
-        const newVal = run(def.valueType);
+        const newKey = run2(def.keyType);
+        const newVal = run2(def.valueType);
         return newKey === def.keyType && newVal === def.valueType ? s : clone(s, { ...def, keyType: newKey, valueType: newVal });
       }
       case "set": {
-        const newVal = run(def.valueType);
+        const newVal = run2(def.valueType);
         return newVal === def.valueType ? s : clone(s, { ...def, valueType: newVal });
       }
       case "union": {
@@ -34174,7 +34174,7 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newOptions = [];
         for (const opt of oldOptions) {
-          const mapped = run(opt);
+          const mapped = run2(opt);
           if (mapped !== opt)
             changed = true;
           newOptions.push(mapped);
@@ -34182,8 +34182,8 @@ function visit(schema, fnOrHandlers) {
         return changed ? clone(s, { ...def, options: newOptions }) : s;
       }
       case "intersection": {
-        const newLeft = run(def.left);
-        const newRight = run(def.right);
+        const newLeft = run2(def.left);
+        const newRight = run2(def.right);
         return newLeft === def.left && newRight === def.right ? s : clone(s, { ...def, left: newLeft, right: newRight });
       }
       case "optional":
@@ -34195,23 +34195,23 @@ function visit(schema, fnOrHandlers) {
       case "nonoptional":
       case "promise":
       case "success": {
-        const newInner = run(def.innerType);
+        const newInner = run2(def.innerType);
         return newInner === def.innerType ? s : clone(s, { ...def, innerType: newInner });
       }
       case "pipe": {
-        const newIn = run(def.in);
-        const newOut = run(def.out);
+        const newIn = run2(def.in);
+        const newOut = run2(def.out);
         return newIn === def.in && newOut === def.out ? s : clone(s, { ...def, in: newIn, out: newOut });
       }
       case "function": {
-        const newInput = run(def.input);
-        const newOutput = run(def.output);
+        const newInput = run2(def.input);
+        const newOutput = run2(def.output);
         return newInput === def.input && newOutput === def.output ? s : clone(s, { ...def, input: newInput, output: newOutput });
       }
       case "lazy": {
         const original = def.getter;
         const { _cachedInner, ...rest } = def;
-        return clone(s, { ...rest, getter: () => run(original()) });
+        return clone(s, { ...rest, getter: () => run2(original()) });
       }
       // A leaf by choice: `parts` are regex fragments, not data positions.
       case "template_literal":
@@ -34242,7 +34242,7 @@ function visit(schema, fnOrHandlers) {
       }
     }
   }
-  return run(schema);
+  return run2(schema);
 }
 
 // node_modules/zod/v4/classic/deep-partial.js
@@ -36012,9 +36012,9 @@ var Kernel = class {
 // src/pi/driver.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync2 } from "node:fs";
+import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync3 } from "node:fs";
 import { homedir } from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 
 // src/config/agent-config.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -36070,6 +36070,8 @@ var WORKSPACES = ["shared", "worktree"];
 function isWorkspace(value) {
   return typeof value === "string" && WORKSPACES.includes(value);
 }
+var AWAIT_HEARTBEAT_DEFAULT = 600;
+var AWAIT_HEARTBEAT_MAX = 2147483;
 var RUN_INIT = "; run /subzero:init in Claude Code or /subzero init in pi";
 var LoadError = class extends Error {
   code = "load_error";
@@ -36158,13 +36160,17 @@ function modelEndpoint(model) {
   return slash === -1 ? model : model.slice(0, slash);
 }
 var TIER_KEYS = ["host", "model", "thinking"];
-var AGENT_KEYS = ["description", "skills", "tools", "extensions", "workspace", "timeout", "tier", "tiers"];
+var AGENT_KEYS = ["description", "skills", "tools", "extensions", "workspace", "timeout", "idle_timeout", "max_turns", "max_tokens", "tier", "tiers"];
 var ROUTING_KEYS = ["hook", "generic_agents"];
+var AWAIT_KEYS = ["heartbeat", "max_heartbeat"];
 var agentSchema = external_exports.object({
   description: external_exports.string().min(1, "needs a description").optional(),
   skills: external_exports.array(external_exports.string().min(1)).default([]),
   tools: external_exports.array(external_exports.string().min(1)).min(1, "needs at least one tool"),
   timeout: external_exports.number().positive().optional(),
+  idle_timeout: external_exports.number().positive().finite().optional(),
+  max_turns: external_exports.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  max_tokens: external_exports.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   tier: external_exports.string().min(1).optional()
 });
 var tierFieldSchemas = {
@@ -36233,8 +36239,8 @@ function readGlobalText(file2) {
 function buildCatalog(globalText, projectText, options) {
   return build(() => globalText, projectText, options);
 }
-var GLOBAL_LAYER_KEYS = ["models", "endpoints", "routing", "hosts"];
-var GLOBAL_KEYS_TEXT = "models.tiers, models.parallel, routing and hosts";
+var GLOBAL_LAYER_KEYS = ["models", "endpoints", "routing", "await", "hosts"];
+var GLOBAL_KEYS_TEXT = "models.tiers, models.parallel, routing, await and hosts";
 function inFile(file2, step) {
   try {
     return step();
@@ -36267,6 +36273,11 @@ function build(readGlobal, projectText, options) {
     }
   }
   const routing = { ...global?.routing, ...project?.routing };
+  const awaitSettings = { ...global?.awaitSettings, ...project?.awaitSettings };
+  const heartbeat = awaitSettings.heartbeat ?? AWAIT_HEARTBEAT_DEFAULT;
+  if (awaitSettings.maxHeartbeat !== void 0 && awaitSettings.maxHeartbeat < heartbeat) {
+    throw new LoadError(`await: max_heartbeat (${awaitSettings.maxHeartbeat}) must be at least heartbeat (${heartbeat}), in ${agentFile}`);
+  }
   const entries = /* @__PURE__ */ new Map();
   inFile(agentFile, () => {
     for (const [name, raw] of Object.entries(project?.agents ?? {})) {
@@ -36306,6 +36317,7 @@ function build(readGlobal, projectText, options) {
     entries,
     tiers,
     routing: { hook: routing.hook ?? true, ...routing.genericAgents !== void 0 ? { genericAgents: routing.genericAgents } : {} },
+    awaitSettings: { heartbeat, ...awaitSettings.maxHeartbeat !== void 0 ? { maxHeartbeat: awaitSettings.maxHeartbeat } : {} },
     requireAgent: project?.requireAgent === true,
     limits,
     legacyEndpoints,
@@ -36439,6 +36451,7 @@ function parseLayer(text2, file2, kind, options) {
     legacyEndpoints,
     emptyEndpoints,
     routing: validateRouting(doc.routing),
+    awaitSettings: validateAwait(doc.await),
     skillFolders,
     agents: agentsMap,
     childHostOptions: global ? validateChildHostOptions(doc, file2) : {}
@@ -36505,6 +36518,15 @@ function validateAgent(name, raw, skillFolders, tiers) {
   if (raw.timeout !== void 0 && (typeof raw.timeout !== "number" || !(raw.timeout > 0))) {
     throw new LoadError(`${label}: timeout must be a positive number of seconds`);
   }
+  if (raw.idle_timeout !== void 0 && (typeof raw.idle_timeout !== "number" || !Number.isFinite(raw.idle_timeout) || !(raw.idle_timeout > 0))) {
+    throw new LoadError(`${label}: idle_timeout must be a positive number of seconds`);
+  }
+  for (const key2 of ["max_turns", "max_tokens"]) {
+    const value = raw[key2];
+    if (value !== void 0 && (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)) {
+      throw new LoadError(`${label}: ${key2} must be a positive whole number`);
+    }
+  }
   const extensions = validateExtensionNames(label, raw.extensions);
   const workspace = validateWorkspace(label, raw.workspace);
   const parsed = agentSchema.safeParse(raw);
@@ -36549,6 +36571,9 @@ function validateAgent(name, raw, skillFolders, tiers) {
     extensions,
     ...workspace !== void 0 ? { workspace } : {},
     ...def.timeout !== void 0 ? { timeout: def.timeout } : {},
+    ...def.idle_timeout !== void 0 ? { idleTimeout: def.idle_timeout } : {},
+    ...def.max_turns !== void 0 ? { maxTurns: def.max_turns } : {},
+    ...def.max_tokens !== void 0 ? { maxTokens: def.max_tokens } : {},
     ...def.tier !== void 0 ? { tier: def.tier } : {},
     overrides
   };
@@ -36576,6 +36601,23 @@ function validateRouting(raw) {
     throw new LoadError("routing: generic_agents must be a list of agent type names");
   }
   return { ...raw.hook !== void 0 ? { hook: raw.hook } : {}, ...list !== void 0 ? { genericAgents: list } : {} };
+}
+function validateAwait(raw) {
+  if (raw === void 0 || raw === null) return {};
+  if (!isRecord(raw)) throw new LoadError("await: must be a map");
+  for (const key2 of Object.keys(raw)) {
+    if (!AWAIT_KEYS.includes(key2)) throw new LoadError(`await: unknown key "${key2}"`);
+  }
+  const out = {};
+  for (const [key2, field] of [["heartbeat", "heartbeat"], ["max_heartbeat", "maxHeartbeat"]]) {
+    const value = raw[key2];
+    if (value === void 0) continue;
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > AWAIT_HEARTBEAT_MAX) {
+      throw new LoadError(`await: ${key2} must be a positive number of seconds, at most ${AWAIT_HEARTBEAT_MAX}`);
+    }
+    out[field] = value;
+  }
+  return out;
 }
 function entryNameOf(agent) {
   return agent.entryName ?? agent.name;
@@ -36605,6 +36647,9 @@ function resolveAgent(catalog, name, options = {}) {
     extensions: entry.extensions,
     ...entry.workspace !== void 0 ? { workspace: entry.workspace } : {},
     ...entry.timeout !== void 0 ? { timeout: entry.timeout } : {},
+    ...entry.idleTimeout !== void 0 ? { idleTimeout: entry.idleTimeout } : {},
+    ...entry.maxTurns !== void 0 ? { maxTurns: entry.maxTurns } : {},
+    ...entry.maxTokens !== void 0 ? { maxTokens: entry.maxTokens } : {},
     parallel: catalog.limits.get(resolved.model) ?? null
   };
 }
@@ -36703,6 +36748,7 @@ import os2 from "node:os";
 import path2 from "node:path";
 var CHILD_ENV = { PI_OFFLINE: "1", PI_TELEMETRY: "0" };
 var IDENTITY_ENV = ["SUBZERO_AGENT_NAME", "SUBZERO_TASK_ID", "SUBZERO_PROJECT_ROOT"];
+var RUN_TASK_ENV = "SUBZERO_RUN_TASK";
 function identityVariables(identity) {
   return { SUBZERO_AGENT_NAME: identity.agentName, SUBZERO_TASK_ID: identity.taskId, SUBZERO_PROJECT_ROOT: identity.projectRoot };
 }
@@ -36712,6 +36758,8 @@ function identityOf(agent, taskId, projectRoot) {
 function piEnvironment(inherited, options = {}) {
   const env2 = { ...inherited };
   for (const name of IDENTITY_ENV) delete env2[name];
+  delete env2[RUN_TASK_ENV];
+  if (options.runTask !== void 0) env2[RUN_TASK_ENV] = options.runTask;
   if (options.childEnv !== false) Object.assign(env2, CHILD_ENV);
   if (options.identity !== void 0) Object.assign(env2, identityVariables(options.identity));
   return env2;
@@ -36720,7 +36768,7 @@ function attachAssignments(identity) {
   return { ...CHILD_ENV, ...identityVariables(identity) };
 }
 function childEnvNames() {
-  return [...Object.keys(CHILD_ENV), ...IDENTITY_ENV];
+  return [...Object.keys(CHILD_ENV), ...IDENTITY_ENV, RUN_TASK_ENV];
 }
 var WHERE = "hosts.pi.extensions in the global file";
 var NAMED_WHERE = "hosts.pi.named_extensions in the global file";
@@ -36847,11 +36895,318 @@ function attachCommand(spec) {
   return out;
 }
 
+// src/pi/activity.ts
+var RunActivity = class {
+  constructor(now = Date.now) {
+    this.now = now;
+    this.lastEventMs = now();
+  }
+  now;
+  lastEventMs;
+  open = /* @__PURE__ */ new Map();
+  finishedTool;
+  rounds = 0;
+  tokenMeasure = { unavailable: "pi has not reported tokens yet" };
+  contextMeasure = { unavailable: "pi has not reported context use yet" };
+  /**
+   * Note one pi event. A response to a command of the driver is not activity of the child, so it never moves the
+   * clock. An event of any other type does, including one the driver does not recognize. Returns the count of
+   * model rounds after this event.
+   */
+  onEvent(event) {
+    if (event.type === "response") return this.rounds;
+    this.lastEventMs = this.now();
+    const id = typeof event.toolCallId === "string" ? event.toolCallId : void 0;
+    switch (event.type) {
+      case "turn_start":
+        this.rounds += 1;
+        break;
+      case "tool_execution_start":
+        if (id !== void 0) this.open.set(id, { tool: String(event.toolName), startedMs: this.lastEventMs });
+        break;
+      case "tool_execution_end": {
+        const call = id === void 0 ? void 0 : this.open.get(id);
+        if (id !== void 0 && call !== void 0) {
+          this.open.delete(id);
+          this.finishedTool = call.tool;
+        }
+        break;
+      }
+    }
+    return this.rounds;
+  }
+  get piTurns() {
+    return this.rounds;
+  }
+  get lastEventAt() {
+    return this.lastEventMs;
+  }
+  get tokens() {
+    return this.tokenMeasure;
+  }
+  get contextPercent() {
+    return this.contextMeasure;
+  }
+  setTokens(tokens) {
+    this.tokenMeasure = tokens;
+  }
+  setContextPercent(percent) {
+    this.contextMeasure = percent;
+  }
+  /** The earliest-started tool that is still open. */
+  activeTool() {
+    let earliest;
+    for (const call of this.open.values()) if (earliest === void 0 || call.startedMs < earliest.startedMs) earliest = call;
+    return earliest;
+  }
+  /** The tool a message names, with a note when it is still open. */
+  describeLastTool() {
+    const open2 = this.activeTool();
+    if (open2 !== void 0) return `${open2.tool} (still running)`;
+    return this.finishedTool ?? "none";
+  }
+  status() {
+    const active = this.activeTool();
+    return {
+      piTurns: this.rounds,
+      ...active !== void 0 ? { activeTool: { tool: active.tool, startedAt: new Date(active.startedMs).toISOString() } } : {},
+      lastEventAt: new Date(this.lastEventMs).toISOString(),
+      tokens: this.tokenMeasure,
+      contextPercent: this.contextMeasure,
+      updatedAt: new Date(this.now()).toISOString()
+    };
+  }
+};
+
+// src/pi/leftovers.ts
+import { execFile } from "node:child_process";
+import { readFileSync as readFileSync2, readlinkSync } from "node:fs";
+import path3 from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+var run = promisify(execFile);
+var REPORT_ENTRIES = 5;
+var COMMAND_LIMIT = 100;
+var LEFTOVER_GRACE_MS = 3e3;
+var KILL_WAIT_MS = 1e3;
+var POLL_MS = 50;
+function supportedPlatform() {
+  return process.platform === "darwin" || process.platform === "linux";
+}
+async function findLeftovers(inspector, query) {
+  const processes = await inspector.list();
+  const parentOf = new Map(processes.map((p) => [p.pid, p.ppid]));
+  const ancestors = /* @__PURE__ */ new Set();
+  for (let pid = process.pid; pid > 1 && !ancestors.has(pid); pid = parentOf.get(pid) ?? 0) ancestors.add(pid);
+  const never2 = /* @__PURE__ */ new Set([...query.excludePids, ...ancestors]);
+  const tag = `${RUN_TASK_ENV}=${query.taskId}`;
+  const candidates = processes.filter((p) => p.pid > 1 && !never2.has(p.pid) && !p.state.startsWith("Z"));
+  const found = [];
+  const unreadable = [];
+  for (const p of candidates) {
+    if (p.environment === null) unreadable.push(p);
+    else if (p.environment.includes(tag)) found.push({ info: p, byWorkingDirectory: false });
+  }
+  const fallback = unreadable.filter((p) => p.ppid === 1);
+  if (query.worktree !== void 0 && fallback.length > 0) {
+    const cwds = await inspector.workingDirectories(fallback.map((p) => p.pid)).catch(() => /* @__PURE__ */ new Map());
+    for (const p of fallback) {
+      const cwd = cwds.get(p.pid);
+      if (cwd !== void 0 && inside(cwd, query.worktree)) found.push({ info: p, byWorkingDirectory: true });
+    }
+  }
+  return found.sort((a, b) => a.info.pid - b.info.pid);
+}
+function inside(directory, root) {
+  const real = realPathOf(directory);
+  return real === root || real.startsWith(root.endsWith(path3.sep) ? root : root + path3.sep);
+}
+async function stillRuns(inspector, target) {
+  const now = await inspector.probe(target.pid).catch(() => null);
+  return now !== null && !now.state.startsWith("Z") && now.startTime === target.startTime;
+}
+var RESCAN_ROUNDS = 3;
+var identityOf2 = (info) => `${info.pid}:${info.startTime}`;
+async function killLeftovers(inspector, found, graceMs, rescan) {
+  const signalled = [];
+  const refused = [];
+  const same = await Promise.all(found.map((target) => stillRuns(inspector, target.info)));
+  for (const target of found.filter((_, i) => same[i])) {
+    try {
+      inspector.signal(target.info.pid, "SIGTERM");
+      signalled.push(target);
+    } catch {
+      if (await stillRuns(inspector, target.info)) refused.push(target);
+    }
+  }
+  let alive2 = await waitUntilGone(inspector, signalled, graceMs);
+  for (const target of alive2) {
+    if (!await stillRuns(inspector, target.info)) continue;
+    try {
+      inspector.signal(target.info.pid, "SIGKILL");
+    } catch {
+    }
+  }
+  alive2 = await waitUntilGone(inspector, alive2, KILL_WAIT_MS);
+  const known = new Set(found.map((target) => identityOf2(target.info)));
+  for (let round = 0; rescan !== void 0 && round < RESCAN_ROUNDS; round += 1) {
+    const fresh = (await rescan().catch(() => [])).filter((target) => !known.has(identityOf2(target.info)));
+    if (fresh.length === 0) break;
+    const hit = [];
+    for (const target of fresh) {
+      known.add(identityOf2(target.info));
+      if (!await stillRuns(inspector, target.info)) continue;
+      try {
+        inspector.signal(target.info.pid, "SIGKILL");
+        signalled.push(target);
+        hit.push(target);
+      } catch {
+        if (await stillRuns(inspector, target.info)) refused.push(target);
+      }
+    }
+    alive2 = [...alive2, ...await waitUntilGone(inspector, hit, KILL_WAIT_MS)];
+  }
+  const survivors = new Set(alive2);
+  return { killed: signalled.filter((t) => !survivors.has(t)), running: [...alive2, ...refused] };
+}
+async function waitUntilGone(inspector, targets, ms) {
+  let alive2 = [...targets];
+  const end = Date.now() + ms;
+  while (alive2.length > 0) {
+    const running = await Promise.all(alive2.map((target) => stillRuns(inspector, target.info)));
+    alive2 = alive2.filter((_, i) => running[i]);
+    if (alive2.length === 0 || Date.now() >= end) break;
+    await sleep(Math.min(POLL_MS, Math.max(1, end - Date.now())));
+  }
+  return alive2;
+}
+function cleanCommand(command) {
+  const oneLine = command.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  return oneLine.length > COMMAND_LIMIT ? `${oneLine.slice(0, COMMAND_LIMIT - 1)}\u2026` : oneLine;
+}
+function entryOf(target) {
+  return {
+    pid: target.info.pid,
+    command: cleanCommand(target.info.command),
+    memoryKb: target.info.rssKb,
+    ...target.byWorkingDirectory ? { byWorkingDirectory: true } : {}
+  };
+}
+function buildReport(killed, running) {
+  if (killed.length === 0 && running.length === 0) return void 0;
+  const killedMore = killed.length - REPORT_ENTRIES;
+  const runningMore = running.length - REPORT_ENTRIES;
+  return {
+    killed: killed.slice(0, REPORT_ENTRIES).map(entryOf),
+    ...killedMore > 0 ? { killedMore } : {},
+    running: running.slice(0, REPORT_ENTRIES).map(entryOf),
+    ...runningMore > 0 ? { runningMore } : {}
+  };
+}
+var PLAIN_ROW = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+\d{1,2}:\d\d:\d\d\s+\d{4})\s+(.*)$/;
+function parsePlainRows(text2) {
+  const rows = [];
+  for (const line of text2.split("\n")) {
+    const m = PLAIN_ROW.exec(line);
+    if (m === null) continue;
+    rows.push({ pid: Number(m[1]), ppid: Number(m[2]), state: m[3], rssKb: Number(m[4]), startTime: m[5].replace(/\s+/g, " "), command: m[6].trimEnd() });
+  }
+  return rows;
+}
+function pairWithEnvironment(plain, extended2) {
+  return plain.map((row) => {
+    const full = extended2.get(row.pid);
+    const environment = full !== void 0 && full.length > row.command.length && full.startsWith(`${row.command} `) ? full.slice(row.command.length + 1).split(" ").filter(Boolean) : null;
+    return { ...row, environment };
+  });
+}
+function parseExtendedRows(text2) {
+  const rows = /* @__PURE__ */ new Map();
+  for (const line of text2.split("\n")) {
+    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (m !== null) rows.set(Number(m[1]), m[2].trimEnd());
+  }
+  return rows;
+}
+function parseLsof(text2) {
+  const dirs = /* @__PURE__ */ new Map();
+  let pid;
+  for (const line of text2.split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1));
+    else if (line.startsWith("n") && pid !== void 0) dirs.set(pid, line.slice(1));
+  }
+  return dirs;
+}
+var COMMAND_TIMEOUT_MS = 1e4;
+async function outputOf(program, args, timeoutMs) {
+  try {
+    const env2 = { ...process.env, LC_ALL: "C", LANG: "C" };
+    return (await run(program, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: env2, timeout: timeoutMs, killSignal: "SIGKILL" })).stdout;
+  } catch (err) {
+    const failed2 = err;
+    if (failed2.code === 1 && typeof failed2.stdout === "string") return failed2.stdout;
+    throw err;
+  }
+}
+var PLAIN_COLUMNS = "pid=,ppid=,stat=,rss=,lstart=,command=";
+function uid() {
+  return String(process.getuid?.() ?? "");
+}
+var SystemProcesses = class {
+  constructor(commandTimeoutMs = COMMAND_TIMEOUT_MS) {
+    this.commandTimeoutMs = commandTimeoutMs;
+  }
+  commandTimeoutMs;
+  async list() {
+    if (!supportedPlatform()) throw new Error(`leftover processes are not looked for on ${process.platform}`);
+    const plainText = outputOf("ps", ["-ww", "-u", uid(), "-o", PLAIN_COLUMNS], this.commandTimeoutMs);
+    const plain = parsePlainRows(await plainText);
+    if (plain.length === 0) throw new Error("ps printed no process row that could be read");
+    if (process.platform === "linux") {
+      return plain.map((row) => ({ ...row, environment: readProcEnvironment(row.pid) }));
+    }
+    const extendedText = outputOf("ps", ["-E", "-ww", "-u", uid(), "-o", "pid=,command="], this.commandTimeoutMs);
+    return pairWithEnvironment(plain, parseExtendedRows(await extendedText));
+  }
+  async workingDirectories(pids) {
+    if (process.platform === "linux") {
+      const dirs = /* @__PURE__ */ new Map();
+      for (const pid of pids) {
+        try {
+          dirs.set(pid, readlinkSync(`/proc/${pid}/cwd`));
+        } catch {
+        }
+      }
+      return dirs;
+    }
+    return pids.length === 0 ? /* @__PURE__ */ new Map() : parseLsof(await outputOf("lsof", ["-a", "-d", "cwd", "-Fpn", "-p", pids.join(",")], this.commandTimeoutMs));
+  }
+  async probe(pid) {
+    try {
+      const rows = parsePlainRows(await outputOf("ps", ["-ww", "-p", String(pid), "-o", PLAIN_COLUMNS], this.commandTimeoutMs));
+      const row = rows.find((r) => r.pid === pid);
+      return row === void 0 ? null : { state: row.state, startTime: row.startTime };
+    } catch {
+      return null;
+    }
+  }
+  signal(pid, signal) {
+    process.kill(pid, signal);
+  }
+};
+function readProcEnvironment(pid) {
+  try {
+    return readFileSync2(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
 // src/pi/overlay.ts
 import { cpSync, existsSync, statSync as statSync3 } from "node:fs";
-import path3 from "node:path";
+import path4 from "node:path";
 function overlayFolder(driverFilesFolder) {
-  return path3.join(driverFilesFolder, "skills");
+  return path4.join(driverFilesFolder, "skills");
 }
 function missingSkills(skills) {
   return skills.filter((skill) => {
@@ -36865,7 +37220,7 @@ function missingSkills(skills) {
 function prepareOverlay(driverFilesFolder, skills) {
   const root = overlayFolder(driverFilesFolder);
   return skills.map((skill) => {
-    const target = path3.join(root, skill.name);
+    const target = path4.join(root, skill.name);
     if (!existsSync(target)) cpSync(skill.folder, target, { recursive: true, dereference: true });
     return target;
   });
@@ -36985,6 +37340,11 @@ var PiRpcClient = class {
 // src/pi/driver.ts
 var PI_HOST = "pi";
 var MESSAGE_LIMIT = 300;
+var LIVE_INTERVAL_MS = 5e3;
+var STATS_THROTTLE_MS = 1e3;
+var STATS_READ_MS = 1e4;
+var STATS_FAILURES_ALLOWED = 3;
+var ZERO_USAGE_MESSAGES = 3;
 var STDERR_TAIL_LIMIT = 4e3;
 var MAX_TIMER_MS = 2147483647;
 var LIST_TIMEOUT_MS = 3e4;
@@ -37212,18 +37572,18 @@ var PiDriver = class {
     if (!sessionFileExists(request.sessionsFolder, request.taskId)) throw new SessionMissingError(request.taskId);
     return this.begin(new PiChildRun(this, this.options, request, onEvent, message));
   }
-  begin(run) {
-    this.live.add(run);
-    const outcome = run.execute().finally(() => this.live.delete(run));
+  begin(run2) {
+    this.live.add(run2);
+    const outcome = run2.execute().finally(() => this.live.delete(run2));
     return {
       outcome,
-      cancel: () => run.requestStop({ status: "cancelled" }),
-      steer: (message) => run.steer(message)
+      cancel: () => run2.requestStop({ status: "cancelled" }),
+      steer: (message) => run2.steer(message)
     };
   }
   /** Last resort when this process must exit now: SIGKILL every live child run. */
   killAll() {
-    for (const run of this.live) run.forceKill();
+    for (const run2 of this.live) run2.forceKill();
     for (const probe of this.probes) probe.kill();
   }
 };
@@ -37409,6 +37769,7 @@ var PiChildRun = class {
   unknownModel = false;
   sessionFile;
   timer = null;
+  idleTimer = null;
   log;
   /** The usage baseline of a resumed run: pi's session stats before the prompt. Null when pi gave none. */
   baseline;
@@ -37421,6 +37782,17 @@ var PiChildRun = class {
   deliveredSteers = [];
   steeringQueue = [];
   unreadSteers = [];
+  /** What the child is doing, noted from every pi event. */
+  activity = new RunActivity();
+  liveTimer = null;
+  lastLiveAt = Number.NEGATIVE_INFINITY;
+  statsTimer = null;
+  statsInFlight = false;
+  statsAgain = false;
+  lastStatsAt = Number.NEGATIVE_INFINITY;
+  statsFailures = 0;
+  assistantMessages = 0;
+  tokensUnavailable = false;
   /** The first termination wins; a stop after agent_settled changes nothing. */
   requestStop(stop) {
     if (this.stop !== null || this.settledSeen || this.finished) return;
@@ -37481,6 +37853,31 @@ var PiChildRun = class {
     };
     this.timer = setTimeout(checkDeadline, Math.min(agent.timeout * 1e3, MAX_TIMER_MS));
   }
+  /**
+   * The idle limit: one timer from spawn, never restarted by an event. When it fires it compares the age of the
+   * last event with the limit and either trips or sleeps for the remainder, so an event costs the timer nothing.
+   * It starts at spawn, so time spent Pending never counts, and a steer does not touch it.
+   */
+  armIdle() {
+    const limit = this.request.agent.idleTimeout;
+    if (limit === void 0) return;
+    const check2 = () => {
+      this.idleTimer = null;
+      if (this.stop !== null || this.finished || this.settledSeen) return;
+      const age = Date.now() - this.activity.lastEventAt;
+      const remaining = limit * 1e3 - age;
+      if (remaining > 0) {
+        this.idleTimer = setTimeout(check2, Math.min(remaining, MAX_TIMER_MS));
+        return;
+      }
+      this.requestStop(this.trip("idle_timeout", `idle_timeout ${limit}s: no pi event for ${Math.round(age / 1e3)}s`));
+    };
+    this.idleTimer = setTimeout(check2, Math.min(limit * 1e3, MAX_TIMER_MS));
+  }
+  /** A stop for a passed limit: the limit, what was seen, and the tool that was last active. */
+  trip(failureKind, what) {
+    return { status: "failed", failureKind, message: bounded(`${what}; last active tool: ${this.activity.describeLastTool()}`) };
+  }
   async execute() {
     try {
       return await this.main();
@@ -37488,6 +37885,9 @@ var PiChildRun = class {
       this.finished = true;
       this.triggerEnded();
       if (this.timer !== null) clearTimeout(this.timer);
+      if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+      if (this.liveTimer !== null) clearTimeout(this.liveTimer);
+      if (this.statsTimer !== null) clearTimeout(this.statsTimer);
       this.signalGroup("SIGKILL");
     }
   }
@@ -37505,11 +37905,11 @@ var PiChildRun = class {
     if (problem !== void 0) return failed("error", problem);
     if (this.stop !== null) return this.stoppedBeforeSpawn();
     const overlay = prepareOverlay(driverFilesFolder, agent.skills);
-    const agentDir = this.options.piAgentDir ?? env2.PI_CODING_AGENT_DIR ?? path4.join(homedir(), ".pi", "agent");
-    if (existsSync2(path4.join(agentDir, "SYSTEM.md"))) {
+    const agentDir = this.options.piAgentDir ?? env2.PI_CODING_AGENT_DIR ?? path5.join(homedir(), ".pi", "agent");
+    if (existsSync2(path5.join(agentDir, "SYSTEM.md"))) {
       this.emit({
         kind: "warning",
-        message: `${path4.join(agentDir, "SYSTEM.md")} exists and reaches the child: -nc does not cover it`
+        message: `${path5.join(agentDir, "SYSTEM.md")} exists and reaches the child: -nc does not cover it`
       });
     }
     const command = [
@@ -37528,6 +37928,7 @@ var PiChildRun = class {
     if (this.stop !== null) return this.stoppedBeforeSpawn();
     this.spawnChild(command);
     this.armTimer();
+    this.armIdle();
     const state = await this.race(this.client.send({ type: "get_state" }));
     if (state.kind !== "value") return this.interrupted(state.kind);
     this.ready = true;
@@ -37545,6 +37946,7 @@ var PiChildRun = class {
       const stats2 = await this.race(this.client.send({ type: "get_session_stats" }));
       if (stats2.kind !== "value") return this.interrupted(stats2.kind);
       this.baseline = stats2.value.success ? stats2.value.data ?? null : null;
+      if (this.baseline === null) this.markTokensUnavailable("pi did not report the usage before this turn");
     }
     const prompt = await this.race(
       this.client.send({ type: "prompt", message: this.resumeMessage ?? brief }, (response) => {
@@ -37552,6 +37954,7 @@ var PiChildRun = class {
         this.promptSent = true;
         this.emit({ kind: "prompt_sent" });
         this.triggerPromptSent();
+        this.noteLive();
       })
     );
     if (prompt.kind !== "value") return this.interrupted(prompt.kind);
@@ -37567,14 +37970,15 @@ var PiChildRun = class {
     this.client.close();
     await this.waitExitOrKill();
     await this.emitRunExited();
-    return this.settledOutcome(text2?.text ?? null, stats);
+    const leftovers = await this.sweep(false);
+    return { ...this.settledOutcome(text2?.text ?? null, stats), ...leftovers !== void 0 ? { leftovers } : {} };
   }
   spawnChild(command) {
     const [program, ...args] = command;
     const { agent, taskId, projectRoot, workingDirectory } = this.request;
     const child = spawn(program, args, {
       cwd: workingDirectory ?? projectRoot,
-      env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot) }),
+      env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot), runTask: taskId }),
       stdio: ["pipe", "pipe", "pipe"],
       detached: true
     });
@@ -37623,8 +38027,125 @@ var PiChildRun = class {
       return null;
     }
   }
+  // ---- live status ---------------------------------------------------------
+  /** True while a live report or a stats read still means something: after the prompt, before any end. */
+  liveRunning() {
+    return this.promptSent && !this.settledSeen && this.stop === null && !this.finished;
+  }
+  /**
+   * Something changed: report a live status now when the interval has passed since the last one, else once the
+   * interval is over (one trailing report carries the end of a burst). The first change after the prompt reports at
+   * once. Cheap when a report is already scheduled or not due.
+   */
+  noteLive() {
+    if (this.liveTimer !== null || !this.liveRunning()) return;
+    const wait = this.lastLiveAt + (this.options.liveIntervalMs ?? LIVE_INTERVAL_MS) - performance.now();
+    if (wait <= 0) {
+      this.emitLive();
+      return;
+    }
+    this.liveTimer = setTimeout(() => {
+      this.liveTimer = null;
+      this.emitLive();
+    }, wait);
+  }
+  emitLive() {
+    if (!this.liveRunning()) return;
+    this.lastLiveAt = performance.now();
+    this.emit({ kind: "live_status", status: this.activity.status() });
+  }
+  // ---- live usage ----------------------------------------------------------
+  /** The tokens of this turn cannot be measured: say so once, and let no limit trip on them. */
+  markTokensUnavailable(reason) {
+    if (this.tokensUnavailable) return;
+    this.tokensUnavailable = true;
+    this.activity.setTokens({ unavailable: reason });
+    if (this.request.agent.maxTokens !== void 0) {
+      this.emit({ kind: "warning", message: `max_tokens cannot be measured for this turn: ${reason}` });
+    }
+  }
+  /**
+   * Ask pi for its session stats after a finished message or a compaction: at most one read in flight and at most
+   * one a second, the reads of a burst folding into one trailing read. pi answers while a turn runs because it
+   * reads each stdin line without waiting for the one before.
+   */
+  requestStats() {
+    if (!this.liveRunning()) return;
+    if (this.statsInFlight) {
+      this.statsAgain = true;
+      return;
+    }
+    if (this.statsTimer !== null) return;
+    const wait = this.lastStatsAt + (this.options.statsThrottleMs ?? STATS_THROTTLE_MS) - performance.now();
+    if (wait <= 0) {
+      void this.readStats();
+      return;
+    }
+    this.statsTimer = setTimeout(() => {
+      this.statsTimer = null;
+      void this.readStats();
+    }, wait);
+  }
+  async readStats() {
+    if (!this.liveRunning() || this.exited) return;
+    this.statsInFlight = true;
+    this.lastStatsAt = performance.now();
+    let stats = null;
+    try {
+      const response = await withTimeout(this.client.send({ type: "get_session_stats" }), STATS_READ_MS);
+      stats = response?.success ? response.data ?? null : null;
+    } catch {
+      stats = null;
+    }
+    this.statsInFlight = false;
+    if (this.liveRunning()) {
+      this.takeStats(stats);
+      this.noteLive();
+      this.checkTokens();
+    }
+    if (this.statsAgain) {
+      this.statsAgain = false;
+      this.requestStats();
+    }
+  }
+  /** Stop the run when the tokens of this turn passed the limit. Never on a figure that is not available. */
+  checkTokens() {
+    const limit = this.request.agent.maxTokens;
+    const used = this.activity.tokens;
+    if (limit === void 0 || this.tokensUnavailable || typeof used !== "number" || used <= limit) return;
+    this.requestStop(this.trip("max_tokens", `max_tokens ${limit}: ${used} tokens used this turn`));
+  }
+  /** Fold one stats answer into the activity: the turn's tokens are pi's total less the baseline. */
+  takeStats(stats) {
+    const total = stats?.tokens?.total;
+    if (typeof total !== "number" || !Number.isFinite(total)) {
+      this.statsFailures += 1;
+      if (this.statsFailures >= STATS_FAILURES_ALLOWED) this.markTokensUnavailable("pi did not answer the stats reads of this turn");
+      return;
+    }
+    this.statsFailures = 0;
+    const percent = stats?.contextUsage?.percent;
+    this.activity.setContextPercent(typeof percent === "number" && Number.isFinite(percent) ? percent : { unavailable: "pi did not report context use" });
+    if (this.tokensUnavailable) return;
+    const before = this.baseline === void 0 ? 0 : this.baseline?.tokens?.total;
+    if (typeof before !== "number" || !Number.isFinite(before)) {
+      this.markTokensUnavailable("pi did not report the usage before this turn");
+      return;
+    }
+    if (total === 0 && this.assistantMessages >= ZERO_USAGE_MESSAGES) {
+      this.markTokensUnavailable("the provider reports no usage");
+      return;
+    }
+    this.activity.setTokens(total - before);
+  }
   // ---- pi events → domain events -----------------------------------------
   onPiEvent(event) {
+    const rounds = this.activity.onEvent(event);
+    this.noteLive();
+    const maxTurns = this.request.agent.maxTurns;
+    if (event.type === "turn_start" && maxTurns !== void 0 && rounds > maxTurns) {
+      this.requestStop(this.trip("max_turns", `max_turns ${maxTurns}: pi turn ${rounds} started`));
+    }
     switch (event.type) {
       case "tool_execution_start": {
         const target = targetPath(event.args);
@@ -37651,7 +38172,9 @@ var PiChildRun = class {
       }
       case "message_end": {
         const message = event.message;
+        this.requestStats();
         if (message?.role === "assistant") {
+          this.assistantMessages += 1;
           this.lastAssistant = message;
           const text2 = this.textBuffer || assistantText(message);
           if (text2) this.emit({ kind: "agent_message", text: text2 });
@@ -37661,6 +38184,9 @@ var PiChildRun = class {
       }
       case "turn_end":
         this.emit({ kind: "turn_settled" });
+        return;
+      case "compaction_end":
+        this.requestStats();
         return;
       case "auto_retry_start":
         this.emit({ kind: "retrying", ...typeof event.attempt === "number" ? { attempt: event.attempt } : {} });
@@ -37768,8 +38294,10 @@ var PiChildRun = class {
       client.close();
       await this.waitExitOrKill();
     }
+    const leftovers = await this.sweep(true);
     await this.emitRunExited();
     return {
+      ...leftovers !== void 0 ? { leftovers } : {},
       lastAssistantText: text2,
       usage: stats ? usageFromStats(stats, this.baseline) : unavailableUsage("pi did not report usage before it was stopped"),
       ...this.sessionFile !== void 0 ? { sessionFile: this.sessionFile } : {},
@@ -37787,7 +38315,12 @@ var PiChildRun = class {
     const exit = await this.exit;
     const tail = this.stderrTail.trim();
     if (tail !== "") this.emit({ kind: "stderr_tail", text: tail });
+    const leftovers = await this.sweep(true);
     await this.emitRunExited();
+    const outcome = this.crashedOutcome(exit);
+    return leftovers !== void 0 ? { ...outcome, leftovers } : outcome;
+  }
+  crashedOutcome(exit) {
     const usage = unavailableUsage("pi exited before it reported usage");
     const session = this.sessionFile !== void 0 ? { sessionFile: this.sessionFile } : {};
     if (this.spawnError !== null) {
@@ -37804,6 +38337,27 @@ var PiChildRun = class {
     }
     const how = exit.signal !== null ? `signal ${exit.signal}` : `code ${exit.code}`;
     return { ...session, lastAssistantText: null, usage, status: "failed", failureKind: "crashed", message: bounded(`pi exited mid-turn with ${how}`) };
+  }
+  /**
+   * Look for the processes the run left behind, by the run tag of its task, once pi has exited. With `kill` they
+   * get SIGTERM and then SIGKILL; without it they are only listed. A failed look is a warning and leaves the
+   * report unset, and never fails or holds up the run beyond its own waits.
+   */
+  async sweep(kill) {
+    if (this.spawnError !== null || this.child?.pid === void 0) return void 0;
+    const { taskId, workingDirectory, projectRoot } = this.request;
+    try {
+      const inspector = this.options.processes ?? new SystemProcesses();
+      const worktree = workingDirectory !== void 0 && path5.resolve(workingDirectory) !== path5.resolve(projectRoot) ? realPathOf(workingDirectory) : void 0;
+      const query = { taskId, excludePids: [process.pid, this.child.pid], ...worktree !== void 0 ? { worktree } : {} };
+      const found = await findLeftovers(inspector, query);
+      if (!kill) return buildReport([], found);
+      const { killed, running } = await killLeftovers(inspector, found, this.options.leftoverGraceMs ?? LEFTOVER_GRACE_MS, () => findLeftovers(inspector, query));
+      return buildReport(killed, running);
+    } catch (err) {
+      this.emit({ kind: "warning", message: bounded(`could not look for leftover processes: ${err.message}`) });
+      return void 0;
+    }
   }
   /** Every path that ends a spawned child reports its exit, once. */
   async emitRunExited() {
@@ -37883,13 +38437,13 @@ function failed(failureKind, message) {
 }
 function expectedSkillName(folder) {
   try {
-    const text2 = readFileSync2(path4.join(folder, "SKILL.md"), "utf8");
+    const text2 = readFileSync3(path5.join(folder, "SKILL.md"), "utf8");
     const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text2);
     const name = match ? (0, import_yaml2.parse)(match[1])?.name : void 0;
     if (typeof name === "string" && name !== "") return name;
   } catch {
   }
-  return path4.basename(folder);
+  return path5.basename(folder);
 }
 function verifySkills(expected, response) {
   if (!response.success) return bounded(`get_commands failed: ${response.error ?? "no reason given"}`);
@@ -38065,6 +38619,8 @@ var Turn = class {
   undelivered = [];
   /** A cancel was asked for: a run that still settles cleanly opens no next turn. */
   cancelRequested = false;
+  /** The first failed write of a live status was warned about, and the rest are not. */
+  liveWarned = false;
   /** Held messages handed to turn steering whose answer has not come back yet. */
   unanswered = /* @__PURE__ */ new Set();
   /** Steering messages are sent one at a time, so a late message never overtakes a held one. */
@@ -38255,6 +38811,16 @@ var Turn = class {
   }
   handleEvent(event) {
     if (this.finalResult !== void 0) return;
+    if (event.kind === "live_status") {
+      try {
+        this.task.core.store.writeLive(this.task.taskId, this.number, event.status);
+      } catch (err) {
+        if (!this.liveWarned) this.task.core.warn(`could not record the live status of ${this.task.taskId}: ${err.message}`);
+        this.liveWarned = true;
+      }
+      for (const listener of this.eventListeners) listener(event);
+      return;
+    }
     try {
       this.task.core.store.appendEvent(this.task.taskId, event, this.number);
       if (event.kind === "run_started") this.task.core.store.writeLaunchSpec(this.task.taskId, event.launchSpec);
@@ -38346,6 +38912,7 @@ var Turn = class {
     }
     if ((outcome.status === "failed" || outcome.status === "cancelled") && outcome.message !== void 0) result.message = outcome.message;
     if (this.startedMs !== null) result.durationMs = Date.now() - this.startedMs;
+    if (outcome.leftovers !== void 0) result.leftovers = outcome.leftovers;
     return result;
   }
   failedResult(message) {
@@ -38652,11 +39219,11 @@ var TaskCore = class {
 };
 
 // src/workspace/worktree.ts
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync3, realpathSync as realpathSync3 } from "node:fs";
-import path5 from "node:path";
+import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync4, realpathSync as realpathSync3 } from "node:fs";
+import path6 from "node:path";
 
 // src/workspace/git.ts
-import { execFile } from "node:child_process";
+import { execFile as execFile2 } from "node:child_process";
 import { devNull } from "node:os";
 var REPOINTING = [
   "GIT_DIR",
@@ -38685,7 +39252,7 @@ function isLockError(stderr) {
 }
 function once(cwd, args, env2) {
   return new Promise((resolve, reject) => {
-    execFile(
+    execFile2(
       "git",
       ["-c", `core.hooksPath=${devNull}`, ...args],
       { cwd, env: gitEnvironment(env2), maxBuffer: 64 * 1024 * 1024, encoding: "utf8" },
@@ -38698,13 +39265,13 @@ function once(cwd, args, env2) {
     );
   });
 }
-var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+var sleep2 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function runGit(cwd, args, options = {}) {
   const retries = options.retries ?? 3;
   const delay = options.retryDelayMs ?? 200;
   let result = await once(cwd, args, options.env ?? {});
   for (let attempt = 0; attempt < retries && result.code !== 0 && isLockError(result.stderr); attempt++) {
-    await sleep(delay);
+    await sleep2(delay);
     result = await once(cwd, args, options.env ?? {});
   }
   return result;
@@ -38735,7 +39302,7 @@ var Worktrees = class {
   /** Where the worktree of a task is: worktrees/<task id> of the store folder. */
   pathOf(taskId) {
     mkdirSync2(this.options.storeFolder, { recursive: true });
-    return path5.join(realpathSync3(this.options.storeFolder), "worktrees", taskId);
+    return path6.join(realpathSync3(this.options.storeFolder), "worktrees", taskId);
   }
   branchOf(taskId) {
     return `subzero/${taskId}`;
@@ -38771,7 +39338,7 @@ var Worktrees = class {
         if (registered.locked) await this.git(root.top, ["worktree", "unlock", wt]);
         await this.git(root.top, ["worktree", "prune"]);
       }
-      mkdirSync2(path5.dirname(wt), { recursive: true });
+      mkdirSync2(path6.dirname(wt), { recursive: true });
       const hadBranch = await this.hasBranch(branch);
       const existedBefore = existsSync3(wt);
       createdWorktree = !existedBefore;
@@ -39031,7 +39598,7 @@ var Worktrees = class {
     return { top: top.stdout.trim(), prefix, head: head.stdout.trim(), dirty: status.stdout.trim() !== "" };
   }
   prepared(root, wt, branch, startCommit) {
-    return { workingDirectory: path5.resolve(wt, root.prefix), path: wt, branch, startCommit, dirtyRoot: root.dirty };
+    return { workingDirectory: path6.resolve(wt, root.prefix), path: wt, branch, startCommit, dirtyRoot: root.dirty };
   }
   async lock(taskId, wt) {
     await this.git(wt, ["worktree", "lock", "--reason", `subzero task ${taskId}`, wt]);
@@ -39050,15 +39617,15 @@ var Worktrees = class {
   async matchesRepository(top, wt) {
     const checkout = await this.git(wt, ["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
     const [checkoutTop, gitDir] = checkout.stdout.trimEnd().split("\n");
-    const intended = path5.join(normalize(path5.dirname(wt)), path5.basename(wt));
+    const intended = path6.join(normalize(path6.dirname(wt)), path6.basename(wt));
     if (checkout.code !== 0 || !checkoutTop || !gitDir || normalize(checkoutTop) !== intended) return false;
     const repo = await this.git(top, ["rev-parse", "--git-common-dir"]);
     if (repo.code !== 0) return false;
-    const worktreeRecords = path5.join(normalize(path5.resolve(top, repo.stdout.trimEnd())), "worktrees");
-    if (normalize(path5.dirname(gitDir)) !== worktreeRecords) return false;
+    const worktreeRecords = path6.join(normalize(path6.resolve(top, repo.stdout.trimEnd())), "worktrees");
+    if (normalize(path6.dirname(gitDir)) !== worktreeRecords) return false;
     try {
-      const backlink = readFileSync3(path5.join(gitDir, "gitdir"), "utf8").trimEnd();
-      return path5.resolve(gitDir, backlink) === path5.join(intended, ".git");
+      const backlink = readFileSync4(path6.join(gitDir, "gitdir"), "utf8").trimEnd();
+      return path6.resolve(gitDir, backlink) === path6.join(intended, ".git");
     } catch {
       return false;
     }
@@ -39114,9 +39681,9 @@ function normalize(file2) {
     return realpathSync3.native(file2);
   } catch {
     try {
-      return path5.join(realpathSync3.native(path5.dirname(file2)), path5.basename(file2));
+      return path6.join(realpathSync3.native(path6.dirname(file2)), path6.basename(file2));
     } catch {
-      return path5.resolve(file2);
+      return path6.resolve(file2);
     }
   }
 }
@@ -39131,17 +39698,17 @@ import {
   mkdirSync as mkdirSync3,
   linkSync,
   readdirSync as readdirSync2,
-  readFileSync as readFileSync4,
+  readFileSync as readFileSync5,
   renameSync,
   unlinkSync,
   writeFileSync as writeFileSync2
 } from "node:fs";
-import path6 from "node:path";
+import path7 from "node:path";
 var psProbe = {
   startTime(pid) {
     if (process.platform === "linux" && existsSync4("/proc/self/stat")) {
       try {
-        const stat = readFileSync4(`/proc/${pid}/stat`, "utf8");
+        const stat = readFileSync5(`/proc/${pid}/stat`, "utf8");
         const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
         return fields[19] ?? void 0;
       } catch (err) {
@@ -39169,16 +39736,16 @@ var TaskStore = class {
   ownerProcess;
   /** The project root comes from the caller; TaskStore resolves none of its own. */
   constructor(projectRoot, options = {}) {
-    this.storeFolder = path6.join(projectRoot, ".agents", "subzero");
-    this.sessionsFolder = path6.join(this.storeFolder, "sessions");
-    this.indexPath = path6.join(this.storeFolder, "index.jsonl");
+    this.storeFolder = path7.join(projectRoot, ".agents", "subzero");
+    this.sessionsFolder = path7.join(this.storeFolder, "sessions");
+    this.indexPath = path7.join(this.storeFolder, "index.jsonl");
     this.warn = options.warn ?? ((m) => process.stderr.write(`subzero: ${m}
 `));
     this.probe = options.probe ?? psProbe;
     this.ownerProcess = options.owner;
   }
   taskDir(taskId) {
-    return path6.join(this.storeFolder, "tasks", taskId);
+    return path7.join(this.storeFolder, "tasks", taskId);
   }
   /** The driver files of a task sit in its task folder, beside the task record. */
   driverFilesFolder(taskId) {
@@ -39210,7 +39777,7 @@ var TaskStore = class {
       mkdirSync3(this.storeFolder, { recursive: true, mode: 448 });
       chmodSync(this.storeFolder, 448);
     }
-    const ignore = path6.join(this.storeFolder, ".gitignore");
+    const ignore = path7.join(this.storeFolder, ".gitignore");
     if (existsSync4(ignore)) return;
     try {
       writeFileSync2(ignore, "*\n", { flag: "wx" });
@@ -39224,8 +39791,8 @@ var TaskStore = class {
   createTaskRecord(task) {
     this.ensureStoreFolder();
     const dir = this.taskDir(task.taskId);
-    mkdirSync3(path6.join(dir, "turns"), { recursive: true, mode: 448 });
-    writeAtomic(path6.join(dir, "task.json"), task);
+    mkdirSync3(path7.join(dir, "turns"), { recursive: true, mode: 448 });
+    writeAtomic(path7.join(dir, "task.json"), task);
     this.createTurnFile(task.taskId, 1, { enqueuedAt: task.createdAt });
     this.appendIndex({
       taskId: task.taskId,
@@ -39242,7 +39809,7 @@ var TaskStore = class {
     });
   }
   turnPath(taskId, turn) {
-    return path6.join(this.taskDir(taskId), "turns", `${turn}.json`);
+    return path7.join(this.taskDir(taskId), "turns", `${turn}.json`);
   }
   /**
    * Publish a new turn file whole and only if none exists: a temporary file is linked into
@@ -39251,7 +39818,7 @@ var TaskStore = class {
    */
   createTurnFile(taskId, turn, opened) {
     const file2 = this.turnPath(taskId, turn);
-    mkdirSync3(path6.dirname(file2), { recursive: true, mode: 448 });
+    mkdirSync3(path7.dirname(file2), { recursive: true, mode: 448 });
     const body = {
       turn,
       owner: this.owner,
@@ -39313,6 +39880,18 @@ var TaskStore = class {
   writeStopReason(taskId, turn, reason) {
     this.updateTurn(taskId, turn, (file2) => ({ ...file2, stopReason: reason }));
   }
+  writeLive(taskId, turn, status) {
+    this.updateTurn(taskId, turn, (file2) => file2.result !== void 0 ? file2 : { ...file2, live: status });
+  }
+  /**
+   * The live status of the latest turn of a task, in any process, while that turn has no result. A turn whose
+   * owner died keeps its last status and has no result, so a reader shows it only for a task that is running.
+   */
+  readLive(taskId) {
+    const number4 = this.turnNumbers(taskId).at(-1);
+    const latest = number4 === void 0 ? null : this.readTurn(taskId, number4);
+    return latest !== null && latest.result === void 0 ? latest.live ?? null : null;
+  }
   writeBriefPrompt(taskId, turn) {
     this.updateTurn(taskId, turn, (file2) => ({ ...file2, briefPrompt: true }));
   }
@@ -39321,7 +39900,7 @@ var TaskStore = class {
     return this.markerPath(taskId, turn, "collected");
   }
   markerPath(taskId, turn, ext) {
-    return path6.join(this.taskDir(taskId), "turns", `${turn}.${ext}`);
+    return path7.join(this.taskDir(taskId), "turns", `${turn}.${ext}`);
   }
   /** Create an empty marker file unless it exists. A marker is never removed or rewritten. */
   markOnce(taskId, turn, ext) {
@@ -39357,20 +39936,20 @@ var TaskStore = class {
     return this.readTurns(taskId).filter((t) => t.result !== void 0 && !this.isCollected(taskId, t.turn));
   }
   writeLaunchSpec(taskId, spec) {
-    const file2 = path6.join(this.taskDir(taskId), "task.json");
+    const file2 = path7.join(this.taskDir(taskId), "task.json");
     const task = readJson(file2);
     if (task === null) throw new Error(`no task record for ${taskId}`);
     writeAtomic(file2, { ...task, launchSpec: spec });
   }
   writeWorkspace(taskId, workspace) {
-    const file2 = path6.join(this.taskDir(taskId), "task.json");
+    const file2 = path7.join(this.taskDir(taskId), "task.json");
     const task = readJson(file2);
     if (task === null) throw new Error(`no task record for ${taskId}`);
     writeAtomic(file2, { ...task, workspace });
   }
   // ---- discard marker ------------------------------------------------------
   discardingPath(taskId) {
-    return path6.join(this.taskDir(taskId), "discarding.json");
+    return path7.join(this.taskDir(taskId), "discarding.json");
   }
   /**
    * Say that this process is about to remove the worktree of a task. A discard writes it and then reads the turns; a
@@ -39419,12 +39998,12 @@ var TaskStore = class {
   }
   appendEvent(taskId, event, turn) {
     const line = JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...event, ...turn !== void 0 && !("turn" in event) ? { turn } : {} }) + "\n";
-    appendFileSync(path6.join(this.taskDir(taskId), "events.jsonl"), line, { mode: 384 });
+    appendFileSync(path7.join(this.taskDir(taskId), "events.jsonl"), line, { mode: 384 });
   }
   readEvents(taskId, kinds) {
     let text2;
     try {
-      text2 = readFileSync4(path6.join(this.taskDir(taskId), "events.jsonl"), "utf8");
+      text2 = readFileSync5(path7.join(this.taskDir(taskId), "events.jsonl"), "utf8");
     } catch {
       return [];
     }
@@ -39475,7 +40054,7 @@ var TaskStore = class {
   /** Write the result in one step, and only then the index line that gives its status. */
   writeResult(taskId, result, extra = {}) {
     const turn = extra.turn ?? result.turn ?? 1;
-    this.updateTurn(taskId, turn, (file2) => ({ ...file2, result }), true);
+    this.updateTurn(taskId, turn, ({ live: _live, ...file2 }) => ({ ...file2, result }), true);
     const first = this.readLatest().get(taskId);
     this.appendIndex({
       taskId,
@@ -39499,7 +40078,7 @@ var TaskStore = class {
     const latest = /* @__PURE__ */ new Map();
     let text2;
     try {
-      text2 = readFileSync4(this.indexPath, "utf8");
+      text2 = readFileSync5(this.indexPath, "utf8");
     } catch {
       return latest;
     }
@@ -39550,7 +40129,7 @@ var TaskStore = class {
   turnNumbers(taskId) {
     let names;
     try {
-      names = readdirSync2(path6.join(this.taskDir(taskId), "turns"));
+      names = readdirSync2(path7.join(this.taskDir(taskId), "turns"));
     } catch {
       return [];
     }
@@ -39580,7 +40159,7 @@ var TaskStore = class {
     return this.latestTurn(taskId)?.result ?? null;
   }
   readTaskJson(taskId) {
-    return readJson(path6.join(this.taskDir(taskId), "task.json"));
+    return readJson(path7.join(this.taskDir(taskId), "task.json"));
   }
   /**
    * A stored result of the latest turn outranks whatever the latest index line says, and a latest
@@ -39628,7 +40207,7 @@ var TaskStore = class {
   findSessionFile(taskId) {
     try {
       const name = readdirSync2(this.sessionsFolder).find((f) => f.endsWith(`_${taskId}.jsonl`) || f === `${taskId}.jsonl`);
-      return name === void 0 ? void 0 : path6.join(this.sessionsFolder, name);
+      return name === void 0 ? void 0 : path7.join(this.sessionsFolder, name);
     } catch {
       return void 0;
     }
@@ -39707,7 +40286,7 @@ function sessionField(sessionFile) {
 }
 function readJson(file2) {
   try {
-    return JSON.parse(readFileSync4(file2, "utf8"));
+    return JSON.parse(readFileSync5(file2, "utf8"));
   } catch {
     return null;
   }
@@ -39776,7 +40355,7 @@ ${openedLine(r.openedTurn)}` : formatResult(r.result));
     return `${lead} \xB7 abandoned: its owner process died, so it has no result${reply.workspace !== void 0 ? `; ${reply.workspace}` : ""}`;
   }
   if (reply.kind === "not_found") return `${id} \xB7 no such task`;
-  const line = reply.kind === "started" || reply.kind === "running" ? formatStatusLine({ state: "running", startedAt: reply.startedAt }, now) : reply.kind === "queued" ? formatStatusLine({ state: "queued", model: reply.model, ...reply.place !== void 0 ? { place: reply.place } : {} }, now) : formatStatusLine(statusFacts({ ...reply.startedAt !== void 0 ? { startedAt: reply.startedAt } : {}, ...reply.model !== void 0 ? { model: reply.model } : {} }), now);
+  const line = reply.kind === "started" || reply.kind === "running" ? formatStatusLine({ state: "running", startedAt: reply.startedAt, ...reply.kind === "running" && reply.live !== void 0 ? { live: reply.live } : {} }, now) : reply.kind === "queued" ? formatStatusLine({ state: "queued", model: reply.model, ...reply.place !== void 0 ? { place: reply.place } : {} }, now) : formatStatusLine(statusFacts({ ...reply.startedAt !== void 0 ? { startedAt: reply.startedAt } : {}, ...reply.model !== void 0 ? { model: reply.model } : {}, ...reply.live !== void 0 ? { live: reply.live } : {} }), now);
   if (reply.kind === "started" || reply.kind === "queued") return `${lead} \xB7 ${line}; collect it with ${tools.collect} or cancel it with ${tools.cancel}`;
   if (reply.kind === "other_process") return `${lead} \xB7 ${line}; it belongs to another process, so it cannot be collected or cancelled here`;
   return `${lead} \xB7 ${line}`;
@@ -39847,12 +40426,38 @@ function workspaceLines(workspace) {
   if (workspace.dirtyRoot === true) lines.push("note: the project root had uncommitted changes that the child did not see");
   return lines;
 }
+var LIMIT_ADVICE = "the run was stopped by a limit of its agent; its session and worktree are kept, so continue the task or start a new one from its branch";
+var FAILURE_ADVICE = {
+  timeout: void 0,
+  crashed: void 0,
+  error: void 0,
+  skill_mismatch: void 0,
+  idle_timeout: LIMIT_ADVICE,
+  max_turns: LIMIT_ADVICE,
+  max_tokens: LIMIT_ADVICE
+};
+function formatMemory(kb) {
+  const mb = kb / 1024;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
+}
+function leftoverLines(report) {
+  const entry = (label, p) => `${label}: pid ${p.pid} \xB7 ${p.command} \xB7 ${formatMemory(p.memoryKb)}${p.byWorkingDirectory === true ? " (matched by working directory)" : ""}`;
+  return [
+    ...report.killed.map((p) => entry("killed leftover", p)),
+    ...report.killedMore ? [`and ${report.killedMore} more`] : [],
+    ...report.running.map((p) => entry("still running (not killed)", p)),
+    ...report.runningMore ? [`and ${report.runningMore} more`] : []
+  ];
+}
 function formatResult(result) {
   const head = [`task: ${result.taskId}`, ...result.turn !== void 0 ? [`turn ${result.turn}`] : [], result.agent, `status: ${result.status}`];
   if (result.failureKind !== void 0) head.push(`failure: ${result.failureKind}`);
   const lines = [head.join(" \xB7 ")];
   if (result.message !== void 0) lines.push(`message: ${result.message}`);
+  const advice = result.failureKind !== void 0 ? FAILURE_ADVICE[result.failureKind] : void 0;
+  if (advice !== void 0) lines.push(`note: ${advice}`);
   if (result.workspace !== void 0) lines.push(...workspaceLines(result.workspace));
+  if (result.leftovers !== void 0) lines.push(...leftoverLines(result.leftovers));
   if (result.heldNotDelivered !== void 0) {
     lines.push(`note: ${result.heldNotDelivered} follow-up message${result.heldNotDelivered === 1 ? "" : "s"} held for this turn did not reach the child`);
   }
@@ -39864,16 +40469,33 @@ function formatResult(result) {
   return lines.join("\n");
 }
 function statusFacts(task) {
-  if (task.startedAt !== void 0) return { state: "running", startedAt: task.startedAt };
+  if (task.startedAt !== void 0) return { state: "running", startedAt: task.startedAt, ...task.live !== void 0 ? { live: task.live } : {} };
   return {
     state: "queued",
     ...task.model !== void 0 ? { model: task.model } : {},
     ...task.queuePlace !== void 0 ? { place: task.queuePlace } : {}
   };
 }
+var QUIET_EVENT_MS = 3e5;
+function ageOf(iso, now) {
+  const time3 = Date.parse(iso);
+  return Number.isNaN(time3) ? void 0 : formatElapsed(now - time3);
+}
+function formatLiveStatus(live, now = Date.now()) {
+  const tool = live.activeTool === void 0 ? "no tool running" : `${live.activeTool.tool} for ${ageOf(live.activeTool.startedAt, now) ?? "unavailable"}`;
+  const lastEvent = Date.parse(live.lastEventAt);
+  const quiet = !Number.isNaN(lastEvent) && now - lastEvent >= QUIET_EVENT_MS;
+  const silence = live.activeTool === void 0 ? " (no recent events)" : " (tool still running, no output)";
+  const note = quiet ? silence : "";
+  const age = ageOf(live.lastEventAt, now);
+  const context = isUnavailable(live.contextPercent) ? "unavailable" : `${Math.round(live.contextPercent)}%`;
+  return `${tool}, pi turn ${live.piTurns}, last event ${age === void 0 ? "unavailable" : `${age} ago${note}`}, tokens ${show(live.tokens)}, context ${context}`;
+}
 function formatStatusLine(facts, now = Date.now()) {
   if (facts.state === "running") {
-    return `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
+    const line = `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
+    if (facts.live === void 0) return line;
+    return `${line}; ${facts.live === null ? "no live status reported yet" : formatLiveStatus(facts.live, now)}`;
   }
   const model = facts.model ?? "unknown";
   const where = facts.place !== void 0 ? `place ${facts.place} in this session's queue` : `in another session's queue`;
@@ -40582,7 +41204,7 @@ var DelegationService = class {
     const record2 = store.readTask(taskId);
     if (record2 === null) return { kind: "not_found", taskId };
     const latestTurn = record2.turns[record2.turns.length - 1];
-    const waiting = this.latestStatus(taskId, live, record2);
+    const waiting = this.latestStatus(taskId, live, record2, store);
     const fresh = record2.turns.filter((t) => t.result !== void 0 && !store.isCollected(taskId, t.turn));
     if (fresh.length > 0) {
       const results = fresh.map((turn) => this.turnResult(record2.turns, turn));
@@ -40601,11 +41223,11 @@ var DelegationService = class {
     return { result: turn.result, ...next?.viaHeld === true ? { openedTurn: next.turn } : {} };
   }
   /** The state of the latest turn when it has no result: running, queued, abandoned or in another process. */
-  latestStatus(taskId, live, record2) {
+  latestStatus(taskId, live, record2, store) {
     if (record2.result !== null) return null;
     if (live !== void 0 && live.settledResult === void 0) {
       const reply = this.liveReply(live);
-      return reply.kind === "started" ? { kind: "running", taskId, startedAt: reply.startedAt } : reply;
+      return reply.kind === "started" ? { kind: "running", taskId, startedAt: reply.startedAt, live: store.readLive(taskId) } : reply;
     }
     if (record2.status === "abandoned") {
       const workspace = this.workspaceText(record2.task?.workspace);
@@ -40616,7 +41238,7 @@ var DelegationService = class {
       taskId,
       ...record2.model !== void 0 ? { model: record2.model } : {},
       enqueuedAt: record2.enqueuedAt,
-      ...record2.startedAt !== void 0 ? { startedAt: record2.startedAt } : {}
+      ...record2.startedAt !== void 0 ? { startedAt: record2.startedAt, live: store.readLive(taskId) } : {}
     };
   }
   /**
@@ -40723,15 +41345,16 @@ var DelegationService = class {
     return { store, views: store.list(parentSessionId) };
   }
   /** A row as a listing shows it: its queue place while it is Pending in this process, and where its worktree is. */
-  row(view, json2) {
+  row(view, json2, store) {
     const live = this.registry.get(view.taskId);
     const place = live !== void 0 ? this.limiter.place(live.latest) : null;
     const workspace = this.workspaceText(json2?.workspace);
-    return { ...view, ...place !== null ? { queuePlace: place } : {}, ...workspace !== void 0 ? { workspace } : {} };
+    const status = store !== void 0 && view.status === "running" && view.startedAt !== void 0 ? { live: store.readLive(view.taskId) } : {};
+    return { ...view, ...status, ...place !== null ? { queuePlace: place } : {}, ...workspace !== void 0 ? { workspace } : {} };
   }
   async list(parentSessionId) {
     const { store, views } = await this.views(parentSessionId);
-    return views.map((view) => this.row(view, store.readTaskJson(view.taskId)));
+    return views.map((view) => this.row(view, store.readTaskJson(view.taskId), store));
   }
   /** The ids of `ids` that no task in the store has, in order. It reads the index only and marks nothing. */
   async missing(ids) {
@@ -40850,9 +41473,9 @@ var DelegationService = class {
 // src/mcp/parent-session.ts
 import { createHash } from "node:crypto";
 import { execFileSync as execFileSync3 } from "node:child_process";
-import { mkdirSync as mkdirSync4, readdirSync as readdirSync3, readFileSync as readFileSync5, renameSync as renameSync2, rmSync, statSync as statSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { mkdirSync as mkdirSync4, readdirSync as readdirSync3, readFileSync as readFileSync6, renameSync as renameSync2, rmSync, statSync as statSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import path7 from "node:path";
+import path8 from "node:path";
 function parentIsNonInteractive(pid = process.ppid) {
   try {
     const row = execFileSync3("ps", ["-ww", "-p", String(pid), "-o", "tty=", "-o", "command="], { encoding: "utf8", timeout: 2e3 }).trim();
@@ -40868,14 +41491,14 @@ function setting(value) {
   return value;
 }
 function dataDir(env2) {
-  return setting(env2.SUBZERO_DATA) ?? setting(env2.CLAUDE_PLUGIN_DATA) ?? path7.join(homedir2(), ".subzero");
+  return setting(env2.SUBZERO_DATA) ?? setting(env2.CLAUDE_PLUGIN_DATA) ?? path8.join(homedir2(), ".subzero");
 }
 function projectKey(projectRoot) {
   return createHash("sha256").update(projectRoot).digest("hex").slice(0, 16);
 }
 var SESSION_TTL_MS = 7 * 24 * 3600 * 1e3;
 function sessionFolder(dir, projectRoot) {
-  return path7.join(dir, "sessions", projectKey(projectRoot));
+  return path8.join(dir, "sessions", projectKey(projectRoot));
 }
 function readParentSessionId(dir, projectRoot, ppid) {
   if (projectRoot === void 0) return void 0;
@@ -40890,7 +41513,7 @@ function readParentSessionId(dir, projectRoot, ppid) {
   for (const name of names) {
     if (!name.endsWith(".json")) continue;
     try {
-      const value = JSON.parse(readFileSync5(path7.join(folder, name), "utf8"));
+      const value = JSON.parse(readFileSync6(path8.join(folder, name), "utf8"));
       if (typeof value.sessionId !== "string" || value.sessionId === "" || !Array.isArray(value.ancestors) || !value.ancestors.includes(ppid)) continue;
       const at = typeof value.updatedAt === "string" ? Date.parse(value.updatedAt) : Number.NaN;
       if (Number.isNaN(at)) continue;
@@ -40901,26 +41524,26 @@ function readParentSessionId(dir, projectRoot, ppid) {
   return best?.sessionId;
 }
 function readinessDir(dir, projectRoot) {
-  return path7.join(dir, "ready", projectKey(projectRoot));
+  return path8.join(dir, "ready", projectKey(projectRoot));
 }
 function writeReadinessMarker(dir, projectRoot, pid, ppid) {
   const folder = readinessDir(dir, projectRoot);
   mkdirSync4(folder, { recursive: true, mode: 448 });
-  const file2 = path7.join(folder, `${pid}.json`);
+  const file2 = path8.join(folder, `${pid}.json`);
   const tmp = `${file2}.tmp`;
   writeFileSync3(tmp, JSON.stringify({ pid, ppid, projectRoot, startedAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n", { mode: 384 });
   renameSync2(tmp, file2);
 }
 function removeReadinessMarker(dir, projectRoot, pid) {
-  rmSync(path7.join(readinessDir(dir, projectRoot), `${pid}.json`), { force: true });
+  rmSync(path8.join(readinessDir(dir, projectRoot), `${pid}.json`), { force: true });
 }
 var CALL_TTL_MS = 3600 * 1e3;
 function promptFile(dir, projectRoot, sessionId) {
-  return path7.join(sessionFolder(dir, projectRoot), "prompts", `${createHash("sha256").update(sessionId).digest("hex").slice(0, 32)}.json`);
+  return path8.join(sessionFolder(dir, projectRoot), "prompts", `${createHash("sha256").update(sessionId).digest("hex").slice(0, 32)}.json`);
 }
 function readPromptMarker(dir, projectRoot, sessionId) {
   try {
-    const value = JSON.parse(readFileSync5(promptFile(dir, projectRoot, sessionId), "utf8"));
+    const value = JSON.parse(readFileSync6(promptFile(dir, projectRoot, sessionId), "utf8"));
     return typeof value.at === "number" && Number.isFinite(value.at) ? value.at : void 0;
   } catch {
     return void 0;
@@ -40928,13 +41551,13 @@ function readPromptMarker(dir, projectRoot, sessionId) {
 }
 var TOOL_USE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 function callFile(dir, projectRoot, toolUseId) {
-  return TOOL_USE_ID.test(toolUseId) ? path7.join(sessionFolder(dir, projectRoot), "calls", `${toolUseId}.json`) : void 0;
+  return TOOL_USE_ID.test(toolUseId) ? path8.join(sessionFolder(dir, projectRoot), "calls", `${toolUseId}.json`) : void 0;
 }
 function readCallMarker(dir, projectRoot, toolUseId) {
   const file2 = callFile(dir, projectRoot, toolUseId);
   if (file2 === void 0) return void 0;
   try {
-    const value = JSON.parse(readFileSync5(file2, "utf8"));
+    const value = JSON.parse(readFileSync6(file2, "utf8"));
     return typeof value.agentId === "string" && value.agentId !== "" ? { agentId: value.agentId } : {};
   } catch {
     return void 0;
@@ -42804,6 +43427,7 @@ var ProgressReporter = class {
     }
   }
   onEvent(event) {
+    if (event.kind === "live_status") return;
     this.update(describeEvent(event));
   }
   update(what) {
@@ -42843,8 +43467,8 @@ var ProgressReporter = class {
 
 // src/mcp/wake-markers.ts
 import { createHash as createHash2, randomUUID } from "node:crypto";
-import { mkdirSync as mkdirSync5, readFileSync as readFileSync6, readdirSync as readdirSync4, renameSync as renameSync3, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
-import path8 from "node:path";
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync7, readdirSync as readdirSync4, renameSync as renameSync3, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
+import path9 from "node:path";
 var key = (value) => createHash2("sha256").update(value).digest("hex");
 function alive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -42863,18 +43487,18 @@ var WakeMarkers = class {
   dataDir;
   projectRoot;
   folder(session) {
-    return path8.join(this.dataDir, "wake", key(this.projectRoot), key(session));
+    return path9.join(this.dataDir, "wake", key(this.projectRoot), key(session));
   }
   taskFolder(session, task) {
-    return path8.join(this.folder(session), key(task));
+    return path9.join(this.folder(session), key(task));
   }
   start(session, task) {
     const folder = this.folder(session);
     mkdirSync5(folder, { recursive: true, mode: 448 });
-    const temp = path8.join(folder, `${randomUUID()}.tmp`);
+    const temp = path9.join(folder, `${randomUUID()}.tmp`);
     mkdirSync5(temp, { mode: 448 });
     try {
-      writeFileSync4(path8.join(temp, "owner"), String(process.pid), { mode: 384 });
+      writeFileSync4(path9.join(temp, "owner"), String(process.pid), { mode: 384 });
       renameSync3(temp, this.taskFolder(session, task));
     } finally {
       rmSync2(temp, { recursive: true, force: true });
@@ -42882,10 +43506,10 @@ var WakeMarkers = class {
   }
   finish(session, task, notice) {
     const folder = this.taskFolder(session, task);
-    const temp = path8.join(folder, `${randomUUID()}.tmp`);
+    const temp = path9.join(folder, `${randomUUID()}.tmp`);
     try {
       writeFileSync4(temp, notice, { mode: 384 });
-      renameSync3(temp, path8.join(folder, "done"));
+      renameSync3(temp, path9.join(folder, "done"));
     } catch {
       try {
         this.clear(session, task);
@@ -42909,15 +43533,15 @@ var WakeMarkers = class {
     let pending = false;
     let notice;
     for (const name of names) {
-      const taskFolder = path8.join(folder, name);
+      const taskFolder = path9.join(folder, name);
       if (notice !== void 0) {
         pending = true;
         continue;
       }
-      const claimed = path8.join(taskFolder, `${process.pid}.${randomUUID()}.claim`);
+      const claimed = path9.join(taskFolder, `${process.pid}.${randomUUID()}.claim`);
       try {
-        renameSync3(path8.join(taskFolder, "done"), claimed);
-        notice = readFileSync6(claimed, "utf8");
+        renameSync3(path9.join(taskFolder, "done"), claimed);
+        notice = readFileSync7(claimed, "utf8");
         rmSync2(taskFolder, { recursive: true, force: true });
       } catch {
         try {
@@ -42926,7 +43550,7 @@ var WakeMarkers = class {
             for (const claim2 of claims) {
               if (!alive(Number(claim2.split(".")[0]))) {
                 try {
-                  renameSync3(path8.join(taskFolder, claim2), path8.join(taskFolder, "done"));
+                  renameSync3(path9.join(taskFolder, claim2), path9.join(taskFolder, "done"));
                 } catch {
                 }
               }
@@ -42934,7 +43558,7 @@ var WakeMarkers = class {
             pending = true;
             continue;
           }
-          const pid = Number(readFileSync6(path8.join(taskFolder, "owner"), "utf8"));
+          const pid = Number(readFileSync7(path9.join(taskFolder, "owner"), "utf8"));
           if (!Number.isInteger(pid) || pid <= 0) throw new Error("invalid owner");
           if (alive(pid)) pending = true;
         } catch {
@@ -43461,7 +44085,7 @@ ${typedNote}` : body);
 }
 
 // src/mcp/main.ts
-var version2 = true ? "0.2.0-preview.2" : void 0;
+var version2 = true ? "0.2.0-preview.5" : void 0;
 var env = { ...process.env };
 if (setting(env.SUBZERO_PROJECT_DIR) === void 0) delete env.SUBZERO_PROJECT_DIR;
 var server;

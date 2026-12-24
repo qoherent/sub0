@@ -27109,6 +27109,8 @@ var WORKSPACES = ["shared", "worktree"];
 function isWorkspace(value) {
   return typeof value === "string" && WORKSPACES.includes(value);
 }
+var AWAIT_HEARTBEAT_DEFAULT = 600;
+var AWAIT_HEARTBEAT_MAX = 2147483;
 var RUN_INIT = "; run /subzero:init in Claude Code or /subzero init in pi";
 var LoadError = class extends Error {
   code = "load_error";
@@ -27141,13 +27143,17 @@ function modelEndpoint(model) {
   return slash === -1 ? model : model.slice(0, slash);
 }
 var TIER_KEYS = ["host", "model", "thinking"];
-var AGENT_KEYS = ["description", "skills", "tools", "extensions", "workspace", "timeout", "tier", "tiers"];
+var AGENT_KEYS = ["description", "skills", "tools", "extensions", "workspace", "timeout", "idle_timeout", "max_turns", "max_tokens", "tier", "tiers"];
 var ROUTING_KEYS = ["hook", "generic_agents"];
+var AWAIT_KEYS = ["heartbeat", "max_heartbeat"];
 var agentSchema = external_exports.object({
   description: external_exports.string().min(1, "needs a description").optional(),
   skills: external_exports.array(external_exports.string().min(1)).default([]),
   tools: external_exports.array(external_exports.string().min(1)).min(1, "needs at least one tool"),
   timeout: external_exports.number().positive().optional(),
+  idle_timeout: external_exports.number().positive().finite().optional(),
+  max_turns: external_exports.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  max_tokens: external_exports.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   tier: external_exports.string().min(1).optional()
 });
 var tierFieldSchemas = {
@@ -27205,8 +27211,8 @@ function readGlobalText(file2) {
     throw new LoadError(`global file is unreadable: ${file2} (${code ?? String(err)})`);
   }
 }
-var GLOBAL_LAYER_KEYS = ["models", "endpoints", "routing", "hosts"];
-var GLOBAL_KEYS_TEXT = "models.tiers, models.parallel, routing and hosts";
+var GLOBAL_LAYER_KEYS = ["models", "endpoints", "routing", "await", "hosts"];
+var GLOBAL_KEYS_TEXT = "models.tiers, models.parallel, routing, await and hosts";
 function inFile(file2, step) {
   try {
     return step();
@@ -27239,6 +27245,11 @@ function build(readGlobal, projectText, options) {
     }
   }
   const routing = { ...global?.routing, ...project2?.routing };
+  const awaitSettings = { ...global?.awaitSettings, ...project2?.awaitSettings };
+  const heartbeat = awaitSettings.heartbeat ?? AWAIT_HEARTBEAT_DEFAULT;
+  if (awaitSettings.maxHeartbeat !== void 0 && awaitSettings.maxHeartbeat < heartbeat) {
+    throw new LoadError(`await: max_heartbeat (${awaitSettings.maxHeartbeat}) must be at least heartbeat (${heartbeat}), in ${agentFile}`);
+  }
   const entries = /* @__PURE__ */ new Map();
   inFile(agentFile, () => {
     for (const [name, raw] of Object.entries(project2?.agents ?? {})) {
@@ -27278,6 +27289,7 @@ function build(readGlobal, projectText, options) {
     entries,
     tiers,
     routing: { hook: routing.hook ?? true, ...routing.genericAgents !== void 0 ? { genericAgents: routing.genericAgents } : {} },
+    awaitSettings: { heartbeat, ...awaitSettings.maxHeartbeat !== void 0 ? { maxHeartbeat: awaitSettings.maxHeartbeat } : {} },
     requireAgent: project2?.requireAgent === true,
     limits,
     legacyEndpoints,
@@ -27411,6 +27423,7 @@ function parseLayer(text, file2, kind, options) {
     legacyEndpoints,
     emptyEndpoints,
     routing: validateRouting(doc.routing),
+    awaitSettings: validateAwait(doc.await),
     skillFolders,
     agents: agentsMap,
     childHostOptions: global ? validateChildHostOptions(doc, file2) : {}
@@ -27477,6 +27490,15 @@ function validateAgent(name, raw, skillFolders, tiers) {
   if (raw.timeout !== void 0 && (typeof raw.timeout !== "number" || !(raw.timeout > 0))) {
     throw new LoadError(`${label}: timeout must be a positive number of seconds`);
   }
+  if (raw.idle_timeout !== void 0 && (typeof raw.idle_timeout !== "number" || !Number.isFinite(raw.idle_timeout) || !(raw.idle_timeout > 0))) {
+    throw new LoadError(`${label}: idle_timeout must be a positive number of seconds`);
+  }
+  for (const key of ["max_turns", "max_tokens"]) {
+    const value = raw[key];
+    if (value !== void 0 && (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)) {
+      throw new LoadError(`${label}: ${key} must be a positive whole number`);
+    }
+  }
   const extensions = validateExtensionNames(label, raw.extensions);
   const workspace = validateWorkspace(label, raw.workspace);
   const parsed = agentSchema.safeParse(raw);
@@ -27521,6 +27543,9 @@ function validateAgent(name, raw, skillFolders, tiers) {
     extensions,
     ...workspace !== void 0 ? { workspace } : {},
     ...def.timeout !== void 0 ? { timeout: def.timeout } : {},
+    ...def.idle_timeout !== void 0 ? { idleTimeout: def.idle_timeout } : {},
+    ...def.max_turns !== void 0 ? { maxTurns: def.max_turns } : {},
+    ...def.max_tokens !== void 0 ? { maxTokens: def.max_tokens } : {},
     ...def.tier !== void 0 ? { tier: def.tier } : {},
     overrides
   };
@@ -27548,6 +27573,23 @@ function validateRouting(raw) {
     throw new LoadError("routing: generic_agents must be a list of agent type names");
   }
   return { ...raw.hook !== void 0 ? { hook: raw.hook } : {}, ...list !== void 0 ? { genericAgents: list } : {} };
+}
+function validateAwait(raw) {
+  if (raw === void 0 || raw === null) return {};
+  if (!isRecord(raw)) throw new LoadError("await: must be a map");
+  for (const key of Object.keys(raw)) {
+    if (!AWAIT_KEYS.includes(key)) throw new LoadError(`await: unknown key "${key}"`);
+  }
+  const out = {};
+  for (const [key, field] of [["heartbeat", "heartbeat"], ["max_heartbeat", "maxHeartbeat"]]) {
+    const value = raw[key];
+    if (value === void 0) continue;
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > AWAIT_HEARTBEAT_MAX) {
+      throw new LoadError(`await: ${key} must be a positive number of seconds, at most ${AWAIT_HEARTBEAT_MAX}`);
+    }
+    out[field] = value;
+  }
+  return out;
 }
 var lookup = (projectRoot) => loadCatalog(projectRoot, { starterAgents: PLACEHOLDER_STARTER_AGENTS });
 function routableTiers(projectRoot, supportedHosts) {

@@ -118,17 +118,17 @@ var require_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    function visit_(key, node2, visitor, path9) {
-      const ctrl = callVisitor(key, node2, visitor, path9);
+    function visit_(key, node2, visitor, path15) {
+      const ctrl = callVisitor(key, node2, visitor, path15);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path9, ctrl);
-        return visit_(key, ctrl, visitor, path9);
+        replaceNode(key, path15, ctrl);
+        return visit_(key, ctrl, visitor, path15);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node2)) {
-          path9 = Object.freeze(path9.concat(node2));
+          path15 = Object.freeze(path15.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = visit_(i, node2.items[i], visitor, path9);
+            const ci = visit_(i, node2.items[i], visitor, path15);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -139,13 +139,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node2)) {
-          path9 = Object.freeze(path9.concat(node2));
-          const ck = visit_("key", node2.key, visitor, path9);
+          path15 = Object.freeze(path15.concat(node2));
+          const ck = visit_("key", node2.key, visitor, path15);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = visit_("value", node2.value, visitor, path9);
+          const cv = visit_("value", node2.value, visitor, path15);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -166,17 +166,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node2, visitor, path9) {
-      const ctrl = await callVisitor(key, node2, visitor, path9);
+    async function visitAsync_(key, node2, visitor, path15) {
+      const ctrl = await callVisitor(key, node2, visitor, path15);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path9, ctrl);
-        return visitAsync_(key, ctrl, visitor, path9);
+        replaceNode(key, path15, ctrl);
+        return visitAsync_(key, ctrl, visitor, path15);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node2)) {
-          path9 = Object.freeze(path9.concat(node2));
+          path15 = Object.freeze(path15.concat(node2));
           for (let i = 0; i < node2.items.length; ++i) {
-            const ci = await visitAsync_(i, node2.items[i], visitor, path9);
+            const ci = await visitAsync_(i, node2.items[i], visitor, path15);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -187,13 +187,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node2)) {
-          path9 = Object.freeze(path9.concat(node2));
-          const ck = await visitAsync_("key", node2.key, visitor, path9);
+          path15 = Object.freeze(path15.concat(node2));
+          const ck = await visitAsync_("key", node2.key, visitor, path15);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = await visitAsync_("value", node2.value, visitor, path9);
+          const cv = await visitAsync_("value", node2.value, visitor, path15);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -220,23 +220,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node2, visitor, path9) {
+    function callVisitor(key, node2, visitor, path15) {
       if (typeof visitor === "function")
-        return visitor(key, node2, path9);
+        return visitor(key, node2, path15);
       if (identity.isMap(node2))
-        return visitor.Map?.(key, node2, path9);
+        return visitor.Map?.(key, node2, path15);
       if (identity.isSeq(node2))
-        return visitor.Seq?.(key, node2, path9);
+        return visitor.Seq?.(key, node2, path15);
       if (identity.isPair(node2))
-        return visitor.Pair?.(key, node2, path9);
+        return visitor.Pair?.(key, node2, path15);
       if (identity.isScalar(node2))
-        return visitor.Scalar?.(key, node2, path9);
+        return visitor.Scalar?.(key, node2, path15);
       if (identity.isAlias(node2))
-        return visitor.Alias?.(key, node2, path9);
+        return visitor.Alias?.(key, node2, path15);
       return void 0;
     }
-    function replaceNode(key, path9, node2) {
-      const parent = path9[path9.length - 1];
+    function replaceNode(key, path15, node2) {
+      const parent = path15[path15.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node2;
       } else if (identity.isPair(parent)) {
@@ -848,10 +848,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path9, value) {
+    function collectionFromPath(schema, path15, value) {
       let v = value;
-      for (let i = path9.length - 1; i >= 0; --i) {
-        const k = path9[i];
+      for (let i = path15.length - 1; i >= 0; --i) {
+        const k = path15[i];
         if (typeof k === "number" && Number.isInteger(k) && k >= 0) {
           const a = [];
           a[k] = v;
@@ -870,7 +870,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path9) => path9 == null || typeof path9 === "object" && !!path9[Symbol.iterator]().next().done;
+    var isEmptyPath = (path15) => path15 == null || typeof path15 === "object" && !!path15[Symbol.iterator]().next().done;
     var Collection = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -900,11 +900,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path9, value) {
-        if (isEmptyPath(path9))
+      addIn(path15, value) {
+        if (isEmptyPath(path15))
           this.add(value);
         else {
-          const [key, ...rest] = path9;
+          const [key, ...rest] = path15;
           const node2 = this.get(key, true);
           if (identity.isCollection(node2))
             node2.addIn(rest, value);
@@ -918,8 +918,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path9) {
-        const [key, ...rest] = path9;
+      deleteIn(path15) {
+        const [key, ...rest] = path15;
         if (rest.length === 0)
           return this.delete(key);
         const node2 = this.get(key, true);
@@ -933,8 +933,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path9, keepScalar) {
-        const [key, ...rest] = path9;
+      getIn(path15, keepScalar) {
+        const [key, ...rest] = path15;
         const node2 = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node2) ? node2.value : node2;
@@ -952,8 +952,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path9) {
-        const [key, ...rest] = path9;
+      hasIn(path15) {
+        const [key, ...rest] = path15;
         if (rest.length === 0)
           return this.has(key);
         const node2 = this.get(key, true);
@@ -963,8 +963,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path9, value) {
-        const [key, ...rest] = path9;
+      setIn(path15, value) {
+        const [key, ...rest] = path15;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -3479,9 +3479,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path9, value) {
+      addIn(path15, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path9, value);
+          this.contents.addIn(path15, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -3556,14 +3556,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path9) {
-        if (Collection.isEmptyPath(path9)) {
+      deleteIn(path15) {
+        if (Collection.isEmptyPath(path15)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path9) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path15) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -3578,10 +3578,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path9, keepScalar) {
-        if (Collection.isEmptyPath(path9))
+      getIn(path15, keepScalar) {
+        if (Collection.isEmptyPath(path15))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path9, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path15, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -3592,10 +3592,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path9) {
-        if (Collection.isEmptyPath(path9))
+      hasIn(path15) {
+        if (Collection.isEmptyPath(path15))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path9) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path15) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -3612,13 +3612,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path9, value) {
-        if (Collection.isEmptyPath(path9)) {
+      setIn(path15, value) {
+        if (Collection.isEmptyPath(path15)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection.collectionFromPath(this.schema, Array.from(path9), value);
+          this.contents = Collection.collectionFromPath(this.schema, Array.from(path15), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path9, value);
+          this.contents.setIn(path15, value);
         }
       }
       /**
@@ -5579,9 +5579,9 @@ var require_cst_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    visit2.itemAtPath = (cst, path9) => {
+    visit2.itemAtPath = (cst, path15) => {
       let item = cst;
-      for (const [field, index] of path9) {
+      for (const [field, index] of path15) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -5590,23 +5590,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit2.parentCollection = (cst, path9) => {
-      const parent = visit2.itemAtPath(cst, path9.slice(0, -1));
-      const field = path9[path9.length - 1][0];
+    visit2.parentCollection = (cst, path15) => {
+      const parent = visit2.itemAtPath(cst, path15.slice(0, -1));
+      const field = path15[path15.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path9, item, visitor) {
-      let ctrl = visitor(item, path9);
+    function _visit(path15, item, visitor) {
+      let ctrl = visitor(item, path15);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i = 0; i < token.items.length; ++i) {
-            const ci = _visit(Object.freeze(path9.concat([[field, i]])), token.items[i], visitor);
+            const ci = _visit(Object.freeze(path15.concat([[field, i]])), token.items[i], visitor);
             if (typeof ci === "number")
               i = ci - 1;
             else if (ci === BREAK)
@@ -5617,10 +5617,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path9);
+            ctrl = ctrl(item, path15);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path9) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path15) : ctrl;
     }
     exports.visit = visit2;
   }
@@ -6355,15 +6355,15 @@ var require_parser = __commonJS({
     var node_process = __require("process");
     var cst = require_cst();
     var lexer = require_lexer();
-    function includesToken(list, type) {
-      for (let i = 0; i < list.length; ++i)
-        if (list[i].type === type)
+    function includesToken(list2, type) {
+      for (let i = 0; i < list2.length; ++i)
+        if (list2[i].type === type)
           return true;
       return false;
     }
-    function findNonEmptyIndex(list) {
-      for (let i = 0; i < list.length; ++i) {
-        switch (list[i].type) {
+    function findNonEmptyIndex(list2) {
+      for (let i = 0; i < list2.length; ++i) {
+        switch (list2[i].type) {
           case "space":
           case "comment":
           case "newline":
@@ -7448,9 +7448,9 @@ var Kernel = class {
 // src/pi/driver.ts
 var import_yaml2 = __toESM(require_dist(), 1);
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync2 } from "node:fs";
+import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync3 } from "node:fs";
 import { homedir } from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 
 // src/config/agent-config.ts
 var import_yaml = __toESM(require_dist(), 1);
@@ -8276,10 +8276,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path9) {
-  if (!path9)
+function getElementAtPath(obj, path15) {
+  if (!path15)
     return obj;
-  return path9.reduce((acc, key) => acc?.[key], obj);
+  return path15.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -8619,11 +8619,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path9, issues) {
+function prefixIssues(path15, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path9);
+    iss.path.unshift(path15);
     return iss;
   });
 }
@@ -9085,16 +9085,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path9 = []) => {
+  const processError = (error63, path15 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path9, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path15, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       } else {
-        const fullpath = [...path9, ...issue2.path];
+        const fullpath = [...path15, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -9133,17 +9133,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path9 = []) => {
+  const processError = (error63, path15 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path9, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path15, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path9, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path15, ...issue2.path]);
       } else {
-        const fullpath = [...path9, ...issue2.path];
+        const fullpath = [...path15, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -9182,8 +9182,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path9 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path9) {
+  const path15 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path15) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -23664,8 +23664,8 @@ var contributors = {
 function aggregateChecks(schema) {
   const agg = {};
   const def = schema._zod.def;
-  const list = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
-  for (const ch of list)
+  const list2 = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
+  for (const ch of list2)
     contributors[ch._zod.def.check]?.(agg, ch._zod.def);
   const bag = schema._zod.bag;
   if (bag.minimum !== void 0)
@@ -26321,13 +26321,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path9 = ref.slice(1).split("/").filter(Boolean);
-  if (path9.length === 0) {
+  const path15 = ref.slice(1).split("/").filter(Boolean);
+  if (path15.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path9[0] === defsKey) {
-    const key = path9[1] === void 0 ? void 0 : decodeJSONPointerSegment(path9[1]);
+  if (path15[0] === defsKey) {
+    const key = path15[1] === void 0 ? void 0 : decodeJSONPointerSegment(path15[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -26962,7 +26962,7 @@ function visit(schema, fnOrHandlers) {
     return h ? h(node2, rewritten) : node2;
   };
   const cache = /* @__PURE__ */ new Map();
-  function run2(s) {
+  function run3(s) {
     const cached2 = cache.get(s);
     if (cached2 === RESOLVING) {
       return new $ZodLazy({
@@ -26985,69 +26985,69 @@ function visit(schema, fnOrHandlers) {
       case "object": {
         const oldShape = def.shape;
         const keys = Object.keys(oldShape);
-        let changed = false;
+        let changed2 = false;
         const newShape = {};
         for (const k of keys) {
-          const mapped = run2(oldShape[k]);
+          const mapped = run3(oldShape[k]);
           if (mapped !== oldShape[k])
-            changed = true;
+            changed2 = true;
           newShape[k] = mapped;
         }
         let newCatchall = def.catchall;
         if (def.catchall) {
-          newCatchall = run2(def.catchall);
+          newCatchall = run3(def.catchall);
           if (newCatchall !== def.catchall)
-            changed = true;
+            changed2 = true;
         }
-        return changed ? clone(s, { ...def, shape: newShape, catchall: newCatchall }) : s;
+        return changed2 ? clone(s, { ...def, shape: newShape, catchall: newCatchall }) : s;
       }
       case "array": {
-        const mapped = run2(def.element);
+        const mapped = run3(def.element);
         return mapped === def.element ? s : clone(s, { ...def, element: mapped });
       }
       case "tuple": {
         const oldItems = def.items;
-        let changed = false;
+        let changed2 = false;
         const newItems = [];
         for (const item of oldItems) {
-          const mapped = run2(item);
+          const mapped = run3(item);
           if (mapped !== item)
-            changed = true;
+            changed2 = true;
           newItems.push(mapped);
         }
         let newRest = def.rest;
         if (def.rest) {
-          newRest = run2(def.rest);
+          newRest = run3(def.rest);
           if (newRest !== def.rest)
-            changed = true;
+            changed2 = true;
         }
-        return changed ? clone(s, { ...def, items: newItems, rest: newRest }) : s;
+        return changed2 ? clone(s, { ...def, items: newItems, rest: newRest }) : s;
       }
       case "record":
       case "map": {
-        const newKey = run2(def.keyType);
-        const newVal = run2(def.valueType);
+        const newKey = run3(def.keyType);
+        const newVal = run3(def.valueType);
         return newKey === def.keyType && newVal === def.valueType ? s : clone(s, { ...def, keyType: newKey, valueType: newVal });
       }
       case "set": {
-        const newVal = run2(def.valueType);
+        const newVal = run3(def.valueType);
         return newVal === def.valueType ? s : clone(s, { ...def, valueType: newVal });
       }
       case "union": {
         const oldOptions = def.options;
-        let changed = false;
+        let changed2 = false;
         const newOptions = [];
         for (const opt of oldOptions) {
-          const mapped = run2(opt);
+          const mapped = run3(opt);
           if (mapped !== opt)
-            changed = true;
+            changed2 = true;
           newOptions.push(mapped);
         }
-        return changed ? clone(s, { ...def, options: newOptions }) : s;
+        return changed2 ? clone(s, { ...def, options: newOptions }) : s;
       }
       case "intersection": {
-        const newLeft = run2(def.left);
-        const newRight = run2(def.right);
+        const newLeft = run3(def.left);
+        const newRight = run3(def.right);
         return newLeft === def.left && newRight === def.right ? s : clone(s, { ...def, left: newLeft, right: newRight });
       }
       case "optional":
@@ -27059,23 +27059,23 @@ function visit(schema, fnOrHandlers) {
       case "nonoptional":
       case "promise":
       case "success": {
-        const newInner = run2(def.innerType);
+        const newInner = run3(def.innerType);
         return newInner === def.innerType ? s : clone(s, { ...def, innerType: newInner });
       }
       case "pipe": {
-        const newIn = run2(def.in);
-        const newOut = run2(def.out);
+        const newIn = run3(def.in);
+        const newOut = run3(def.out);
         return newIn === def.in && newOut === def.out ? s : clone(s, { ...def, in: newIn, out: newOut });
       }
       case "function": {
-        const newInput = run2(def.input);
-        const newOutput = run2(def.output);
+        const newInput = run3(def.input);
+        const newOutput = run3(def.output);
         return newInput === def.input && newOutput === def.output ? s : clone(s, { ...def, input: newInput, output: newOutput });
       }
       case "lazy": {
         const original = def.getter;
         const { _cachedInner, ...rest } = def;
-        return clone(s, { ...rest, getter: () => run2(original()) });
+        return clone(s, { ...rest, getter: () => run3(original()) });
       }
       // A leaf by choice: `parts` are regex fragments, not data positions.
       case "template_literal":
@@ -27106,7 +27106,7 @@ function visit(schema, fnOrHandlers) {
       }
     }
   }
-  return run2(schema);
+  return run3(schema);
 }
 
 // node_modules/zod/v4/classic/deep-partial.js
@@ -27203,6 +27203,8 @@ var WORKSPACES = ["shared", "worktree"];
 function isWorkspace(value) {
   return typeof value === "string" && WORKSPACES.includes(value);
 }
+var AWAIT_HEARTBEAT_DEFAULT = 600;
+var AWAIT_HEARTBEAT_MAX = 2147483;
 var RUN_INIT = "; run /subzero:init in Claude Code or /subzero init in pi";
 var LoadError = class extends Error {
   code = "load_error";
@@ -27233,9 +27235,9 @@ var MissingDefaultTierError = class extends LoadError {
 var AgentRequiredError = class extends Error {
   constructor(agent, named) {
     const shown = named.slice(0, MAX_LISTED_AGENTS).map(listName);
-    const list = shown.length > 0 ? `${shown.join(", ")}${named.length > shown.length ? ` and ${named.length - shown.length} more` : ""}` : "(none)";
+    const list2 = shown.length > 0 ? `${shown.join(", ")}${named.length > shown.length ? ` and ${named.length - shown.length} more` : ""}` : "(none)";
     super(
-      agent === void 0 ? `this project requires a named agent; pass agent as one of: ${list}` : `agent "${listName(agent)}" is not an agent this project defines; this project requires a named agent: ${list}`
+      agent === void 0 ? `this project requires a named agent; pass agent as one of: ${list2}` : `agent "${listName(agent)}" is not an agent this project defines; this project requires a named agent: ${list2}`
     );
     this.agent = agent;
     this.named = named;
@@ -27247,9 +27249,9 @@ var AgentRequiredError = class extends Error {
 };
 var UnknownAgentError = class extends Error {
   constructor(agent, configured) {
-    const list = configured.length > 0 ? configured.join(", ") : "(none)";
+    const list2 = configured.length > 0 ? configured.join(", ") : "(none)";
     super(
-      agent === void 0 ? `no agent was named and no general agent is configured; configured agents: ${list}` : `unknown agent "${agent}"; configured agents: ${list}`
+      agent === void 0 ? `no agent was named and no general agent is configured; configured agents: ${list2}` : `unknown agent "${agent}"; configured agents: ${list2}`
     );
     this.agent = agent;
     this.configured = configured;
@@ -27261,9 +27263,9 @@ var UnknownAgentError = class extends Error {
 };
 var TierError = class extends Error {
   constructor(tier, configured, host, supportedHosts) {
-    const list = configured.length > 0 ? configured.join(", ") : "(none)";
+    const list2 = configured.length > 0 ? configured.join(", ") : "(none)";
     super(
-      host === void 0 ? `unknown tier "${tier}"; configured tiers: ${list}` : `tier "${tier}" runs on the host "${host}", which has no registered child driver; supported hosts: ${(supportedHosts ?? []).length === 0 ? "(none)" : supportedHosts.join(", ")}; configured tiers: ${list}`
+      host === void 0 ? `unknown tier "${tier}"; configured tiers: ${list2}` : `tier "${tier}" runs on the host "${host}", which has no registered child driver; supported hosts: ${(supportedHosts ?? []).length === 0 ? "(none)" : supportedHosts.join(", ")}; configured tiers: ${list2}`
     );
     this.tier = tier;
     this.configured = configured;
@@ -27304,13 +27306,17 @@ function modelEndpoint(model) {
   return slash === -1 ? model : model.slice(0, slash);
 }
 var TIER_KEYS = ["host", "model", "thinking"];
-var AGENT_KEYS = ["description", "skills", "tools", "extensions", "workspace", "timeout", "tier", "tiers"];
+var AGENT_KEYS = ["description", "skills", "tools", "extensions", "workspace", "timeout", "idle_timeout", "max_turns", "max_tokens", "tier", "tiers"];
 var ROUTING_KEYS = ["hook", "generic_agents"];
+var AWAIT_KEYS = ["heartbeat", "max_heartbeat"];
 var agentSchema = external_exports.object({
   description: external_exports.string().min(1, "needs a description").optional(),
   skills: external_exports.array(external_exports.string().min(1)).default([]),
   tools: external_exports.array(external_exports.string().min(1)).min(1, "needs at least one tool"),
   timeout: external_exports.number().positive().optional(),
+  idle_timeout: external_exports.number().positive().finite().optional(),
+  max_turns: external_exports.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  max_tokens: external_exports.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   tier: external_exports.string().min(1).optional()
 });
 var tierFieldSchemas = {
@@ -27393,8 +27399,8 @@ function readGlobalText(file2) {
 function buildCatalog(globalText, projectText, options) {
   return build(() => globalText, projectText, options);
 }
-var GLOBAL_LAYER_KEYS = ["models", "endpoints", "routing", "hosts"];
-var GLOBAL_KEYS_TEXT = "models.tiers, models.parallel, routing and hosts";
+var GLOBAL_LAYER_KEYS = ["models", "endpoints", "routing", "await", "hosts"];
+var GLOBAL_KEYS_TEXT = "models.tiers, models.parallel, routing, await and hosts";
 function inFile(file2, step) {
   try {
     return step();
@@ -27427,6 +27433,11 @@ function build(readGlobal, projectText, options) {
     }
   }
   const routing = { ...global?.routing, ...project?.routing };
+  const awaitSettings = { ...global?.awaitSettings, ...project?.awaitSettings };
+  const heartbeat = awaitSettings.heartbeat ?? AWAIT_HEARTBEAT_DEFAULT;
+  if (awaitSettings.maxHeartbeat !== void 0 && awaitSettings.maxHeartbeat < heartbeat) {
+    throw new LoadError(`await: max_heartbeat (${awaitSettings.maxHeartbeat}) must be at least heartbeat (${heartbeat}), in ${agentFile}`);
+  }
   const entries = /* @__PURE__ */ new Map();
   inFile(agentFile, () => {
     for (const [name, raw] of Object.entries(project?.agents ?? {})) {
@@ -27466,6 +27477,7 @@ function build(readGlobal, projectText, options) {
     entries,
     tiers,
     routing: { hook: routing.hook ?? true, ...routing.genericAgents !== void 0 ? { genericAgents: routing.genericAgents } : {} },
+    awaitSettings: { heartbeat, ...awaitSettings.maxHeartbeat !== void 0 ? { maxHeartbeat: awaitSettings.maxHeartbeat } : {} },
     requireAgent: project?.requireAgent === true,
     limits,
     legacyEndpoints,
@@ -27599,6 +27611,7 @@ function parseLayer(text, file2, kind, options) {
     legacyEndpoints,
     emptyEndpoints,
     routing: validateRouting(doc.routing),
+    awaitSettings: validateAwait(doc.await),
     skillFolders,
     agents: agentsMap,
     childHostOptions: global ? validateChildHostOptions(doc, file2) : {}
@@ -27665,6 +27678,15 @@ function validateAgent(name, raw, skillFolders, tiers) {
   if (raw.timeout !== void 0 && (typeof raw.timeout !== "number" || !(raw.timeout > 0))) {
     throw new LoadError(`${label}: timeout must be a positive number of seconds`);
   }
+  if (raw.idle_timeout !== void 0 && (typeof raw.idle_timeout !== "number" || !Number.isFinite(raw.idle_timeout) || !(raw.idle_timeout > 0))) {
+    throw new LoadError(`${label}: idle_timeout must be a positive number of seconds`);
+  }
+  for (const key of ["max_turns", "max_tokens"]) {
+    const value = raw[key];
+    if (value !== void 0 && (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)) {
+      throw new LoadError(`${label}: ${key} must be a positive whole number`);
+    }
+  }
   const extensions = validateExtensionNames(label, raw.extensions);
   const workspace = validateWorkspace(label, raw.workspace);
   const parsed = agentSchema.safeParse(raw);
@@ -27709,6 +27731,9 @@ function validateAgent(name, raw, skillFolders, tiers) {
     extensions,
     ...workspace !== void 0 ? { workspace } : {},
     ...def.timeout !== void 0 ? { timeout: def.timeout } : {},
+    ...def.idle_timeout !== void 0 ? { idleTimeout: def.idle_timeout } : {},
+    ...def.max_turns !== void 0 ? { maxTurns: def.max_turns } : {},
+    ...def.max_tokens !== void 0 ? { maxTokens: def.max_tokens } : {},
     ...def.tier !== void 0 ? { tier: def.tier } : {},
     overrides
   };
@@ -27731,11 +27756,28 @@ function validateRouting(raw) {
     if (!ROUTING_KEYS.includes(key)) throw new LoadError(`routing: unknown key "${key}"`);
   }
   if (raw.hook !== void 0 && typeof raw.hook !== "boolean") throw new LoadError("routing: hook must be true or false");
-  const list = raw.generic_agents;
-  if (list !== void 0 && !(Array.isArray(list) && list.every((v) => typeof v === "string" && v !== ""))) {
+  const list2 = raw.generic_agents;
+  if (list2 !== void 0 && !(Array.isArray(list2) && list2.every((v) => typeof v === "string" && v !== ""))) {
     throw new LoadError("routing: generic_agents must be a list of agent type names");
   }
-  return { ...raw.hook !== void 0 ? { hook: raw.hook } : {}, ...list !== void 0 ? { genericAgents: list } : {} };
+  return { ...raw.hook !== void 0 ? { hook: raw.hook } : {}, ...list2 !== void 0 ? { genericAgents: list2 } : {} };
+}
+function validateAwait(raw) {
+  if (raw === void 0 || raw === null) return {};
+  if (!isRecord(raw)) throw new LoadError("await: must be a map");
+  for (const key of Object.keys(raw)) {
+    if (!AWAIT_KEYS.includes(key)) throw new LoadError(`await: unknown key "${key}"`);
+  }
+  const out = {};
+  for (const [key, field] of [["heartbeat", "heartbeat"], ["max_heartbeat", "maxHeartbeat"]]) {
+    const value = raw[key];
+    if (value === void 0) continue;
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > AWAIT_HEARTBEAT_MAX) {
+      throw new LoadError(`await: ${key} must be a positive number of seconds, at most ${AWAIT_HEARTBEAT_MAX}`);
+    }
+    out[field] = value;
+  }
+  return out;
 }
 function entryNameOf(agent) {
   return agent.entryName ?? agent.name;
@@ -27765,9 +27807,16 @@ function resolveAgent(catalog, name, options = {}) {
     extensions: entry.extensions,
     ...entry.workspace !== void 0 ? { workspace: entry.workspace } : {},
     ...entry.timeout !== void 0 ? { timeout: entry.timeout } : {},
+    ...entry.idleTimeout !== void 0 ? { idleTimeout: entry.idleTimeout } : {},
+    ...entry.maxTurns !== void 0 ? { maxTurns: entry.maxTurns } : {},
+    ...entry.maxTokens !== void 0 ? { maxTokens: entry.maxTokens } : {},
     parallel: catalog.limits.get(resolved.model) ?? null
   };
 }
+var STARTER_LIMITS = {
+  general: { max_turns: 140, max_tokens: 4e7 },
+  fallback: { max_turns: 50, max_tokens: 2e7 }
+};
 function addStarterEntries(projectRoot, spec) {
   const agentFile = path.join(projectRoot, AGENT_FILE);
   if (isSameFile(agentFile, globalFile())) throw new LoadError(projectIsGlobal(globalFile()));
@@ -27794,8 +27843,9 @@ function addStarterEntries(projectRoot, spec) {
   if (!hasDefault) spliceTiers(splicer, { [DEFAULT_TIER]: { host: spec.host, model: spec.model, thinking: spec.thinking } });
   if (!hasGeneral || !hasFallback) {
     const agents = {};
-    if (!hasGeneral) agents[GENERAL_AGENT] = { tools: spec.generalTools, ...spec.timeout !== void 0 ? { timeout: spec.timeout } : {} };
-    if (!hasFallback) agents[FALLBACK_AGENT] = { tools: spec.fallbackTools, ...spec.timeout !== void 0 ? { timeout: spec.timeout } : {} };
+    const timeout = spec.timeout !== void 0 ? { timeout: spec.timeout } : {};
+    if (!hasGeneral) agents[GENERAL_AGENT] = { tools: spec.generalTools, ...timeout, ...STARTER_LIMITS.general };
+    if (!hasFallback) agents[FALLBACK_AGENT] = { tools: spec.fallbackTools, ...timeout, ...STARTER_LIMITS.fallback };
     spliceAgents(splicer, agents);
   }
   const next = splicer.result();
@@ -27900,10 +27950,18 @@ function spliceAgents(s, agents) {
   if (s.insertInline(["agents"], agents)) return;
   const agentsAt = s.mapAt(["agents"]);
   const indent = agentsAt?.indent ?? "  ";
-  const body = Object.entries(agents).map(([name, a]) => `${indent}${yamlKey(name)}:
-${indent}  tools: ${flowYaml(a.tools)}
-${a.timeout !== void 0 ? `${indent}  timeout: ${a.timeout}
-` : ""}`).join("");
+  const body = Object.entries(agents).map(([name, a]) => [
+    `${indent}${yamlKey(name)}:
+`,
+    `${indent}  tools: ${flowYaml(a.tools)}
+`,
+    a.timeout !== void 0 ? `${indent}  timeout: ${a.timeout}
+` : "",
+    a.max_turns !== void 0 ? `${indent}  max_turns: ${a.max_turns}
+` : "",
+    a.max_tokens !== void 0 ? `${indent}  max_tokens: ${a.max_tokens}
+` : ""
+  ].join("")).join("");
   if (agentsAt !== void 0) s.insert(agentsAt.end, body);
   else if (s.doc.has("agents")) throw new LoadError("agent file: agents must be a map for init to add entries to it");
   else s.append(`agents:
@@ -27974,6 +28032,7 @@ import os2 from "node:os";
 import path2 from "node:path";
 var CHILD_ENV = { PI_OFFLINE: "1", PI_TELEMETRY: "0" };
 var IDENTITY_ENV = ["SUBZERO_AGENT_NAME", "SUBZERO_TASK_ID", "SUBZERO_PROJECT_ROOT"];
+var RUN_TASK_ENV = "SUBZERO_RUN_TASK";
 function identityVariables(identity) {
   return { SUBZERO_AGENT_NAME: identity.agentName, SUBZERO_TASK_ID: identity.taskId, SUBZERO_PROJECT_ROOT: identity.projectRoot };
 }
@@ -27983,6 +28042,8 @@ function identityOf(agent, taskId, projectRoot) {
 function piEnvironment(inherited, options = {}) {
   const env = { ...inherited };
   for (const name of IDENTITY_ENV) delete env[name];
+  delete env[RUN_TASK_ENV];
+  if (options.runTask !== void 0) env[RUN_TASK_ENV] = options.runTask;
   if (options.childEnv !== false) Object.assign(env, CHILD_ENV);
   if (options.identity !== void 0) Object.assign(env, identityVariables(options.identity));
   return env;
@@ -27991,7 +28052,7 @@ function attachAssignments(identity) {
   return { ...CHILD_ENV, ...identityVariables(identity) };
 }
 function childEnvNames() {
-  return [...Object.keys(CHILD_ENV), ...IDENTITY_ENV];
+  return [...Object.keys(CHILD_ENV), ...IDENTITY_ENV, RUN_TASK_ENV];
 }
 var WHERE = "hosts.pi.extensions in the global file";
 var NAMED_WHERE = "hosts.pi.named_extensions in the global file";
@@ -28118,11 +28179,318 @@ function attachCommand(spec) {
   return out;
 }
 
+// src/pi/activity.ts
+var RunActivity = class {
+  constructor(now = Date.now) {
+    this.now = now;
+    this.lastEventMs = now();
+  }
+  now;
+  lastEventMs;
+  open = /* @__PURE__ */ new Map();
+  finishedTool;
+  rounds = 0;
+  tokenMeasure = { unavailable: "pi has not reported tokens yet" };
+  contextMeasure = { unavailable: "pi has not reported context use yet" };
+  /**
+   * Note one pi event. A response to a command of the driver is not activity of the child, so it never moves the
+   * clock. An event of any other type does, including one the driver does not recognize. Returns the count of
+   * model rounds after this event.
+   */
+  onEvent(event) {
+    if (event.type === "response") return this.rounds;
+    this.lastEventMs = this.now();
+    const id = typeof event.toolCallId === "string" ? event.toolCallId : void 0;
+    switch (event.type) {
+      case "turn_start":
+        this.rounds += 1;
+        break;
+      case "tool_execution_start":
+        if (id !== void 0) this.open.set(id, { tool: String(event.toolName), startedMs: this.lastEventMs });
+        break;
+      case "tool_execution_end": {
+        const call = id === void 0 ? void 0 : this.open.get(id);
+        if (id !== void 0 && call !== void 0) {
+          this.open.delete(id);
+          this.finishedTool = call.tool;
+        }
+        break;
+      }
+    }
+    return this.rounds;
+  }
+  get piTurns() {
+    return this.rounds;
+  }
+  get lastEventAt() {
+    return this.lastEventMs;
+  }
+  get tokens() {
+    return this.tokenMeasure;
+  }
+  get contextPercent() {
+    return this.contextMeasure;
+  }
+  setTokens(tokens) {
+    this.tokenMeasure = tokens;
+  }
+  setContextPercent(percent) {
+    this.contextMeasure = percent;
+  }
+  /** The earliest-started tool that is still open. */
+  activeTool() {
+    let earliest;
+    for (const call of this.open.values()) if (earliest === void 0 || call.startedMs < earliest.startedMs) earliest = call;
+    return earliest;
+  }
+  /** The tool a message names, with a note when it is still open. */
+  describeLastTool() {
+    const open3 = this.activeTool();
+    if (open3 !== void 0) return `${open3.tool} (still running)`;
+    return this.finishedTool ?? "none";
+  }
+  status() {
+    const active = this.activeTool();
+    return {
+      piTurns: this.rounds,
+      ...active !== void 0 ? { activeTool: { tool: active.tool, startedAt: new Date(active.startedMs).toISOString() } } : {},
+      lastEventAt: new Date(this.lastEventMs).toISOString(),
+      tokens: this.tokenMeasure,
+      contextPercent: this.contextMeasure,
+      updatedAt: new Date(this.now()).toISOString()
+    };
+  }
+};
+
+// src/pi/leftovers.ts
+import { execFile } from "node:child_process";
+import { readFileSync as readFileSync2, readlinkSync } from "node:fs";
+import path3 from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+var run = promisify(execFile);
+var REPORT_ENTRIES = 5;
+var COMMAND_LIMIT = 100;
+var LEFTOVER_GRACE_MS = 3e3;
+var KILL_WAIT_MS = 1e3;
+var POLL_MS = 50;
+function supportedPlatform() {
+  return process.platform === "darwin" || process.platform === "linux";
+}
+async function findLeftovers(inspector, query) {
+  const processes = await inspector.list();
+  const parentOf = new Map(processes.map((p) => [p.pid, p.ppid]));
+  const ancestors = /* @__PURE__ */ new Set();
+  for (let pid = process.pid; pid > 1 && !ancestors.has(pid); pid = parentOf.get(pid) ?? 0) ancestors.add(pid);
+  const never2 = /* @__PURE__ */ new Set([...query.excludePids, ...ancestors]);
+  const tag = `${RUN_TASK_ENV}=${query.taskId}`;
+  const candidates = processes.filter((p) => p.pid > 1 && !never2.has(p.pid) && !p.state.startsWith("Z"));
+  const found = [];
+  const unreadable = [];
+  for (const p of candidates) {
+    if (p.environment === null) unreadable.push(p);
+    else if (p.environment.includes(tag)) found.push({ info: p, byWorkingDirectory: false });
+  }
+  const fallback = unreadable.filter((p) => p.ppid === 1);
+  if (query.worktree !== void 0 && fallback.length > 0) {
+    const cwds = await inspector.workingDirectories(fallback.map((p) => p.pid)).catch(() => /* @__PURE__ */ new Map());
+    for (const p of fallback) {
+      const cwd = cwds.get(p.pid);
+      if (cwd !== void 0 && inside(cwd, query.worktree)) found.push({ info: p, byWorkingDirectory: true });
+    }
+  }
+  return found.sort((a, b) => a.info.pid - b.info.pid);
+}
+function inside(directory, root) {
+  const real = realPathOf(directory);
+  return real === root || real.startsWith(root.endsWith(path3.sep) ? root : root + path3.sep);
+}
+async function stillRuns(inspector, target) {
+  const now = await inspector.probe(target.pid).catch(() => null);
+  return now !== null && !now.state.startsWith("Z") && now.startTime === target.startTime;
+}
+var RESCAN_ROUNDS = 3;
+var identityOf2 = (info) => `${info.pid}:${info.startTime}`;
+async function killLeftovers(inspector, found, graceMs, rescan) {
+  const signalled = [];
+  const refused = [];
+  const same = await Promise.all(found.map((target) => stillRuns(inspector, target.info)));
+  for (const target of found.filter((_, i) => same[i])) {
+    try {
+      inspector.signal(target.info.pid, "SIGTERM");
+      signalled.push(target);
+    } catch {
+      if (await stillRuns(inspector, target.info)) refused.push(target);
+    }
+  }
+  let alive = await waitUntilGone(inspector, signalled, graceMs);
+  for (const target of alive) {
+    if (!await stillRuns(inspector, target.info)) continue;
+    try {
+      inspector.signal(target.info.pid, "SIGKILL");
+    } catch {
+    }
+  }
+  alive = await waitUntilGone(inspector, alive, KILL_WAIT_MS);
+  const known = new Set(found.map((target) => identityOf2(target.info)));
+  for (let round = 0; rescan !== void 0 && round < RESCAN_ROUNDS; round += 1) {
+    const fresh = (await rescan().catch(() => [])).filter((target) => !known.has(identityOf2(target.info)));
+    if (fresh.length === 0) break;
+    const hit = [];
+    for (const target of fresh) {
+      known.add(identityOf2(target.info));
+      if (!await stillRuns(inspector, target.info)) continue;
+      try {
+        inspector.signal(target.info.pid, "SIGKILL");
+        signalled.push(target);
+        hit.push(target);
+      } catch {
+        if (await stillRuns(inspector, target.info)) refused.push(target);
+      }
+    }
+    alive = [...alive, ...await waitUntilGone(inspector, hit, KILL_WAIT_MS)];
+  }
+  const survivors = new Set(alive);
+  return { killed: signalled.filter((t) => !survivors.has(t)), running: [...alive, ...refused] };
+}
+async function waitUntilGone(inspector, targets, ms) {
+  let alive = [...targets];
+  const end = Date.now() + ms;
+  while (alive.length > 0) {
+    const running = await Promise.all(alive.map((target) => stillRuns(inspector, target.info)));
+    alive = alive.filter((_, i) => running[i]);
+    if (alive.length === 0 || Date.now() >= end) break;
+    await sleep(Math.min(POLL_MS, Math.max(1, end - Date.now())));
+  }
+  return alive;
+}
+function cleanCommand(command) {
+  const oneLine2 = command.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  return oneLine2.length > COMMAND_LIMIT ? `${oneLine2.slice(0, COMMAND_LIMIT - 1)}\u2026` : oneLine2;
+}
+function entryOf(target) {
+  return {
+    pid: target.info.pid,
+    command: cleanCommand(target.info.command),
+    memoryKb: target.info.rssKb,
+    ...target.byWorkingDirectory ? { byWorkingDirectory: true } : {}
+  };
+}
+function buildReport(killed, running) {
+  if (killed.length === 0 && running.length === 0) return void 0;
+  const killedMore = killed.length - REPORT_ENTRIES;
+  const runningMore = running.length - REPORT_ENTRIES;
+  return {
+    killed: killed.slice(0, REPORT_ENTRIES).map(entryOf),
+    ...killedMore > 0 ? { killedMore } : {},
+    running: running.slice(0, REPORT_ENTRIES).map(entryOf),
+    ...runningMore > 0 ? { runningMore } : {}
+  };
+}
+var PLAIN_ROW = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d+\s+\d{1,2}:\d\d:\d\d\s+\d{4})\s+(.*)$/;
+function parsePlainRows(text) {
+  const rows = [];
+  for (const line of text.split("\n")) {
+    const m = PLAIN_ROW.exec(line);
+    if (m === null) continue;
+    rows.push({ pid: Number(m[1]), ppid: Number(m[2]), state: m[3], rssKb: Number(m[4]), startTime: m[5].replace(/\s+/g, " "), command: m[6].trimEnd() });
+  }
+  return rows;
+}
+function pairWithEnvironment(plain, extended2) {
+  return plain.map((row) => {
+    const full = extended2.get(row.pid);
+    const environment = full !== void 0 && full.length > row.command.length && full.startsWith(`${row.command} `) ? full.slice(row.command.length + 1).split(" ").filter(Boolean) : null;
+    return { ...row, environment };
+  });
+}
+function parseExtendedRows(text) {
+  const rows = /* @__PURE__ */ new Map();
+  for (const line of text.split("\n")) {
+    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (m !== null) rows.set(Number(m[1]), m[2].trimEnd());
+  }
+  return rows;
+}
+function parseLsof(text) {
+  const dirs = /* @__PURE__ */ new Map();
+  let pid;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1));
+    else if (line.startsWith("n") && pid !== void 0) dirs.set(pid, line.slice(1));
+  }
+  return dirs;
+}
+var COMMAND_TIMEOUT_MS = 1e4;
+async function outputOf(program, args, timeoutMs) {
+  try {
+    const env = { ...process.env, LC_ALL: "C", LANG: "C" };
+    return (await run(program, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env, timeout: timeoutMs, killSignal: "SIGKILL" })).stdout;
+  } catch (err) {
+    const failed2 = err;
+    if (failed2.code === 1 && typeof failed2.stdout === "string") return failed2.stdout;
+    throw err;
+  }
+}
+var PLAIN_COLUMNS = "pid=,ppid=,stat=,rss=,lstart=,command=";
+function uid() {
+  return String(process.getuid?.() ?? "");
+}
+var SystemProcesses = class {
+  constructor(commandTimeoutMs = COMMAND_TIMEOUT_MS) {
+    this.commandTimeoutMs = commandTimeoutMs;
+  }
+  commandTimeoutMs;
+  async list() {
+    if (!supportedPlatform()) throw new Error(`leftover processes are not looked for on ${process.platform}`);
+    const plainText = outputOf("ps", ["-ww", "-u", uid(), "-o", PLAIN_COLUMNS], this.commandTimeoutMs);
+    const plain = parsePlainRows(await plainText);
+    if (plain.length === 0) throw new Error("ps printed no process row that could be read");
+    if (process.platform === "linux") {
+      return plain.map((row) => ({ ...row, environment: readProcEnvironment(row.pid) }));
+    }
+    const extendedText = outputOf("ps", ["-E", "-ww", "-u", uid(), "-o", "pid=,command="], this.commandTimeoutMs);
+    return pairWithEnvironment(plain, parseExtendedRows(await extendedText));
+  }
+  async workingDirectories(pids) {
+    if (process.platform === "linux") {
+      const dirs = /* @__PURE__ */ new Map();
+      for (const pid of pids) {
+        try {
+          dirs.set(pid, readlinkSync(`/proc/${pid}/cwd`));
+        } catch {
+        }
+      }
+      return dirs;
+    }
+    return pids.length === 0 ? /* @__PURE__ */ new Map() : parseLsof(await outputOf("lsof", ["-a", "-d", "cwd", "-Fpn", "-p", pids.join(",")], this.commandTimeoutMs));
+  }
+  async probe(pid) {
+    try {
+      const rows = parsePlainRows(await outputOf("ps", ["-ww", "-p", String(pid), "-o", PLAIN_COLUMNS], this.commandTimeoutMs));
+      const row = rows.find((r) => r.pid === pid);
+      return row === void 0 ? null : { state: row.state, startTime: row.startTime };
+    } catch {
+      return null;
+    }
+  }
+  signal(pid, signal) {
+    process.kill(pid, signal);
+  }
+};
+function readProcEnvironment(pid) {
+  try {
+    return readFileSync2(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
 // src/pi/overlay.ts
 import { cpSync, existsSync, statSync as statSync3 } from "node:fs";
-import path3 from "node:path";
+import path4 from "node:path";
 function overlayFolder(driverFilesFolder) {
-  return path3.join(driverFilesFolder, "skills");
+  return path4.join(driverFilesFolder, "skills");
 }
 function missingSkills(skills) {
   return skills.filter((skill) => {
@@ -28136,7 +28504,7 @@ function missingSkills(skills) {
 function prepareOverlay(driverFilesFolder, skills) {
   const root = overlayFolder(driverFilesFolder);
   return skills.map((skill) => {
-    const target = path3.join(root, skill.name);
+    const target = path4.join(root, skill.name);
     if (!existsSync(target)) cpSync(skill.folder, target, { recursive: true, dereference: true });
     return target;
   });
@@ -28256,6 +28624,11 @@ var PiRpcClient = class {
 // src/pi/driver.ts
 var PI_HOST = "pi";
 var MESSAGE_LIMIT = 300;
+var LIVE_INTERVAL_MS = 5e3;
+var STATS_THROTTLE_MS = 1e3;
+var STATS_READ_MS = 1e4;
+var STATS_FAILURES_ALLOWED = 3;
+var ZERO_USAGE_MESSAGES = 3;
 var STDERR_TAIL_LIMIT = 4e3;
 var MAX_TIMER_MS = 2147483647;
 var LIST_TIMEOUT_MS = 3e4;
@@ -28483,18 +28856,18 @@ var PiDriver = class {
     if (!sessionFileExists(request.sessionsFolder, request.taskId)) throw new SessionMissingError(request.taskId);
     return this.begin(new PiChildRun(this, this.options, request, onEvent, message));
   }
-  begin(run2) {
-    this.live.add(run2);
-    const outcome = run2.execute().finally(() => this.live.delete(run2));
+  begin(run3) {
+    this.live.add(run3);
+    const outcome = run3.execute().finally(() => this.live.delete(run3));
     return {
       outcome,
-      cancel: () => run2.requestStop({ status: "cancelled" }),
-      steer: (message) => run2.steer(message)
+      cancel: () => run3.requestStop({ status: "cancelled" }),
+      steer: (message) => run3.steer(message)
     };
   }
   /** Last resort when this process must exit now: SIGKILL every live child run. */
   killAll() {
-    for (const run2 of this.live) run2.forceKill();
+    for (const run3 of this.live) run3.forceKill();
     for (const probe of this.probes) probe.kill();
   }
 };
@@ -28586,10 +28959,10 @@ function checkFailed(kind, message) {
   return { ok: false, kind, message: bounded(message) };
 }
 function hostModels(data) {
-  const list = data?.models;
-  if (!Array.isArray(list)) throw new Error("pi returned a malformed model list: it has no models array");
-  if (list.length === 0) throw new Error(NO_MODELS);
-  return list.map((model, i) => hostModel(model, i));
+  const list2 = data?.models;
+  if (!Array.isArray(list2)) throw new Error("pi returned a malformed model list: it has no models array");
+  if (list2.length === 0) throw new Error(NO_MODELS);
+  return list2.map((model, i) => hostModel(model, i));
 }
 function hostModel(model, index) {
   const named = (value) => typeof value === "string" && value !== "";
@@ -28680,6 +29053,7 @@ var PiChildRun = class {
   unknownModel = false;
   sessionFile;
   timer = null;
+  idleTimer = null;
   log;
   /** The usage baseline of a resumed run: pi's session stats before the prompt. Null when pi gave none. */
   baseline;
@@ -28692,6 +29066,17 @@ var PiChildRun = class {
   deliveredSteers = [];
   steeringQueue = [];
   unreadSteers = [];
+  /** What the child is doing, noted from every pi event. */
+  activity = new RunActivity();
+  liveTimer = null;
+  lastLiveAt = Number.NEGATIVE_INFINITY;
+  statsTimer = null;
+  statsInFlight = false;
+  statsAgain = false;
+  lastStatsAt = Number.NEGATIVE_INFINITY;
+  statsFailures = 0;
+  assistantMessages = 0;
+  tokensUnavailable = false;
   /** The first termination wins; a stop after agent_settled changes nothing. */
   requestStop(stop) {
     if (this.stop !== null || this.settledSeen || this.finished) return;
@@ -28752,6 +29137,31 @@ var PiChildRun = class {
     };
     this.timer = setTimeout(checkDeadline, Math.min(agent.timeout * 1e3, MAX_TIMER_MS));
   }
+  /**
+   * The idle limit: one timer from spawn, never restarted by an event. When it fires it compares the age of the
+   * last event with the limit and either trips or sleeps for the remainder, so an event costs the timer nothing.
+   * It starts at spawn, so time spent Pending never counts, and a steer does not touch it.
+   */
+  armIdle() {
+    const limit = this.request.agent.idleTimeout;
+    if (limit === void 0) return;
+    const check2 = () => {
+      this.idleTimer = null;
+      if (this.stop !== null || this.finished || this.settledSeen) return;
+      const age = Date.now() - this.activity.lastEventAt;
+      const remaining = limit * 1e3 - age;
+      if (remaining > 0) {
+        this.idleTimer = setTimeout(check2, Math.min(remaining, MAX_TIMER_MS));
+        return;
+      }
+      this.requestStop(this.trip("idle_timeout", `idle_timeout ${limit}s: no pi event for ${Math.round(age / 1e3)}s`));
+    };
+    this.idleTimer = setTimeout(check2, Math.min(limit * 1e3, MAX_TIMER_MS));
+  }
+  /** A stop for a passed limit: the limit, what was seen, and the tool that was last active. */
+  trip(failureKind, what) {
+    return { status: "failed", failureKind, message: bounded(`${what}; last active tool: ${this.activity.describeLastTool()}`) };
+  }
   async execute() {
     try {
       return await this.main();
@@ -28759,6 +29169,9 @@ var PiChildRun = class {
       this.finished = true;
       this.triggerEnded();
       if (this.timer !== null) clearTimeout(this.timer);
+      if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+      if (this.liveTimer !== null) clearTimeout(this.liveTimer);
+      if (this.statsTimer !== null) clearTimeout(this.statsTimer);
       this.signalGroup("SIGKILL");
     }
   }
@@ -28776,11 +29189,11 @@ var PiChildRun = class {
     if (problem !== void 0) return failed("error", problem);
     if (this.stop !== null) return this.stoppedBeforeSpawn();
     const overlay = prepareOverlay(driverFilesFolder, agent.skills);
-    const agentDir = this.options.piAgentDir ?? env.PI_CODING_AGENT_DIR ?? path4.join(homedir(), ".pi", "agent");
-    if (existsSync2(path4.join(agentDir, "SYSTEM.md"))) {
+    const agentDir = this.options.piAgentDir ?? env.PI_CODING_AGENT_DIR ?? path5.join(homedir(), ".pi", "agent");
+    if (existsSync2(path5.join(agentDir, "SYSTEM.md"))) {
       this.emit({
         kind: "warning",
-        message: `${path4.join(agentDir, "SYSTEM.md")} exists and reaches the child: -nc does not cover it`
+        message: `${path5.join(agentDir, "SYSTEM.md")} exists and reaches the child: -nc does not cover it`
       });
     }
     const command = [
@@ -28799,6 +29212,7 @@ var PiChildRun = class {
     if (this.stop !== null) return this.stoppedBeforeSpawn();
     this.spawnChild(command);
     this.armTimer();
+    this.armIdle();
     const state = await this.race(this.client.send({ type: "get_state" }));
     if (state.kind !== "value") return this.interrupted(state.kind);
     this.ready = true;
@@ -28816,6 +29230,7 @@ var PiChildRun = class {
       const stats2 = await this.race(this.client.send({ type: "get_session_stats" }));
       if (stats2.kind !== "value") return this.interrupted(stats2.kind);
       this.baseline = stats2.value.success ? stats2.value.data ?? null : null;
+      if (this.baseline === null) this.markTokensUnavailable("pi did not report the usage before this turn");
     }
     const prompt = await this.race(
       this.client.send({ type: "prompt", message: this.resumeMessage ?? brief }, (response) => {
@@ -28823,6 +29238,7 @@ var PiChildRun = class {
         this.promptSent = true;
         this.emit({ kind: "prompt_sent" });
         this.triggerPromptSent();
+        this.noteLive();
       })
     );
     if (prompt.kind !== "value") return this.interrupted(prompt.kind);
@@ -28838,14 +29254,15 @@ var PiChildRun = class {
     this.client.close();
     await this.waitExitOrKill();
     await this.emitRunExited();
-    return this.settledOutcome(text?.text ?? null, stats);
+    const leftovers = await this.sweep(false);
+    return { ...this.settledOutcome(text?.text ?? null, stats), ...leftovers !== void 0 ? { leftovers } : {} };
   }
   spawnChild(command) {
     const [program, ...args] = command;
     const { agent, taskId, projectRoot, workingDirectory } = this.request;
     const child = spawn(program, args, {
       cwd: workingDirectory ?? projectRoot,
-      env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot) }),
+      env: piEnvironment(this.options.env ?? process.env, { identity: identityOf(agent, taskId, projectRoot), runTask: taskId }),
       stdio: ["pipe", "pipe", "pipe"],
       detached: true
     });
@@ -28894,8 +29311,125 @@ var PiChildRun = class {
       return null;
     }
   }
+  // ---- live status ---------------------------------------------------------
+  /** True while a live report or a stats read still means something: after the prompt, before any end. */
+  liveRunning() {
+    return this.promptSent && !this.settledSeen && this.stop === null && !this.finished;
+  }
+  /**
+   * Something changed: report a live status now when the interval has passed since the last one, else once the
+   * interval is over (one trailing report carries the end of a burst). The first change after the prompt reports at
+   * once. Cheap when a report is already scheduled or not due.
+   */
+  noteLive() {
+    if (this.liveTimer !== null || !this.liveRunning()) return;
+    const wait = this.lastLiveAt + (this.options.liveIntervalMs ?? LIVE_INTERVAL_MS) - performance.now();
+    if (wait <= 0) {
+      this.emitLive();
+      return;
+    }
+    this.liveTimer = setTimeout(() => {
+      this.liveTimer = null;
+      this.emitLive();
+    }, wait);
+  }
+  emitLive() {
+    if (!this.liveRunning()) return;
+    this.lastLiveAt = performance.now();
+    this.emit({ kind: "live_status", status: this.activity.status() });
+  }
+  // ---- live usage ----------------------------------------------------------
+  /** The tokens of this turn cannot be measured: say so once, and let no limit trip on them. */
+  markTokensUnavailable(reason) {
+    if (this.tokensUnavailable) return;
+    this.tokensUnavailable = true;
+    this.activity.setTokens({ unavailable: reason });
+    if (this.request.agent.maxTokens !== void 0) {
+      this.emit({ kind: "warning", message: `max_tokens cannot be measured for this turn: ${reason}` });
+    }
+  }
+  /**
+   * Ask pi for its session stats after a finished message or a compaction: at most one read in flight and at most
+   * one a second, the reads of a burst folding into one trailing read. pi answers while a turn runs because it
+   * reads each stdin line without waiting for the one before.
+   */
+  requestStats() {
+    if (!this.liveRunning()) return;
+    if (this.statsInFlight) {
+      this.statsAgain = true;
+      return;
+    }
+    if (this.statsTimer !== null) return;
+    const wait = this.lastStatsAt + (this.options.statsThrottleMs ?? STATS_THROTTLE_MS) - performance.now();
+    if (wait <= 0) {
+      void this.readStats();
+      return;
+    }
+    this.statsTimer = setTimeout(() => {
+      this.statsTimer = null;
+      void this.readStats();
+    }, wait);
+  }
+  async readStats() {
+    if (!this.liveRunning() || this.exited) return;
+    this.statsInFlight = true;
+    this.lastStatsAt = performance.now();
+    let stats = null;
+    try {
+      const response = await withTimeout(this.client.send({ type: "get_session_stats" }), STATS_READ_MS);
+      stats = response?.success ? response.data ?? null : null;
+    } catch {
+      stats = null;
+    }
+    this.statsInFlight = false;
+    if (this.liveRunning()) {
+      this.takeStats(stats);
+      this.noteLive();
+      this.checkTokens();
+    }
+    if (this.statsAgain) {
+      this.statsAgain = false;
+      this.requestStats();
+    }
+  }
+  /** Stop the run when the tokens of this turn passed the limit. Never on a figure that is not available. */
+  checkTokens() {
+    const limit = this.request.agent.maxTokens;
+    const used = this.activity.tokens;
+    if (limit === void 0 || this.tokensUnavailable || typeof used !== "number" || used <= limit) return;
+    this.requestStop(this.trip("max_tokens", `max_tokens ${limit}: ${used} tokens used this turn`));
+  }
+  /** Fold one stats answer into the activity: the turn's tokens are pi's total less the baseline. */
+  takeStats(stats) {
+    const total = stats?.tokens?.total;
+    if (typeof total !== "number" || !Number.isFinite(total)) {
+      this.statsFailures += 1;
+      if (this.statsFailures >= STATS_FAILURES_ALLOWED) this.markTokensUnavailable("pi did not answer the stats reads of this turn");
+      return;
+    }
+    this.statsFailures = 0;
+    const percent = stats?.contextUsage?.percent;
+    this.activity.setContextPercent(typeof percent === "number" && Number.isFinite(percent) ? percent : { unavailable: "pi did not report context use" });
+    if (this.tokensUnavailable) return;
+    const before = this.baseline === void 0 ? 0 : this.baseline?.tokens?.total;
+    if (typeof before !== "number" || !Number.isFinite(before)) {
+      this.markTokensUnavailable("pi did not report the usage before this turn");
+      return;
+    }
+    if (total === 0 && this.assistantMessages >= ZERO_USAGE_MESSAGES) {
+      this.markTokensUnavailable("the provider reports no usage");
+      return;
+    }
+    this.activity.setTokens(total - before);
+  }
   // ---- pi events → domain events -----------------------------------------
   onPiEvent(event) {
+    const rounds = this.activity.onEvent(event);
+    this.noteLive();
+    const maxTurns = this.request.agent.maxTurns;
+    if (event.type === "turn_start" && maxTurns !== void 0 && rounds > maxTurns) {
+      this.requestStop(this.trip("max_turns", `max_turns ${maxTurns}: pi turn ${rounds} started`));
+    }
     switch (event.type) {
       case "tool_execution_start": {
         const target = targetPath(event.args);
@@ -28922,7 +29456,9 @@ var PiChildRun = class {
       }
       case "message_end": {
         const message = event.message;
+        this.requestStats();
         if (message?.role === "assistant") {
+          this.assistantMessages += 1;
           this.lastAssistant = message;
           const text = this.textBuffer || assistantText(message);
           if (text) this.emit({ kind: "agent_message", text });
@@ -28932,6 +29468,9 @@ var PiChildRun = class {
       }
       case "turn_end":
         this.emit({ kind: "turn_settled" });
+        return;
+      case "compaction_end":
+        this.requestStats();
         return;
       case "auto_retry_start":
         this.emit({ kind: "retrying", ...typeof event.attempt === "number" ? { attempt: event.attempt } : {} });
@@ -29039,8 +29578,10 @@ var PiChildRun = class {
       client.close();
       await this.waitExitOrKill();
     }
+    const leftovers = await this.sweep(true);
     await this.emitRunExited();
     return {
+      ...leftovers !== void 0 ? { leftovers } : {},
       lastAssistantText: text,
       usage: stats ? usageFromStats(stats, this.baseline) : unavailableUsage("pi did not report usage before it was stopped"),
       ...this.sessionFile !== void 0 ? { sessionFile: this.sessionFile } : {},
@@ -29058,7 +29599,12 @@ var PiChildRun = class {
     const exit = await this.exit;
     const tail = this.stderrTail.trim();
     if (tail !== "") this.emit({ kind: "stderr_tail", text: tail });
+    const leftovers = await this.sweep(true);
     await this.emitRunExited();
+    const outcome = this.crashedOutcome(exit);
+    return leftovers !== void 0 ? { ...outcome, leftovers } : outcome;
+  }
+  crashedOutcome(exit) {
     const usage = unavailableUsage("pi exited before it reported usage");
     const session = this.sessionFile !== void 0 ? { sessionFile: this.sessionFile } : {};
     if (this.spawnError !== null) {
@@ -29075,6 +29621,27 @@ var PiChildRun = class {
     }
     const how = exit.signal !== null ? `signal ${exit.signal}` : `code ${exit.code}`;
     return { ...session, lastAssistantText: null, usage, status: "failed", failureKind: "crashed", message: bounded(`pi exited mid-turn with ${how}`) };
+  }
+  /**
+   * Look for the processes the run left behind, by the run tag of its task, once pi has exited. With `kill` they
+   * get SIGTERM and then SIGKILL; without it they are only listed. A failed look is a warning and leaves the
+   * report unset, and never fails or holds up the run beyond its own waits.
+   */
+  async sweep(kill) {
+    if (this.spawnError !== null || this.child?.pid === void 0) return void 0;
+    const { taskId, workingDirectory, projectRoot } = this.request;
+    try {
+      const inspector = this.options.processes ?? new SystemProcesses();
+      const worktree = workingDirectory !== void 0 && path5.resolve(workingDirectory) !== path5.resolve(projectRoot) ? realPathOf(workingDirectory) : void 0;
+      const query = { taskId, excludePids: [process.pid, this.child.pid], ...worktree !== void 0 ? { worktree } : {} };
+      const found = await findLeftovers(inspector, query);
+      if (!kill) return buildReport([], found);
+      const { killed, running } = await killLeftovers(inspector, found, this.options.leftoverGraceMs ?? LEFTOVER_GRACE_MS, () => findLeftovers(inspector, query));
+      return buildReport(killed, running);
+    } catch (err) {
+      this.emit({ kind: "warning", message: bounded(`could not look for leftover processes: ${err.message}`) });
+      return void 0;
+    }
   }
   /** Every path that ends a spawned child reports its exit, once. */
   async emitRunExited() {
@@ -29154,13 +29721,13 @@ function failed(failureKind, message) {
 }
 function expectedSkillName(folder) {
   try {
-    const text = readFileSync2(path4.join(folder, "SKILL.md"), "utf8");
+    const text = readFileSync3(path5.join(folder, "SKILL.md"), "utf8");
     const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
     const name = match ? (0, import_yaml2.parse)(match[1])?.name : void 0;
     if (typeof name === "string" && name !== "") return name;
   } catch {
   }
-  return path4.basename(folder);
+  return path5.basename(folder);
 }
 function verifySkills(expected, response) {
   if (!response.success) return bounded(`get_commands failed: ${response.error ?? "no reason given"}`);
@@ -29256,8 +29823,8 @@ function readUsage(stats) {
   };
 }
 function bounded(text) {
-  const oneLine = text.replace(/\s+/g, " ").trim();
-  return oneLine.length > MESSAGE_LIMIT ? `${oneLine.slice(0, MESSAGE_LIMIT - 1)}\u2026` : oneLine;
+  const oneLine2 = text.replace(/\s+/g, " ").trim();
+  return oneLine2.length > MESSAGE_LIMIT ? `${oneLine2.slice(0, MESSAGE_LIMIT - 1)}\u2026` : oneLine2;
 }
 function withTimeout(promise2, ms) {
   let timer;
@@ -29269,8 +29836,8 @@ function withTimeout(promise2, ms) {
 
 // src/cli/cli.ts
 import { spawn as spawn2 } from "node:child_process";
-import path8 from "node:path";
-import { parseArgs } from "node:util";
+import path14 from "node:path";
+import { parseArgs as parseArgs2 } from "node:util";
 
 // src/core/ids.ts
 import { randomBytes } from "node:crypto";
@@ -29285,6 +29852,566 @@ function newTaskId() {
 function isTaskId(value) {
   return TASK_ID_PATTERN.test(value);
 }
+
+// src/skill-source/verbs.ts
+import { parseArgs } from "node:util";
+
+// src/skill-source/install.ts
+import { chmod as chmod2, cp, lstat as lstat3, mkdir as mkdir2, readdir as readdir3, readFile as readFile2, rename, rm as rm3 } from "node:fs/promises";
+import path10 from "node:path";
+import { randomBytes as randomBytes3 } from "node:crypto";
+
+// src/skill-source/parse.ts
+import os3 from "node:os";
+import path6 from "node:path";
+var SourceError = class extends Error {
+  constructor(code2, message) {
+    super(message);
+    this.code = code2;
+    this.name = "SourceError";
+  }
+  code;
+};
+var ACCEPTED_FORMS = "a github.com folder link such as https://github.com/<owner>/<repo>/tree/<branch, tag or commit>/<folder> of a public repository, or the path of a local folder that holds a SKILL.md and starts with /, ~/, ./ or ../";
+var MAX_FILES = 200;
+var MAX_BYTES = 5 * 1024 * 1024;
+var MAX_PATH_LENGTH = 200;
+var MAX_PART_LENGTH = 100;
+var SKILL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+var isSkillName = (name) => SKILL_NAME.test(name);
+var COMMIT_ID = /^[0-9a-fA-F]{40}$/;
+var OWNER_OR_REPO = /^[A-Za-z0-9_.-]+$/;
+var CONTROL_CHARACTER = /[\u0000-\u001f\u007f\u2028\u2029]/;
+var FORBIDDEN_CHARACTER = /[\u0000-\u001f\u007f\u2028\u2029\\]/;
+var refuse = (what) => {
+  throw new SourceError("bad_source", `${what}. A skill source is ${ACCEPTED_FORMS}.`);
+};
+function plainSegments(words, what) {
+  for (const word of words) if (word === "" || word === "." || word === "..") refuse(`${what} has an empty, "." or ".." part`);
+  return words;
+}
+function parseSource(input2, base, home = os3.homedir()) {
+  const text = input2.trim();
+  if (text === "") return refuse("no skill source was given");
+  if (CONTROL_CHARACTER.test(text)) return refuse("the source holds a control character or a line break");
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
+    const link = /^https:\/\/github\.com\/([^/?#%\\]+)\/([^/?#%\\]+)\/tree\/([^?#%\\]+?)\/?$/.exec(text);
+    if (link === null) return refuse("the link is not a https://github.com/<owner>/<repo>/tree/<ref>/<folder> link");
+    const [, owner, repo, rest] = link;
+    if (!OWNER_OR_REPO.test(owner) || !OWNER_OR_REPO.test(repo) || owner === "." || owner === ".." || repo === "." || repo === "..") {
+      return refuse("the owner or repository name is not valid");
+    }
+    if (FORBIDDEN_CHARACTER.test(rest)) return refuse("the link holds a control character or a backslash");
+    const segments = plainSegments(rest.split("/"), "the link path");
+    if (segments.length < 2) return refuse("the link names no folder (a repository root is refused)");
+    return { kind: "github", owner, repo, segments, url: `https://github.com/${owner}/${repo}/tree/${segments.join("/")}` };
+  }
+  if (FORBIDDEN_CHARACTER.test(text)) return refuse("the path holds a control character, a line break or a backslash");
+  if (text.startsWith("~/")) return { kind: "local", path: path6.resolve(home, text.slice(2)) };
+  if (path6.isAbsolute(text)) return { kind: "local", path: path6.resolve(text) };
+  if (text.startsWith("./") || text.startsWith("../")) return { kind: "local", path: path6.resolve(base, text) };
+  return refuse(`"${text.length > 80 ? `${text.slice(0, 80)}...` : text}" is not a link or a local folder path`);
+}
+function splitRef(segments, refs) {
+  const first = segments[0];
+  if (COMMIT_ID.test(first)) {
+    if (segments.length < 2) return void 0;
+    return { fetch: first.toLowerCase(), folder: segments.slice(1), name: first.toLowerCase() };
+  }
+  for (let count = segments.length - 1; count >= 1; count -= 1) {
+    const name = segments.slice(0, count).join("/");
+    if (refs.heads.has(name)) return { fetch: `refs/heads/${name}`, folder: segments.slice(count), name };
+    if (refs.tags.has(name)) return { fetch: `refs/tags/${name}`, folder: segments.slice(count), name };
+  }
+  return void 0;
+}
+function badEntryPath(entry) {
+  if (entry === "") return "an empty path";
+  if (FORBIDDEN_CHARACTER.test(entry)) return "a path with a control character, a line break or a backslash";
+  if (entry.startsWith("/")) return "an absolute path";
+  const parts = entry.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) return "a path that is not normalized";
+  if (parts.some((part) => part.toLowerCase() === ".git")) return "a path with a .git part";
+  if (entry.length > MAX_PATH_LENGTH || parts.some((part) => part.length > MAX_PART_LENGTH)) return "a path that is too long";
+  return void 0;
+}
+function caseDuplicate(paths) {
+  const seen = /* @__PURE__ */ new Map();
+  for (const entry of paths) {
+    const key = entry.toLowerCase();
+    const earlier = seen.get(key);
+    if (earlier !== void 0) return [earlier, entry];
+    seen.set(key, entry);
+  }
+  return void 0;
+}
+function oneLine(text, limit = 200) {
+  const flat = text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  return flat.length > limit ? `${flat.slice(0, limit - 3)}...` : flat;
+}
+
+// src/skill-source/stage.ts
+import { isUtf8 } from "node:buffer";
+import { createHash, randomBytes as randomBytes2 } from "node:crypto";
+import { lstat as lstat2, mkdir, readdir as readdir2, rm as rm2, stat as stat2, writeFile, chmod } from "node:fs/promises";
+import os5 from "node:os";
+import path9 from "node:path";
+
+// src/skill-source/frontmatter.ts
+var import_yaml3 = __toESM(require_dist(), 1);
+function frontmatter(text) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  if (match === null) return { name: "", description: "" };
+  try {
+    const doc = (0, import_yaml3.parse)(match[1]);
+    const pick2 = (key) => typeof doc?.[key] === "string" ? doc[key].trim() : "";
+    return { name: pick2("name"), description: pick2("description") };
+  } catch {
+    return { name: "", description: "" };
+  }
+}
+
+// src/skill-source/github.ts
+import { execFile as execFile2 } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import os4 from "node:os";
+import path7 from "node:path";
+var KEPT = ["PATH", "LANG", "LANGUAGE", "TMPDIR", "TZ", "SYSTEMROOT", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"];
+function gitEnvironment(home, options = {}) {
+  const source = options.environment ?? process.env;
+  const env = {};
+  for (const key of Object.keys(source)) if (KEPT.includes(key) || key.startsWith("LC_")) env[key] = source[key];
+  env.HOME = home;
+  env.XDG_CONFIG_HOME = path7.join(home, ".config");
+  env.GIT_CONFIG_GLOBAL = os4.devNull;
+  env.GIT_CONFIG_NOSYSTEM = "1";
+  env.GIT_TERMINAL_PROMPT = "0";
+  env.GIT_LITERAL_PATHSPECS = "1";
+  env.GIT_ALLOW_PROTOCOL = options.fixture?.allowProtocols ?? "https";
+  return { ...env, ...options.fixture?.env ?? {} };
+}
+var SAFE_CONFIG = ["-c", "credential.helper=", "-c", "core.askPass=", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "core.fsmonitor=false"];
+var defaultRun = (args, { cwd, env }) => new Promise((resolve, reject) => {
+  execFile2("git", [...SAFE_CONFIG, ...args], { cwd, env, encoding: "buffer", maxBuffer: 64 * 1024 * 1024, timeout: 12e4 }, (error62, stdout, stderr) => {
+    if (error62 === null) {
+      resolve(stdout);
+      return;
+    }
+    const detail = stderr.toString("utf8").split("\n").map((line) => line.trim()).find((line) => line !== "") ?? error62.message;
+    reject(new Error(error62.code === "ENOENT" ? "git is not installed" : detail));
+  });
+});
+function parseRefs(text) {
+  const heads = /* @__PURE__ */ new Set();
+  const tags = /* @__PURE__ */ new Set();
+  for (const line of text.split("\n")) {
+    const name = line.split("	")[1];
+    if (name === void 0 || name.endsWith("^{}")) continue;
+    if (name.startsWith("refs/heads/")) heads.add(name.slice("refs/heads/".length));
+    else if (name.startsWith("refs/tags/")) tags.add(name.slice("refs/tags/".length));
+  }
+  return { heads, tags };
+}
+function parseTree(output2, folder) {
+  const entries = [];
+  const skipped = [];
+  for (const record2 of output2.toString("utf8").split("\0")) {
+    if (record2 === "") continue;
+    const tab = record2.indexOf("	");
+    const [mode, type, id, size] = record2.slice(0, tab).split(/\s+/);
+    const full = record2.slice(tab + 1);
+    if (full === folder) throw new SourceError("unreadable", `${folder} is a file, not a folder`);
+    if (!full.startsWith(`${folder}/`)) throw new SourceError("bad_source", `the listing holds a path outside the folder: ${JSON.stringify(full)}`);
+    const relative = full.slice(folder.length + 1);
+    const reason = badEntryPath(relative);
+    if (reason !== void 0) throw new SourceError("bad_source", `the folder holds ${reason}: ${JSON.stringify(full)}`);
+    if (mode === "120000") skipped.push({ path: relative, kind: "link" });
+    else if (mode === "160000" || type === "commit") skipped.push({ path: relative, kind: "submodule" });
+    else if (type === "blob" && (mode === "100644" || mode === "100755")) entries.push({ path: relative, size: Number(size), executable: mode === "100755", handle: id });
+    else skipped.push({ path: relative, kind: "special" });
+  }
+  return { entries, skipped };
+}
+async function openGithub(source, options = {}) {
+  const run3 = options.run ?? defaultRun;
+  const repoUrl = `https://github.com/${source.owner}/${source.repo}.git`;
+  const work = await mkdtemp(path7.join(options.tempRoot ?? os4.tmpdir(), "subzero-skill-git-"));
+  const env = gitEnvironment(work, options);
+  const git = async (args) => run3(args, { cwd: work, env });
+  const unreadable = (err) => {
+    throw new SourceError("unreadable", `could not read ${repoUrl}: ${err.message}`);
+  };
+  const dispose = async () => {
+    await rm(work, { recursive: true, force: true });
+  };
+  try {
+    const first = source.segments[0];
+    let refs = { heads: /* @__PURE__ */ new Set(), tags: /* @__PURE__ */ new Set() };
+    if (!COMMIT_ID.test(first)) {
+      refs = parseRefs((await git(["ls-remote", "--heads", "--tags", repoUrl]).catch(unreadable)).toString("utf8"));
+    }
+    const choice = splitRef(source.segments, refs);
+    if (choice === void 0) throw new SourceError("unreadable", `${repoUrl} has no branch or tag at the start of ${source.segments.join("/")}`);
+    const folder = choice.folder.join("/");
+    await git(["init", "-q"]).catch(unreadable);
+    await git(["remote", "add", "origin", repoUrl]).catch(unreadable);
+    await git(["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", choice.fetch]).catch(unreadable);
+    const commit = (await git(["rev-parse", "FETCH_HEAD^{commit}"]).catch(unreadable)).toString("utf8").trim();
+    return {
+      origin: { kind: "github", url: source.url, commit, upstreamFolder: folder },
+      async list() {
+        const names = await git(["ls-tree", "-r", "-z", "--name-only", "FETCH_HEAD", "--", folder]).catch(unreadable);
+        const count = names.toString("utf8").split("\0").filter((name) => name !== "").length;
+        if (count > MAX_FILES) throw new SourceError("too_large", `the folder holds ${count} files; the ceiling is ${MAX_FILES}`);
+        const tree = await git(["ls-tree", "-r", "-l", "-z", "FETCH_HEAD", "--", folder]).catch(unreadable);
+        if (tree.length === 0) throw new SourceError("unreadable", `${repoUrl} has no folder ${folder} at ${commit}`);
+        return parseTree(tree, folder);
+      },
+      async read(entry) {
+        const bytes = await git(["cat-file", "blob", entry.handle]).catch(unreadable);
+        if (bytes.length !== entry.size) throw new SourceError("unreadable", `${entry.path} read ${bytes.length} bytes, not the ${entry.size} the tree listed`);
+        return bytes;
+      },
+      dispose
+    };
+  } catch (err) {
+    await dispose();
+    throw err;
+  }
+}
+
+// src/skill-source/local.ts
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
+import path8 from "node:path";
+async function openLocal(folder) {
+  let root;
+  try {
+    root = await realpath(folder);
+    if (!(await stat(root)).isDirectory()) throw new Error("not a folder");
+  } catch {
+    throw new SourceError("unreadable", `${folder} is not a folder that can be read`);
+  }
+  return {
+    origin: { kind: "local", path: root },
+    async list() {
+      const entries = [];
+      const skipped = [];
+      const walk = async (dir, prefix) => {
+        for (const name of (await readdir(dir)).sort()) {
+          const relative = prefix === "" ? name : `${prefix}/${name}`;
+          const reason = badEntryPath(relative);
+          if (reason !== void 0) throw new SourceError("bad_source", `the folder holds ${reason}: ${JSON.stringify(relative)}`);
+          const absolute = path8.join(dir, name);
+          const info = await lstat(absolute);
+          if (info.isSymbolicLink()) skipped.push({ path: relative, kind: "link" });
+          else if (info.isDirectory()) await walk(absolute, relative);
+          else if (info.isFile()) {
+            entries.push({ path: relative, size: info.size, executable: (info.mode & 73) !== 0, handle: absolute });
+            if (entries.length > MAX_FILES) throw new SourceError("too_large", `the folder holds more than ${MAX_FILES} files`);
+          } else skipped.push({ path: relative, kind: "special" });
+        }
+      };
+      await walk(root, "");
+      return { entries, skipped };
+    },
+    async read(entry) {
+      const bytes = await readFile(entry.handle);
+      if (bytes.length !== entry.size) throw new SourceError("unreadable", `${entry.path} changed while it was read`);
+      return bytes;
+    },
+    async dispose() {
+    }
+  };
+}
+
+// src/skill-source/stage.ts
+var SKILLS_FOLDER = path9.join(".agents", "subzero-skills");
+var STAGE_ID = /^[0-9a-f]{32}$/;
+var STAGE_MAX_AGE_MS = 24 * 60 * 60 * 1e3;
+var CONTEXT_SHARE = 0.2;
+var SCRIPT_EXTENSIONS = /* @__PURE__ */ new Set([".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".ts", ".rb", ".pl", ".ps1"]);
+var CLAUDE_TOOLS = /\b(Task|WebFetch|WebSearch|AskUserQuestion|TodoWrite|Skill|NotebookEdit)\b/g;
+var PI_TOOLS = /`(read|bash|edit|write|grep|find|ls)`/g;
+var LICENCE_FILE = /^(licen[cs]e|copying|notice)/i;
+var stagingRootDefault = () => path9.join(os5.tmpdir(), `subzero-skill-stage-${process.getuid?.() ?? "user"}`);
+async function requirePrivate(root) {
+  const info = await lstat2(root).catch(() => void 0);
+  if (info === void 0) return;
+  const uid2 = process.getuid?.();
+  if (!info.isDirectory() || uid2 !== void 0 && info.uid !== uid2 || (info.mode & 63) !== 0) {
+    throw new SourceError("stage_missing", `the staging folder ${root} is not a private folder of yours; remove it and stage again`);
+  }
+}
+var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+function classify(file2, bytes, executable) {
+  if (!isUtf8(bytes)) return "binary";
+  if (executable || bytes.subarray(0, 2).toString("latin1") === "#!" || SCRIPT_EXTENSIONS.has(path9.extname(file2).toLowerCase())) return "script";
+  return "text";
+}
+async function open2(source, deps) {
+  if (deps.open !== void 0) return deps.open(source);
+  return source.kind === "github" ? openGithub(source, deps.github) : openLocal(source.path);
+}
+async function cleanStaging(root, now) {
+  let names;
+  try {
+    names = await readdir2(root);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!STAGE_ID.test(name)) continue;
+    try {
+      if (now - (await stat2(path9.join(root, name))).mtimeMs > STAGE_MAX_AGE_MS) await rm2(path9.join(root, name), { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
+function skippedFlags(skipped) {
+  const words = { link: "a link", submodule: "a submodule", special: "a special file" };
+  return skipped.map((entry) => ({ code: `${entry.kind}_left_out`, message: `${entry.path} is ${words[entry.kind]} and was left out of the copy` }));
+}
+async function stage(request, deps = {}) {
+  const now = deps.now ?? Date.now;
+  const root = deps.stagingRoot ?? stagingRootDefault();
+  const parsed = parseSource(request.source, request.projectRoot, deps.home);
+  const handle = await open2(parsed, deps);
+  try {
+    const { entries, skipped } = await handle.list();
+    if (entries.length > MAX_FILES) throw new SourceError("too_large", `the folder holds ${entries.length} files; the ceiling is ${MAX_FILES}`);
+    const listedBytes = entries.reduce((sum, entry) => sum + entry.size, 0);
+    if (listedBytes > MAX_BYTES) throw new SourceError("too_large", `the folder holds ${listedBytes} bytes; the ceiling is ${MAX_BYTES}`);
+    const duplicate = caseDuplicate(entries.map((entry) => entry.path));
+    if (duplicate !== void 0) throw new SourceError("bad_source", `two files differ only in case: ${duplicate[0]} and ${duplicate[1]}`);
+    const skillEntry = entries.find((entry) => entry.path === "SKILL.md");
+    if (skillEntry === void 0) throw new SourceError("no_skill", "the folder holds no SKILL.md at its top");
+    const contents = /* @__PURE__ */ new Map();
+    for (const entry of entries) contents.set(entry, await handle.read(entry));
+    const skillText = contents.get(skillEntry);
+    if (!isUtf8(skillText)) throw new SourceError("bad_description", "SKILL.md is not text");
+    const { name: declared, description } = frontmatter(skillText.toString("utf8"));
+    if (description === "") throw new SourceError("bad_description", "SKILL.md has no description in its frontmatter");
+    const upstream = handle.origin.kind === "github" ? handle.origin.upstreamFolder.split("/").pop() : path9.basename(handle.origin.path);
+    const name = declared === "" ? upstream : declared;
+    if (!isSkillName(name)) throw new SourceError("bad_name", `the skill name ${JSON.stringify(oneLine(name, 80))} is not a lower-case name of at most 64 characters (letters, digits, ".", "_" and "-")`);
+    if ((request.taken ?? []).includes(name)) throw new SourceError("name_taken", `another skill of the agent is already named ${name}; a child cannot start with two skills of one name`);
+    const installFolder = path9.posix.join(".agents", "subzero-skills", name);
+    const destination = path9.join(request.projectRoot, SKILLS_FOLDER, name);
+    if (handle.origin.kind === "local" && path9.resolve(handle.origin.path) === path9.resolve(destination)) {
+      throw new SourceError("bad_source", "the source is the folder the skill would be installed into");
+    }
+    const comment = handle.origin.kind === "github" ? `# ${name}: ${handle.origin.url} @ ${handle.origin.commit}` : `# ${name}: ${handle.origin.path}`;
+    if (CONTROL_CHARACTER.test(comment)) throw new SourceError("bad_source", "the source holds a control character or a line break");
+    const exists = await lstat2(destination).then(() => true, () => false);
+    const kinds = /* @__PURE__ */ new Map();
+    for (const entry of entries) kinds.set(entry, classify(entry.path, contents.get(entry), entry.executable));
+    const flags = [
+      ...skippedFlags(skipped),
+      ...fileFlags(entries, kinds, request.tools),
+      ...toolNameFlags(entries, kinds, contents, request.tools)
+    ];
+    const textBytes = entries.filter((entry) => kinds.get(entry) !== "binary").reduce((sum, entry) => sum + entry.size, 0);
+    const estimatedTokens = Math.ceil(textBytes / 4);
+    if (request.contextWindow === void 0) {
+      flags.push({ code: "context_unknown", message: `about ${estimatedTokens} tokens of text; the context window of the agent's model is unknown` });
+    } else if (estimatedTokens > CONTEXT_SHARE * request.contextWindow) {
+      flags.push({ code: "large_for_context", message: `about ${estimatedTokens} tokens of text, ${Math.round(estimatedTokens / request.contextWindow * 100)}% of the ${request.contextWindow}-token context window of the agent's model` });
+    }
+    const licenceFiles = entries.map((entry) => path9.posix.basename(entry.path)).filter((base) => LICENCE_FILE.test(base));
+    if (licenceFiles.length > 0) flags.push({ code: "licence_file", message: `the folder holds ${licenceFiles.join(", ")}; its terms are for you to read` });
+    if (name !== upstream) flags.push({ code: "installed_as", message: `installed as ${installFolder}, named after the skill's own name and not the folder ${JSON.stringify(upstream)}` });
+    await mkdir(root, { recursive: true, mode: 448 });
+    await requirePrivate(root);
+    await cleanStaging(root, now());
+    const id = randomBytes2(16).toString("hex");
+    const dir = path9.join(root, id);
+    await mkdir(path9.join(dir, "files"), { recursive: true, mode: 448 });
+    const manifest = { version: 1, name, files: [] };
+    for (const entry of entries) {
+      const bytes = contents.get(entry);
+      const target = path9.join(dir, "files", ...entry.path.split("/"));
+      await mkdir(path9.dirname(target), { recursive: true });
+      await writeFile(target, bytes, { mode: entry.executable ? 493 : 420 });
+      await chmod(target, entry.executable ? 493 : 420);
+      manifest.files.push({ path: entry.path, size: bytes.length, sha256: sha256(bytes), executable: entry.executable });
+    }
+    await writeFile(path9.join(dir, "manifest.json"), JSON.stringify(manifest, null, 2));
+    return {
+      ok: true,
+      id,
+      name,
+      description: oneLine(description),
+      installFolder,
+      exists,
+      source: handle.origin,
+      stagedFolder: path9.join(dir, "files"),
+      files: entries.map((entry) => ({ path: entry.path, size: entry.size, kind: kinds.get(entry) })),
+      totalBytes: listedBytes,
+      estimatedTokens,
+      flags,
+      licenceFiles,
+      comment
+    };
+  } finally {
+    await handle.dispose();
+  }
+}
+function fileFlags(entries, kinds, tools) {
+  const flags = [];
+  const hasBash = tools?.map((tool) => tool.toLowerCase()).includes("bash");
+  for (const entry of entries) {
+    const kind = kinds.get(entry);
+    if (kind === "binary") flags.push({ code: "binary_file", message: `${entry.path} is not text` });
+    if (kind === "script") {
+      const runs = tools === void 0 ? "it runs only if the agent has bash" : hasBash ? "the agent has bash, so it can run" : "the agent has no bash, so it cannot run";
+      flags.push({ code: "script", message: `${entry.path} is a script; ${runs}` });
+    }
+  }
+  return flags;
+}
+function toolNameFlags(entries, kinds, contents, tools) {
+  if (tools === void 0) return [];
+  const have = new Set(tools.map((tool) => tool.toLowerCase()));
+  const used = /* @__PURE__ */ new Set();
+  for (const entry of entries) {
+    if (kinds.get(entry) === "binary") continue;
+    const text = contents.get(entry).toString("utf8");
+    for (const match of text.matchAll(CLAUDE_TOOLS)) used.add(match[1]);
+    for (const match of text.matchAll(PI_TOOLS)) used.add(match[1]);
+  }
+  return [...used].sort().filter((tool) => !have.has(tool.toLowerCase())).map((tool) => ({ code: "tool_not_available", message: `the text names the tool ${tool}, which the agent does not have` }));
+}
+
+// src/skill-source/install.ts
+var changed = (why) => new SourceError("stage_changed", `the staged skill changed after it was shown: ${why}; stage it again`);
+async function filesUnder(folder, prefix = "") {
+  const found = [];
+  for (const entry of await readdir3(folder, { withFileTypes: true })) {
+    const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) found.push(...await filesUnder(path10.join(folder, entry.name), relative));
+    else found.push(relative);
+  }
+  return found;
+}
+async function readManifest(dir) {
+  let raw;
+  try {
+    raw = await readFile2(path10.join(dir, "manifest.json"), "utf8");
+  } catch {
+    throw new SourceError("stage_missing", "there is no staged skill with that id; stage it again");
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(raw);
+  } catch {
+    throw changed("its manifest is not readable");
+  }
+  if (manifest.version !== 1 || typeof manifest.name !== "string" || !Array.isArray(manifest.files)) throw changed("its manifest has the wrong shape");
+  if (!isSkillName(manifest.name)) throw new SourceError("bad_name", "the staged skill has a name that is not a valid folder name");
+  for (const file2 of manifest.files) {
+    if (typeof file2.path !== "string" || typeof file2.sha256 !== "string" || typeof file2.size !== "number" || typeof file2.executable !== "boolean") throw changed("its manifest has the wrong shape");
+    if (badEntryPath(file2.path) !== void 0) throw changed(`a path in its manifest is not allowed: ${JSON.stringify(file2.path)}`);
+  }
+  if (caseDuplicate(manifest.files.map((file2) => file2.path)) !== void 0) throw changed("two paths in its manifest differ only in case");
+  return manifest;
+}
+async function install(request, deps = {}) {
+  if (!STAGE_ID.test(request.id)) throw new SourceError("stage_missing", "the stage id is not one that stage prints");
+  const stagingRoot = deps.stagingRoot ?? stagingRootDefault();
+  await requirePrivate(stagingRoot);
+  const stageDir = path10.join(stagingRoot, request.id);
+  const manifest = await readManifest(stageDir);
+  const filesDir = path10.join(stageDir, "files");
+  const present = await filesUnder(filesDir).catch(() => {
+    throw changed("its files are gone");
+  });
+  if (present.length !== manifest.files.length || present.some((file2) => !manifest.files.some((entry) => entry.path === file2))) throw changed("its list of files is not the one that was shown");
+  for (const file2 of manifest.files) {
+    const staged = path10.join(filesDir, ...file2.path.split("/"));
+    const info = await lstat3(staged).catch(() => void 0);
+    if (info === void 0 || !info.isFile()) throw changed(`${file2.path} is missing`);
+    if (sha256(await readFile2(staged)) !== file2.sha256) throw changed(`${file2.path} differs`);
+  }
+  const skills = path10.join(request.projectRoot, SKILLS_FOLDER);
+  const destination = path10.join(skills, manifest.name);
+  if (path10.dirname(destination) !== skills) throw new SourceError("bad_name", "the skill name would leave the skills folder");
+  const exists = await lstat3(destination).then(() => true, () => false);
+  if (exists && request.replace !== true) throw new SourceError("exists", `${path10.join(SKILLS_FOLDER, manifest.name)} already exists; install again with --replace to replace it`);
+  await mkdir2(skills, { recursive: true });
+  const temporary = path10.join(skills, `.${manifest.name}.installing-${randomBytes3(6).toString("hex")}`);
+  try {
+    for (const file2 of manifest.files) {
+      const target = path10.join(temporary, ...file2.path.split("/"));
+      await mkdir2(path10.dirname(target), { recursive: true });
+      await cp(path10.join(filesDir, ...file2.path.split("/")), target);
+      await chmod2(target, file2.executable ? 365 : 292);
+    }
+    for (const file2 of manifest.files) {
+      if (sha256(await readFile2(path10.join(temporary, ...file2.path.split("/")))) !== file2.sha256) throw changed(`${file2.path} differs after the copy`);
+    }
+    if (exists) {
+      const aside = path10.join(skills, `.${manifest.name}.replaced-${randomBytes3(6).toString("hex")}`);
+      await rename(destination, aside);
+      try {
+        await rename(temporary, destination);
+      } catch (err) {
+        await rename(aside, destination).catch(() => {
+        });
+        throw err;
+      }
+      await rm3(aside, { recursive: true, force: true });
+    } else {
+      await rename(temporary, destination);
+    }
+  } catch (err) {
+    await rm3(temporary, { recursive: true, force: true });
+    throw err;
+  }
+  return { ok: true, name: manifest.name, installed: path10.join(SKILLS_FOLDER, manifest.name), replaced: exists, files: manifest.files.map((file2) => file2.path) };
+}
+
+// src/skill-source/verbs.ts
+var SKILL_USAGE = `usage:
+  subzero skill stage <source> [--taken <name,name>] [--tools <tool,tool>] [--context-window <tokens>]
+  subzero skill install <stage id> [--replace]`;
+var list = (value) => value === void 0 ? [] : value.split(",").map((word) => word.trim()).filter((word) => word !== "");
+async function runSkillVerb(args, projectRoot, io, deps = {}) {
+  const [verb, ...rest] = args;
+  try {
+    if (verb === "stage") {
+      const parsed = parseArgs({ args: rest, options: { taken: { type: "string" }, tools: { type: "string" }, "context-window": { type: "string" } }, allowPositionals: true, strict: true });
+      const [source, ...extra] = parsed.positionals;
+      const window = parsed.values["context-window"];
+      if (source === void 0 || extra.length > 0 || window !== void 0 && !/^[1-9][0-9]*$/.test(window)) throw new UsageError();
+      const summary = await stage({
+        source,
+        projectRoot,
+        taken: list(parsed.values.taken),
+        ...parsed.values.tools !== void 0 ? { tools: list(parsed.values.tools) } : {},
+        ...window !== void 0 ? { contextWindow: Number(window) } : {}
+      }, deps.stage);
+      io.out(JSON.stringify(summary, null, 2));
+      return 0;
+    }
+    if (verb === "install") {
+      const parsed = parseArgs({ args: rest, options: { replace: { type: "boolean" } }, allowPositionals: true, strict: true });
+      const [id, ...extra] = parsed.positionals;
+      if (id === void 0 || extra.length > 0) throw new UsageError();
+      io.out(JSON.stringify(await install({ id, projectRoot, replace: parsed.values.replace === true }, deps.install), null, 2));
+      return 0;
+    }
+  } catch (err) {
+    if (err instanceof SourceError) {
+      io.out(JSON.stringify({ ok: false, code: err.code, message: err.message }, null, 2));
+      return 1;
+    }
+    if (!(err instanceof UsageError) && !err.code?.startsWith("ERR_PARSE_ARGS")) throw err;
+  }
+  io.err(SKILL_USAGE);
+  return 2;
+}
+var UsageError = class extends Error {
+};
 
 // src/service/delegation-service.ts
 import { existsSync as existsSync5 } from "node:fs";
@@ -29341,6 +30468,8 @@ var Turn = class {
   undelivered = [];
   /** A cancel was asked for: a run that still settles cleanly opens no next turn. */
   cancelRequested = false;
+  /** The first failed write of a live status was warned about, and the rest are not. */
+  liveWarned = false;
   /** Held messages handed to turn steering whose answer has not come back yet. */
   unanswered = /* @__PURE__ */ new Set();
   /** Steering messages are sent one at a time, so a late message never overtakes a held one. */
@@ -29531,6 +30660,16 @@ var Turn = class {
   }
   handleEvent(event) {
     if (this.finalResult !== void 0) return;
+    if (event.kind === "live_status") {
+      try {
+        this.task.core.store.writeLive(this.task.taskId, this.number, event.status);
+      } catch (err) {
+        if (!this.liveWarned) this.task.core.warn(`could not record the live status of ${this.task.taskId}: ${err.message}`);
+        this.liveWarned = true;
+      }
+      for (const listener of this.eventListeners) listener(event);
+      return;
+    }
     try {
       this.task.core.store.appendEvent(this.task.taskId, event, this.number);
       if (event.kind === "run_started") this.task.core.store.writeLaunchSpec(this.task.taskId, event.launchSpec);
@@ -29622,6 +30761,7 @@ var Turn = class {
     }
     if ((outcome.status === "failed" || outcome.status === "cancelled") && outcome.message !== void 0) result.message = outcome.message;
     if (this.startedMs !== null) result.durationMs = Date.now() - this.startedMs;
+    if (outcome.leftovers !== void 0) result.leftovers = outcome.leftovers;
     return result;
   }
   failedResult(message) {
@@ -29928,11 +31068,11 @@ var TaskCore = class {
 };
 
 // src/workspace/worktree.ts
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync3, realpathSync as realpathSync3 } from "node:fs";
-import path5 from "node:path";
+import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync4, realpathSync as realpathSync3 } from "node:fs";
+import path11 from "node:path";
 
 // src/workspace/git.ts
-import { execFile } from "node:child_process";
+import { execFile as execFile3 } from "node:child_process";
 import { devNull } from "node:os";
 var REPOINTING = [
   "GIT_DIR",
@@ -29951,7 +31091,7 @@ var GitMissingError = class extends Error {
     this.name = "GitMissingError";
   }
 };
-function gitEnvironment(extra = {}) {
+function gitEnvironment2(extra = {}) {
   const env = { ...process.env };
   for (const name of REPOINTING) delete env[name];
   return { ...env, GIT_TERMINAL_PROMPT: "0", ...extra };
@@ -29961,10 +31101,10 @@ function isLockError(stderr) {
 }
 function once(cwd, args, env) {
   return new Promise((resolve, reject) => {
-    execFile(
+    execFile3(
       "git",
       ["-c", `core.hooksPath=${devNull}`, ...args],
-      { cwd, env: gitEnvironment(env), maxBuffer: 64 * 1024 * 1024, encoding: "utf8" },
+      { cwd, env: gitEnvironment2(env), maxBuffer: 64 * 1024 * 1024, encoding: "utf8" },
       (error62, stdout, stderr) => {
         if (error62 === null) return resolve({ code: 0, stdout, stderr });
         const code2 = error62.code;
@@ -29974,13 +31114,13 @@ function once(cwd, args, env) {
     );
   });
 }
-var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+var sleep2 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function runGit(cwd, args, options = {}) {
   const retries = options.retries ?? 3;
   const delay = options.retryDelayMs ?? 200;
   let result = await once(cwd, args, options.env ?? {});
   for (let attempt = 0; attempt < retries && result.code !== 0 && isLockError(result.stderr); attempt++) {
-    await sleep(delay);
+    await sleep2(delay);
     result = await once(cwd, args, options.env ?? {});
   }
   return result;
@@ -30011,7 +31151,7 @@ var Worktrees = class {
   /** Where the worktree of a task is: worktrees/<task id> of the store folder. */
   pathOf(taskId) {
     mkdirSync2(this.options.storeFolder, { recursive: true });
-    return path5.join(realpathSync3(this.options.storeFolder), "worktrees", taskId);
+    return path11.join(realpathSync3(this.options.storeFolder), "worktrees", taskId);
   }
   branchOf(taskId) {
     return `subzero/${taskId}`;
@@ -30047,7 +31187,7 @@ var Worktrees = class {
         if (registered.locked) await this.git(root.top, ["worktree", "unlock", wt]);
         await this.git(root.top, ["worktree", "prune"]);
       }
-      mkdirSync2(path5.dirname(wt), { recursive: true });
+      mkdirSync2(path11.dirname(wt), { recursive: true });
       const hadBranch = await this.hasBranch(branch);
       const existedBefore = existsSync3(wt);
       createdWorktree = !existedBefore;
@@ -30155,8 +31295,8 @@ var Worktrees = class {
         note: note ?? "could not read the tip of the worktree, so nothing was recorded and the worktree was kept"
       };
     }
-    const changed = dirty || tip !== startCommit;
-    if (!changed) {
+    const changed2 = dirty || tip !== startCommit;
+    if (!changed2) {
       const problem = await this.removeWithBranch(root.top, wt, branch);
       return problem === void 0 ? { changed: false, removed: true } : { changed: false, removed: false, note: problem };
     }
@@ -30307,7 +31447,7 @@ var Worktrees = class {
     return { top: top.stdout.trim(), prefix, head: head.stdout.trim(), dirty: status.stdout.trim() !== "" };
   }
   prepared(root, wt, branch, startCommit) {
-    return { workingDirectory: path5.resolve(wt, root.prefix), path: wt, branch, startCommit, dirtyRoot: root.dirty };
+    return { workingDirectory: path11.resolve(wt, root.prefix), path: wt, branch, startCommit, dirtyRoot: root.dirty };
   }
   async lock(taskId, wt) {
     await this.git(wt, ["worktree", "lock", "--reason", `subzero task ${taskId}`, wt]);
@@ -30326,15 +31466,15 @@ var Worktrees = class {
   async matchesRepository(top, wt) {
     const checkout = await this.git(wt, ["rev-parse", "--show-toplevel", "--absolute-git-dir"]);
     const [checkoutTop, gitDir] = checkout.stdout.trimEnd().split("\n");
-    const intended = path5.join(normalize(path5.dirname(wt)), path5.basename(wt));
+    const intended = path11.join(normalize(path11.dirname(wt)), path11.basename(wt));
     if (checkout.code !== 0 || !checkoutTop || !gitDir || normalize(checkoutTop) !== intended) return false;
     const repo = await this.git(top, ["rev-parse", "--git-common-dir"]);
     if (repo.code !== 0) return false;
-    const worktreeRecords = path5.join(normalize(path5.resolve(top, repo.stdout.trimEnd())), "worktrees");
-    if (normalize(path5.dirname(gitDir)) !== worktreeRecords) return false;
+    const worktreeRecords = path11.join(normalize(path11.resolve(top, repo.stdout.trimEnd())), "worktrees");
+    if (normalize(path11.dirname(gitDir)) !== worktreeRecords) return false;
     try {
-      const backlink = readFileSync3(path5.join(gitDir, "gitdir"), "utf8").trimEnd();
-      return path5.resolve(gitDir, backlink) === path5.join(intended, ".git");
+      const backlink = readFileSync4(path11.join(gitDir, "gitdir"), "utf8").trimEnd();
+      return path11.resolve(gitDir, backlink) === path11.join(intended, ".git");
     } catch {
       return false;
     }
@@ -30390,16 +31530,16 @@ function normalize(file2) {
     return realpathSync3.native(file2);
   } catch {
     try {
-      return path5.join(realpathSync3.native(path5.dirname(file2)), path5.basename(file2));
+      return path11.join(realpathSync3.native(path11.dirname(file2)), path11.basename(file2));
     } catch {
-      return path5.resolve(file2);
+      return path11.resolve(file2);
     }
   }
 }
 
 // src/store/task-store.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
-import { randomBytes as randomBytes2 } from "node:crypto";
+import { randomBytes as randomBytes4 } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -30407,18 +31547,18 @@ import {
   mkdirSync as mkdirSync3,
   linkSync,
   readdirSync as readdirSync2,
-  readFileSync as readFileSync4,
+  readFileSync as readFileSync5,
   renameSync,
   unlinkSync,
   writeFileSync as writeFileSync2
 } from "node:fs";
-import path6 from "node:path";
+import path12 from "node:path";
 var psProbe = {
   startTime(pid) {
     if (process.platform === "linux" && existsSync4("/proc/self/stat")) {
       try {
-        const stat = readFileSync4(`/proc/${pid}/stat`, "utf8");
-        const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        const stat3 = readFileSync5(`/proc/${pid}/stat`, "utf8");
+        const fields = stat3.slice(stat3.lastIndexOf(")") + 2).split(" ");
         return fields[19] ?? void 0;
       } catch (err) {
         return err.code === "ENOENT" ? null : void 0;
@@ -30445,16 +31585,16 @@ var TaskStore = class {
   ownerProcess;
   /** The project root comes from the caller; TaskStore resolves none of its own. */
   constructor(projectRoot, options = {}) {
-    this.storeFolder = path6.join(projectRoot, ".agents", "subzero");
-    this.sessionsFolder = path6.join(this.storeFolder, "sessions");
-    this.indexPath = path6.join(this.storeFolder, "index.jsonl");
+    this.storeFolder = path12.join(projectRoot, ".agents", "subzero");
+    this.sessionsFolder = path12.join(this.storeFolder, "sessions");
+    this.indexPath = path12.join(this.storeFolder, "index.jsonl");
     this.warn = options.warn ?? ((m) => process.stderr.write(`subzero: ${m}
 `));
     this.probe = options.probe ?? psProbe;
     this.ownerProcess = options.owner;
   }
   taskDir(taskId) {
-    return path6.join(this.storeFolder, "tasks", taskId);
+    return path12.join(this.storeFolder, "tasks", taskId);
   }
   /** The driver files of a task sit in its task folder, beside the task record. */
   driverFilesFolder(taskId) {
@@ -30486,7 +31626,7 @@ var TaskStore = class {
       mkdirSync3(this.storeFolder, { recursive: true, mode: 448 });
       chmodSync(this.storeFolder, 448);
     }
-    const ignore = path6.join(this.storeFolder, ".gitignore");
+    const ignore = path12.join(this.storeFolder, ".gitignore");
     if (existsSync4(ignore)) return;
     try {
       writeFileSync2(ignore, "*\n", { flag: "wx" });
@@ -30500,8 +31640,8 @@ var TaskStore = class {
   createTaskRecord(task) {
     this.ensureStoreFolder();
     const dir = this.taskDir(task.taskId);
-    mkdirSync3(path6.join(dir, "turns"), { recursive: true, mode: 448 });
-    writeAtomic(path6.join(dir, "task.json"), task);
+    mkdirSync3(path12.join(dir, "turns"), { recursive: true, mode: 448 });
+    writeAtomic(path12.join(dir, "task.json"), task);
     this.createTurnFile(task.taskId, 1, { enqueuedAt: task.createdAt });
     this.appendIndex({
       taskId: task.taskId,
@@ -30518,7 +31658,7 @@ var TaskStore = class {
     });
   }
   turnPath(taskId, turn) {
-    return path6.join(this.taskDir(taskId), "turns", `${turn}.json`);
+    return path12.join(this.taskDir(taskId), "turns", `${turn}.json`);
   }
   /**
    * Publish a new turn file whole and only if none exists: a temporary file is linked into
@@ -30527,7 +31667,7 @@ var TaskStore = class {
    */
   createTurnFile(taskId, turn, opened) {
     const file2 = this.turnPath(taskId, turn);
-    mkdirSync3(path6.dirname(file2), { recursive: true, mode: 448 });
+    mkdirSync3(path12.dirname(file2), { recursive: true, mode: 448 });
     const body = {
       turn,
       owner: this.owner,
@@ -30538,7 +31678,7 @@ var TaskStore = class {
       ...opened.heldMessages !== void 0 && opened.heldMessages.length > 0 ? { heldMessages: opened.heldMessages } : {},
       enqueuedAt: opened.enqueuedAt
     };
-    const tmp = `${file2}.${process.pid}.${randomBytes2(4).toString("hex")}.tmp`;
+    const tmp = `${file2}.${process.pid}.${randomBytes4(4).toString("hex")}.tmp`;
     writeFileSync2(tmp, JSON.stringify(body, null, 2) + "\n", { mode: 384 });
     try {
       linkSync(tmp, file2);
@@ -30589,6 +31729,18 @@ var TaskStore = class {
   writeStopReason(taskId, turn, reason) {
     this.updateTurn(taskId, turn, (file2) => ({ ...file2, stopReason: reason }));
   }
+  writeLive(taskId, turn, status) {
+    this.updateTurn(taskId, turn, (file2) => file2.result !== void 0 ? file2 : { ...file2, live: status });
+  }
+  /**
+   * The live status of the latest turn of a task, in any process, while that turn has no result. A turn whose
+   * owner died keeps its last status and has no result, so a reader shows it only for a task that is running.
+   */
+  readLive(taskId) {
+    const number4 = this.turnNumbers(taskId).at(-1);
+    const latest = number4 === void 0 ? null : this.readTurn(taskId, number4);
+    return latest !== null && latest.result === void 0 ? latest.live ?? null : null;
+  }
   writeBriefPrompt(taskId, turn) {
     this.updateTurn(taskId, turn, (file2) => ({ ...file2, briefPrompt: true }));
   }
@@ -30597,7 +31749,7 @@ var TaskStore = class {
     return this.markerPath(taskId, turn, "collected");
   }
   markerPath(taskId, turn, ext) {
-    return path6.join(this.taskDir(taskId), "turns", `${turn}.${ext}`);
+    return path12.join(this.taskDir(taskId), "turns", `${turn}.${ext}`);
   }
   /** Create an empty marker file unless it exists. A marker is never removed or rewritten. */
   markOnce(taskId, turn, ext) {
@@ -30633,20 +31785,20 @@ var TaskStore = class {
     return this.readTurns(taskId).filter((t) => t.result !== void 0 && !this.isCollected(taskId, t.turn));
   }
   writeLaunchSpec(taskId, spec) {
-    const file2 = path6.join(this.taskDir(taskId), "task.json");
+    const file2 = path12.join(this.taskDir(taskId), "task.json");
     const task = readJson(file2);
     if (task === null) throw new Error(`no task record for ${taskId}`);
     writeAtomic(file2, { ...task, launchSpec: spec });
   }
   writeWorkspace(taskId, workspace) {
-    const file2 = path6.join(this.taskDir(taskId), "task.json");
+    const file2 = path12.join(this.taskDir(taskId), "task.json");
     const task = readJson(file2);
     if (task === null) throw new Error(`no task record for ${taskId}`);
     writeAtomic(file2, { ...task, workspace });
   }
   // ---- discard marker ------------------------------------------------------
   discardingPath(taskId) {
-    return path6.join(this.taskDir(taskId), "discarding.json");
+    return path12.join(this.taskDir(taskId), "discarding.json");
   }
   /**
    * Say that this process is about to remove the worktree of a task. A discard writes it and then reads the turns; a
@@ -30657,7 +31809,7 @@ var TaskStore = class {
    */
   markDiscarding(taskId) {
     const file2 = this.discardingPath(taskId);
-    const tmp = `${file2}.${process.pid}.${randomBytes2(4).toString("hex")}.tmp`;
+    const tmp = `${file2}.${process.pid}.${randomBytes4(4).toString("hex")}.tmp`;
     writeFileSync2(tmp, JSON.stringify({ owner: this.owner, at: (/* @__PURE__ */ new Date()).toISOString() }) + "\n", { mode: 384 });
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -30695,12 +31847,12 @@ var TaskStore = class {
   }
   appendEvent(taskId, event, turn) {
     const line = JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...event, ...turn !== void 0 && !("turn" in event) ? { turn } : {} }) + "\n";
-    appendFileSync(path6.join(this.taskDir(taskId), "events.jsonl"), line, { mode: 384 });
+    appendFileSync(path12.join(this.taskDir(taskId), "events.jsonl"), line, { mode: 384 });
   }
   readEvents(taskId, kinds) {
     let text;
     try {
-      text = readFileSync4(path6.join(this.taskDir(taskId), "events.jsonl"), "utf8");
+      text = readFileSync5(path12.join(this.taskDir(taskId), "events.jsonl"), "utf8");
     } catch {
       return [];
     }
@@ -30751,7 +31903,7 @@ var TaskStore = class {
   /** Write the result in one step, and only then the index line that gives its status. */
   writeResult(taskId, result, extra = {}) {
     const turn = extra.turn ?? result.turn ?? 1;
-    this.updateTurn(taskId, turn, (file2) => ({ ...file2, result }), true);
+    this.updateTurn(taskId, turn, ({ live: _live, ...file2 }) => ({ ...file2, result }), true);
     const first = this.readLatest().get(taskId);
     this.appendIndex({
       taskId,
@@ -30775,7 +31927,7 @@ var TaskStore = class {
     const latest = /* @__PURE__ */ new Map();
     let text;
     try {
-      text = readFileSync4(this.indexPath, "utf8");
+      text = readFileSync5(this.indexPath, "utf8");
     } catch {
       return latest;
     }
@@ -30826,7 +31978,7 @@ var TaskStore = class {
   turnNumbers(taskId) {
     let names;
     try {
-      names = readdirSync2(path6.join(this.taskDir(taskId), "turns"));
+      names = readdirSync2(path12.join(this.taskDir(taskId), "turns"));
     } catch {
       return [];
     }
@@ -30856,7 +32008,7 @@ var TaskStore = class {
     return this.latestTurn(taskId)?.result ?? null;
   }
   readTaskJson(taskId) {
-    return readJson(path6.join(this.taskDir(taskId), "task.json"));
+    return readJson(path12.join(this.taskDir(taskId), "task.json"));
   }
   /**
    * A stored result of the latest turn outranks whatever the latest index line says, and a latest
@@ -30904,7 +32056,7 @@ var TaskStore = class {
   findSessionFile(taskId) {
     try {
       const name = readdirSync2(this.sessionsFolder).find((f) => f.endsWith(`_${taskId}.jsonl`) || f === `${taskId}.jsonl`);
-      return name === void 0 ? void 0 : path6.join(this.sessionsFolder, name);
+      return name === void 0 ? void 0 : path12.join(this.sessionsFolder, name);
     } catch {
       return void 0;
     }
@@ -30914,9 +32066,9 @@ var TaskStore = class {
     const views = [];
     for (const line of this.readLatest().values()) {
       if (parentSessionId !== void 0 && line.parentSessionId !== parentSessionId) continue;
-      const open2 = line.status === "running" || line.status === "abandoned";
-      const read = open2 || line.turn === void 0 ? this.latestTurn(line.taskId) : null;
-      const latest = open2 || read?.result !== void 0 ? read : null;
+      const open3 = line.status === "running" || line.status === "abandoned";
+      const read = open3 || line.turn === void 0 ? this.latestTurn(line.taskId) : null;
+      const latest = open3 || read?.result !== void 0 ? read : null;
       const view = this.view(line, latest);
       if (line.status === "running" && latest === null && view.startedAt === void 0) {
         const taskStartedAt = this.readTaskJson(line.taskId)?.startedAt;
@@ -30983,13 +32135,13 @@ function sessionField(sessionFile) {
 }
 function readJson(file2) {
   try {
-    return JSON.parse(readFileSync4(file2, "utf8"));
+    return JSON.parse(readFileSync5(file2, "utf8"));
   } catch {
     return null;
   }
 }
 function writeAtomic(file2, value) {
-  const tmp = `${file2}.${process.pid}.${randomBytes2(4).toString("hex")}.tmp`;
+  const tmp = `${file2}.${process.pid}.${randomBytes4(4).toString("hex")}.tmp`;
   writeFileSync2(tmp, JSON.stringify(value, null, 2) + "\n", { mode: 384 });
   renameSync(tmp, file2);
 }
@@ -31047,12 +32199,38 @@ function workspaceLines(workspace) {
   if (workspace.dirtyRoot === true) lines.push("note: the project root had uncommitted changes that the child did not see");
   return lines;
 }
+var LIMIT_ADVICE = "the run was stopped by a limit of its agent; its session and worktree are kept, so continue the task or start a new one from its branch";
+var FAILURE_ADVICE = {
+  timeout: void 0,
+  crashed: void 0,
+  error: void 0,
+  skill_mismatch: void 0,
+  idle_timeout: LIMIT_ADVICE,
+  max_turns: LIMIT_ADVICE,
+  max_tokens: LIMIT_ADVICE
+};
+function formatMemory(kb) {
+  const mb = kb / 1024;
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
+}
+function leftoverLines(report) {
+  const entry = (label, p) => `${label}: pid ${p.pid} \xB7 ${p.command} \xB7 ${formatMemory(p.memoryKb)}${p.byWorkingDirectory === true ? " (matched by working directory)" : ""}`;
+  return [
+    ...report.killed.map((p) => entry("killed leftover", p)),
+    ...report.killedMore ? [`and ${report.killedMore} more`] : [],
+    ...report.running.map((p) => entry("still running (not killed)", p)),
+    ...report.runningMore ? [`and ${report.runningMore} more`] : []
+  ];
+}
 function formatResult(result) {
   const head = [`task: ${result.taskId}`, ...result.turn !== void 0 ? [`turn ${result.turn}`] : [], result.agent, `status: ${result.status}`];
   if (result.failureKind !== void 0) head.push(`failure: ${result.failureKind}`);
   const lines = [head.join(" \xB7 ")];
   if (result.message !== void 0) lines.push(`message: ${result.message}`);
+  const advice = result.failureKind !== void 0 ? FAILURE_ADVICE[result.failureKind] : void 0;
+  if (advice !== void 0) lines.push(`note: ${advice}`);
   if (result.workspace !== void 0) lines.push(...workspaceLines(result.workspace));
+  if (result.leftovers !== void 0) lines.push(...leftoverLines(result.leftovers));
   if (result.heldNotDelivered !== void 0) {
     lines.push(`note: ${result.heldNotDelivered} follow-up message${result.heldNotDelivered === 1 ? "" : "s"} held for this turn did not reach the child`);
   }
@@ -31064,16 +32242,33 @@ function formatResult(result) {
   return lines.join("\n");
 }
 function statusFacts(task) {
-  if (task.startedAt !== void 0) return { state: "running", startedAt: task.startedAt };
+  if (task.startedAt !== void 0) return { state: "running", startedAt: task.startedAt, ...task.live !== void 0 ? { live: task.live } : {} };
   return {
     state: "queued",
     ...task.model !== void 0 ? { model: task.model } : {},
     ...task.queuePlace !== void 0 ? { place: task.queuePlace } : {}
   };
 }
+var QUIET_EVENT_MS = 3e5;
+function ageOf(iso, now) {
+  const time3 = Date.parse(iso);
+  return Number.isNaN(time3) ? void 0 : formatElapsed(now - time3);
+}
+function formatLiveStatus(live, now = Date.now()) {
+  const tool = live.activeTool === void 0 ? "no tool running" : `${live.activeTool.tool} for ${ageOf(live.activeTool.startedAt, now) ?? "unavailable"}`;
+  const lastEvent = Date.parse(live.lastEventAt);
+  const quiet = !Number.isNaN(lastEvent) && now - lastEvent >= QUIET_EVENT_MS;
+  const silence = live.activeTool === void 0 ? " (no recent events)" : " (tool still running, no output)";
+  const note = quiet ? silence : "";
+  const age = ageOf(live.lastEventAt, now);
+  const context = isUnavailable(live.contextPercent) ? "unavailable" : `${Math.round(live.contextPercent)}%`;
+  return `${tool}, pi turn ${live.piTurns}, last event ${age === void 0 ? "unavailable" : `${age} ago${note}`}, tokens ${show(live.tokens)}, context ${context}`;
+}
 function formatStatusLine(facts, now = Date.now()) {
   if (facts.state === "running") {
-    return `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
+    const line = `running, started ${facts.startedAt} (${formatElapsed(now - Date.parse(facts.startedAt))} ago)`;
+    if (facts.live === void 0) return line;
+    return `${line}; ${facts.live === null ? "no live status reported yet" : formatLiveStatus(facts.live, now)}`;
   }
   const model = facts.model ?? "unknown";
   const where = facts.place !== void 0 ? `place ${facts.place} in this session's queue` : `in another session's queue`;
@@ -31119,6 +32314,8 @@ function formatStarterResult(result) {
   const name = (entry) => entry === "medium" ? "the medium tier" : `the ${entry} agent`;
   const lines = [`added ${result.added.map(name).join(", ")}`];
   if (result.present.length > 0) lines.push(`already there: ${result.present.map(name).join(", ")}`);
+  const limits = ["general", "fallback"].filter((entry) => result.added.includes(entry)).map((entry) => `${name(entry)} max_turns ${STARTER_LIMITS[entry].max_turns} and max_tokens ${STARTER_LIMITS[entry].max_tokens}`);
+  if (limits.length > 0) lines.push(`limits written to .agents/subzero.yaml (edit or remove them there): ${limits.join("; ")}`);
   return lines;
 }
 
@@ -31674,32 +32871,32 @@ var DelegationService = class {
   }
   async continueNow(request, options, opening, retried) {
     const { taskId, parentSessionId } = request;
-    const refuse = (reason, status) => ({ reply: { kind: "not_delivered", taskId, reason, ...status !== void 0 ? { status } : {} } });
+    const refuse2 = (reason, status) => ({ reply: { kind: "not_delivered", taskId, reason, ...status !== void 0 ? { status } : {} } });
     const { store, core } = await this.connect();
-    if (opening.cancelled) return refuse("the conversation was cancelled while the message was being delivered");
+    if (opening.cancelled) return refuse2("the conversation was cancelled while the message was being delivered");
     store.sweep();
     this.dropTakenOver(store);
-    if (parentSessionId === void 0 || parentSessionId === "") return refuse("this conversation could not be identified");
+    if (parentSessionId === void 0 || parentSessionId === "") return refuse2("this conversation could not be identified");
     const record2 = store.readTask(taskId);
     if (record2 === null) throw new Error(`no task ${taskId}`);
-    if (record2.parentSessionId === void 0) return refuse("this conversation could not be identified: the task has no conversation recorded");
-    if (record2.parentSessionId !== parentSessionId) return refuse("this task belongs to another conversation", this.undeliveredStatus(record2));
-    if (record2.task?.workspace?.discarded === true) return refuse("its worktree was discarded, so the task takes no more turns", this.undeliveredStatus(record2));
+    if (record2.parentSessionId === void 0) return refuse2("this conversation could not be identified: the task has no conversation recorded");
+    if (record2.parentSessionId !== parentSessionId) return refuse2("this task belongs to another conversation", this.undeliveredStatus(record2));
+    if (record2.task?.workspace?.discarded === true) return refuse2("its worktree was discarded, so the task takes no more turns", this.undeliveredStatus(record2));
     let task = this.registry.get(taskId);
     if (task === void 0) {
       const latest = record2.turns[record2.turns.length - 1];
       if (latest !== void 0 && latest.result === void 0 && record2.status === "running" && latest.owner !== null && !store.isOwner(latest.owner) && store.ownerAlive(latest.owner) !== false) {
-        return refuse(`its latest turn is running in another process (pid ${latest.owner.pid}); wait for its result`, this.undeliveredStatus(record2));
+        return refuse2(`its latest turn is running in another process (pid ${latest.owner.pid}); wait for its result`, this.undeliveredStatus(record2));
       }
-      if (record2.task === null) return refuse("its task record is missing");
+      if (record2.task === null) return refuse2("its task record is missing");
       let port;
       try {
         port = this.options.kernel.childPort(record2.task.agent.host);
       } catch (err) {
-        return refuse(err.message);
+        return refuse2(err.message);
       }
       task = core.load(taskId, port, this.childHostOptionsSource(record2.task.agent.host)) ?? void 0;
-      if (task === void 0) return refuse("its task record could not be loaded");
+      if (task === void 0) return refuse2("its task record could not be loaded");
       this.rememberIdentity(task, record2.task);
     }
     let catalog;
@@ -31711,17 +32908,17 @@ var DelegationService = class {
         return `the configuration does not load, so no new turn was opened: ${err.message}`;
       }
     };
-    if (opening.cancelled) return refuse("the conversation was cancelled while the message was being delivered");
+    if (opening.cancelled) return refuse2("the conversation was cancelled while the message was being delivered");
     const reply = await task.followUp(request.message, beforeNewTurn);
     if (opening.cancelled && reply.outcome === "new_turn") {
       this.track(task, reply.turn, parentSessionId);
       await reply.turn.cancel();
-      return refuse("the conversation was cancelled while the message was being delivered");
+      return refuse2("the conversation was cancelled while the message was being delivered");
     }
     if (reply.outcome === "new_turn" && (store.isDiscarding(taskId) || store.readTaskJson(taskId)?.workspace?.discarded === true)) {
       this.track(task, reply.turn, parentSessionId);
       await reply.turn.cancel();
-      return refuse("its worktree is being discarded in another process, so the task takes no more turns", this.undeliveredStatus(store.readTask(taskId) ?? record2));
+      return refuse2("its worktree is being discarded in another process, so the task takes no more turns", this.undeliveredStatus(store.readTask(taskId) ?? record2));
     }
     if (reply.taken === true && !retried) {
       this.registry.delete(taskId);
@@ -31729,8 +32926,8 @@ var DelegationService = class {
     }
     switch (reply.outcome) {
       case "not_delivered":
-        if (reply.refused !== void 0) return refuse(reply.refused);
-        return refuse(reply.taken === true ? "another process opened the next turn first" : this.undeliveredReason(task));
+        if (reply.refused !== void 0) return refuse2(reply.refused);
+        return refuse2(reply.taken === true ? "another process opened the next turn first" : this.undeliveredReason(task));
       case "steered":
       case "queued":
         return { reply: { kind: reply.outcome, taskId, turn: task.latest.number } };
@@ -31781,7 +32978,7 @@ var DelegationService = class {
     const record2 = store.readTask(taskId);
     if (record2 === null) return { kind: "not_found", taskId };
     const latestTurn = record2.turns[record2.turns.length - 1];
-    const waiting = this.latestStatus(taskId, live, record2);
+    const waiting = this.latestStatus(taskId, live, record2, store);
     const fresh = record2.turns.filter((t) => t.result !== void 0 && !store.isCollected(taskId, t.turn));
     if (fresh.length > 0) {
       const results = fresh.map((turn) => this.turnResult(record2.turns, turn));
@@ -31800,11 +32997,11 @@ var DelegationService = class {
     return { result: turn.result, ...next?.viaHeld === true ? { openedTurn: next.turn } : {} };
   }
   /** The state of the latest turn when it has no result: running, queued, abandoned or in another process. */
-  latestStatus(taskId, live, record2) {
+  latestStatus(taskId, live, record2, store) {
     if (record2.result !== null) return null;
     if (live !== void 0 && live.settledResult === void 0) {
       const reply = this.liveReply(live);
-      return reply.kind === "started" ? { kind: "running", taskId, startedAt: reply.startedAt } : reply;
+      return reply.kind === "started" ? { kind: "running", taskId, startedAt: reply.startedAt, live: store.readLive(taskId) } : reply;
     }
     if (record2.status === "abandoned") {
       const workspace = this.workspaceText(record2.task?.workspace);
@@ -31815,7 +33012,7 @@ var DelegationService = class {
       taskId,
       ...record2.model !== void 0 ? { model: record2.model } : {},
       enqueuedAt: record2.enqueuedAt,
-      ...record2.startedAt !== void 0 ? { startedAt: record2.startedAt } : {}
+      ...record2.startedAt !== void 0 ? { startedAt: record2.startedAt, live: store.readLive(taskId) } : {}
     };
   }
   /**
@@ -31922,15 +33119,16 @@ var DelegationService = class {
     return { store, views: store.list(parentSessionId) };
   }
   /** A row as a listing shows it: its queue place while it is Pending in this process, and where its worktree is. */
-  row(view, json3) {
+  row(view, json3, store) {
     const live = this.registry.get(view.taskId);
     const place = live !== void 0 ? this.limiter.place(live.latest) : null;
     const workspace = this.workspaceText(json3?.workspace);
-    return { ...view, ...place !== null ? { queuePlace: place } : {}, ...workspace !== void 0 ? { workspace } : {} };
+    const status = store !== void 0 && view.status === "running" && view.startedAt !== void 0 ? { live: store.readLive(view.taskId) } : {};
+    return { ...view, ...status, ...place !== null ? { queuePlace: place } : {}, ...workspace !== void 0 ? { workspace } : {} };
   }
   async list(parentSessionId) {
     const { store, views } = await this.views(parentSessionId);
-    return views.map((view) => this.row(view, store.readTaskJson(view.taskId)));
+    return views.map((view) => this.row(view, store.readTaskJson(view.taskId), store));
   }
   /** The ids of `ids` that no task in the store has, in order. It reads the index only and marks nothing. */
   async missing(ids) {
@@ -31986,28 +33184,28 @@ var DelegationService = class {
     const { taskId, parentSessionId } = request;
     const { store, worktrees } = await this.connect();
     return this.serial(taskId, async () => {
-      const refuse = (reason) => ({ kind: "refused", taskId, reason });
+      const refuse2 = (reason) => ({ kind: "refused", taskId, reason });
       store.sweep();
       const record2 = store.readTask(taskId);
-      if (record2 === null) return refuse(`no such task ${taskId}`);
-      if (parentSessionId !== void 0 && record2.parentSessionId !== parentSessionId) return refuse("this task belongs to another conversation");
-      if (record2.task?.workspace?.kind !== "worktree") return refuse(`task ${taskId} has no worktree`);
+      if (record2 === null) return refuse2(`no such task ${taskId}`);
+      if (parentSessionId !== void 0 && record2.parentSessionId !== parentSessionId) return refuse2("this task belongs to another conversation");
+      if (record2.task?.workspace?.kind !== "worktree") return refuse2(`task ${taskId} has no worktree`);
       if (record2.status === "running") {
-        return refuse(`task ${taskId} is still running (queued, or running in this or another process); wait for it to end, or cancel it, first`);
+        return refuse2(`task ${taskId} is still running (queued, or running in this or another process); wait for it to end, or cancel it, first`);
       }
       const { base, startCommit } = record2.task.workspace;
-      if (!store.markDiscarding(taskId)) return refuse(`task ${taskId} is already being discarded by another process`);
+      if (!store.markDiscarding(taskId)) return refuse2(`task ${taskId} is already being discarded by another process`);
       try {
         const after = store.readTask(taskId);
         if (after === null || after.status === "running" || after.turns.length !== record2.turns.length) {
-          return refuse(`task ${taskId} was continued in another process while it was being discarded; nothing was removed, so try again when it has ended`);
+          return refuse2(`task ${taskId} was continued in another process while it was being discarded; nothing was removed, so try again when it has ended`);
         }
         const report = await worktrees.discard(taskId, {
           ...request.force === true ? { force: true } : {},
           // Only a task with a base gets the split counts, so a task cut from HEAD keeps its text when the root moves.
           ...base !== void 0 && startCommit !== void 0 ? { startCommit } : {}
         });
-        if (!report.ok) return refuse(report.refused ?? report.steps.join("; "));
+        if (!report.ok) return refuse2(report.refused ?? report.steps.join("; "));
         const discarded = { kind: "worktree", discarded: true };
         const live = this.registry.get(taskId);
         if (live !== void 0) live.recordWorkspace(discarded);
@@ -32047,10 +33245,10 @@ var DelegationService = class {
 };
 
 // src/config/agent-setup.ts
-var import_yaml3 = __toESM(require_dist(), 1);
-import { createHash, randomBytes as randomBytes3 } from "node:crypto";
+var import_yaml4 = __toESM(require_dist(), 1);
+import { createHash as createHash2, randomBytes as randomBytes5 } from "node:crypto";
 import { closeSync, fchmodSync, mkdirSync as mkdirSync4, openSync, realpathSync as realpathSync4, renameSync as renameSync2, statSync as statSync4, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import path7 from "node:path";
+import path13 from "node:path";
 
 // src/config/tier-words.ts
 var TIER_WORDS = [
@@ -32100,11 +33298,11 @@ function errnoReason(err) {
   const match = /^[A-Z0-9_]+: ([^,]+)/.exec(err.message);
   return match ? match[1].trim() : `${err.syscall} failed`;
 }
-function sha256(text) {
-  return createHash("sha256").update(text).digest("hex");
+function sha2562(text) {
+  return createHash2("sha256").update(text).digest("hex");
 }
 function readLayers(projectRoot) {
-  const agentFile = path7.join(projectRoot, AGENT_FILE);
+  const agentFile = path13.join(projectRoot, AGENT_FILE);
   const globalPath = globalFile();
   const projectText = isSameFile(agentFile, globalPath) ? null : readTextOrNull(agentFile);
   return { agentFile, globalPath, globalText: readGlobalText(globalPath), projectText };
@@ -32137,7 +33335,7 @@ function namedIn(text) {
   const out = { tiers: /* @__PURE__ */ new Map(), limits: /* @__PURE__ */ new Map() };
   let doc;
   try {
-    doc = text === null ? null : (0, import_yaml3.parse)(text);
+    doc = text === null ? null : (0, import_yaml4.parse)(text);
   } catch {
     return out;
   }
@@ -32179,7 +33377,7 @@ function viewOf(l, scope, global, project) {
   return { tiers: own2.tiers, limits, project: merged, projectNamed: merged === null ? namedIn(null) : namedIn(project) };
 }
 function emptyCatalog(agentFile) {
-  return { agentFile, entries: /* @__PURE__ */ new Map(), tiers: /* @__PURE__ */ new Map(), routing: { hook: true }, requireAgent: false, limits: /* @__PURE__ */ new Map(), legacyEndpoints: [], childHostOptions: {} };
+  return { agentFile, entries: /* @__PURE__ */ new Map(), tiers: /* @__PURE__ */ new Map(), routing: { hook: true }, awaitSettings: { heartbeat: AWAIT_HEARTBEAT_DEFAULT }, requireAgent: false, limits: /* @__PURE__ */ new Map(), legacyEndpoints: [], childHostOptions: {} };
 }
 function dependentsOf(catalog, tier) {
   return [...catalog.entries.values()].filter((e) => e.tier === tier || e.overrides.has(tier)).map((e) => e.name);
@@ -32230,7 +33428,7 @@ function readSetupState(projectRoot, options = {}) {
   try {
     layers = readLayers(projectRoot);
   } catch (err) {
-    if (err instanceof LoadError) return { status: "refused", agentFile: path7.join(projectRoot, AGENT_FILE), error: err.message };
+    if (err instanceof LoadError) return { status: "refused", agentFile: path13.join(projectRoot, AGENT_FILE), error: err.message };
     throw err;
   }
   const agentFile = targetPath2(layers, scope);
@@ -32286,7 +33484,7 @@ function readSetupState(projectRoot, options = {}) {
   const snapshot = {
     agentFile,
     scope,
-    fileFingerprint: text === null ? null : sha256(text),
+    fileFingerprint: text === null ? null : sha2562(text),
     tiers,
     limits,
     overrideOnlyModels: [...byOverride].filter((m) => !tierModels.has(m)),
@@ -32390,7 +33588,7 @@ function applyChanges(projectRoot, changes, fingerprint, starter, scope = "proje
   try {
     writeAtomic2(preview.agentFile, preview.text);
   } catch (err) {
-    if (isErrnoException(err)) throw new SetupWriteError(scope === "global" ? preview.agentFile : path7.relative(projectRoot, preview.agentFile), err);
+    if (isErrnoException(err)) throw new SetupWriteError(scope === "global" ? preview.agentFile : path13.relative(projectRoot, preview.agentFile), err);
     throw err;
   }
   return { ...preview, written: true };
@@ -32419,7 +33617,7 @@ function plan(l, scope, changes, starter) {
       diff: "",
       summary: [],
       nothingToChange: true,
-      fingerprint: sha256(JSON.stringify({ file: l.globalText, changes, scope, host: starter.host, shared: true }))
+      fingerprint: sha2562(JSON.stringify({ file: l.globalText, changes, scope, host: starter.host, shared: true }))
     };
   }
   const other = scope === "global" ? l.projectText : l.globalText;
@@ -32533,12 +33731,12 @@ function plan(l, scope, changes, starter) {
   for (const [name, tier] of setTiers) if (hasTier(name)) edits.push(...replaceTier(first.doc, name, tier));
   const goneTiers = [...unsetTiers.filter((t) => own2.tiers.has(t)), ...[...setTiers.keys()].filter((t) => own2.tiers.get(t) === false)];
   const goneLimits = [...clearedLimits, ...droppedLimits, ...[...setLimits.keys()].filter((m) => own2.limits.has(m) && !hasLimit(m))].filter((m) => own2.limits.has(m));
-  const blockRoot = (0, import_yaml3.isMap)(first.doc.contents) && first.doc.contents.flow !== true;
+  const blockRoot = (0, import_yaml4.isMap)(first.doc.contents) && first.doc.contents.flow !== true;
   const tiersGoneAll = blockRoot && goneTiers.length > 0 && [...own2.tiers.keys()].every((t) => goneTiers.includes(t));
   const limitsGoneAll = blockRoot && goneLimits.length > 0 && [...own2.limits.keys()].every((m) => goneLimits.includes(m));
   const emptied = [...tiersGoneAll ? ["tiers"] : [], ...limitsGoneAll ? ["parallel"] : []];
   const modelsNode = first.doc.get("models", true);
-  const wholeModels = emptied.length > 0 && (0, import_yaml3.isMap)(modelsNode) && modelsNode.items.length === emptied.length;
+  const wholeModels = emptied.length > 0 && (0, import_yaml4.isMap)(modelsNode) && modelsNode.items.length === emptied.length;
   if (wholeModels) edits.push(...deleteEntries(first, [], ["models"]));
   else {
     edits.push(...deleteEntries(first, ["models"], emptied));
@@ -32584,7 +33782,7 @@ function plan(l, scope, changes, starter) {
     overridden.tiers = [...setTiers.keys(), ...unsetTiers].filter((t) => named2.tiers.has(t));
     overridden.limits = [...setLimits.keys(), ...clearedLimits].filter((m) => named2.limits.has(m));
   }
-  const fingerprint = sha256(JSON.stringify({ file: text, other, changes, scope, host: starter.host }));
+  const fingerprint = sha2562(JSON.stringify({ file: text, other, changes, scope, host: starter.host }));
   return {
     agentFile,
     scope,
@@ -32631,17 +33829,17 @@ function applyEdits(text, edits) {
 function replaceScalar(doc, keys, value) {
   const node2 = doc.getIn(keys, true);
   const range = rangeOf(node2);
-  if (!(0, import_yaml3.isScalar)(node2) || range === void 0) throw new LoadError(`agent file: ${keys.join(".")} is not a plain value setup can edit`);
+  if (!(0, import_yaml4.isScalar)(node2) || range === void 0) throw new LoadError(`agent file: ${keys.join(".")} is not a plain value setup can edit`);
   return { start: range[0], end: range[1], text: yamlKey(value) };
 }
 function replaceTier(doc, name, tier) {
   const node2 = doc.getIn(["models", "tiers", name], true);
-  if ((0, import_yaml3.isMap)(node2)) {
+  if ((0, import_yaml4.isMap)(node2)) {
     const edits = [];
     let whole = false;
     for (const field of ["host", "model", "thinking"]) {
-      const pair = node2.items.find((p) => (0, import_yaml3.isScalar)(p.key) && p.key.value === field);
-      if (pair === void 0 || !(0, import_yaml3.isScalar)(pair.value) || rangeOf(pair.value) === void 0) {
+      const pair = node2.items.find((p) => (0, import_yaml4.isScalar)(p.key) && p.key.value === field);
+      if (pair === void 0 || !(0, import_yaml4.isScalar)(pair.value) || rangeOf(pair.value) === void 0) {
         whole = true;
         break;
       }
@@ -32664,11 +33862,11 @@ function deleteEntries(s, mapKeys, keys) {
   if (keys.length === 0) return [];
   const text = s.original;
   const map2 = mapKeys.length === 0 ? s.doc.contents : s.doc.getIn(mapKeys, true);
-  if (!(0, import_yaml3.isMap)(map2)) throw new LoadError(`agent file: ${mapKeys.join(".") || "the document"} must be a map for setup to remove "${keys[0]}"`);
+  if (!(0, import_yaml4.isMap)(map2)) throw new LoadError(`agent file: ${mapKeys.join(".") || "the document"} must be a map for setup to remove "${keys[0]}"`);
   const items = map2.items;
   const removed = /* @__PURE__ */ new Map();
   for (const key of keys) {
-    const at = items.findIndex((p) => (0, import_yaml3.isScalar)(p.key) && p.key.value === key);
+    const at = items.findIndex((p) => (0, import_yaml4.isScalar)(p.key) && p.key.value === key);
     if (at === -1 || rangeOf(items[at].key) === void 0) throw new LoadError(`agent file: "${key}" was not found where setup expected it`);
     removed.set(at, key);
   }
@@ -32735,7 +33933,7 @@ function spliceModels(s, tiers, limits) {
     if (Object.keys(tiers).length > 0 && s.doc.hasIn(["models", "tiers"]) && !s.doc.hasIn(["models", "parallel"])) {
       const blockAt = (keys) => {
         const node2 = s.doc.getIn(keys, true);
-        return (0, import_yaml3.isMap)(node2) && node2.flow !== true && node2.items.length > 0 ? s.mapAt(keys) : void 0;
+        return (0, import_yaml4.isMap)(node2) && node2.flow !== true && node2.items.length > 0 ? s.mapAt(keys) : void 0;
       };
       const tiersAt = blockAt(["models", "tiers"]);
       const models3 = blockAt(["models"]);
@@ -32823,9 +34021,9 @@ function writeAtomic2(requested, text) {
     file2 = realpathSync4(requested);
   } catch {
   }
-  const dir = path7.dirname(file2);
+  const dir = path13.dirname(file2);
   mkdirSync4(dir, { recursive: true });
-  const tmp = path7.join(dir, `.${path7.basename(file2)}.${process.pid}.${randomBytes3(12).toString("hex")}.tmp`);
+  const tmp = path13.join(dir, `.${path13.basename(file2)}.${process.pid}.${randomBytes5(12).toString("hex")}.tmp`);
   let mode = 420;
   try {
     mode = statSync4(file2).mode & 511;
@@ -33006,6 +34204,8 @@ var USAGE = `usage:
   subzero config check [--host <host>] <model>:<thinking>...
   subzero config preview [--host <host>] [--scope global|project] ${CHANGE_FLAGS}
   subzero config apply --expect <fingerprint> [--host <host>] [--scope global|project] ${CHANGE_FLAGS}
+  subzero skill stage <source> [--taken <name,name>] [--tools <tool,tool>] [--context-window <tokens>]
+  subzero skill install <stage id> [--replace]
   subzero run [--agent <agent>] <brief...>  (--agent is required when the project sets require_agent)
   subzero tasks
   subzero attach <task id>
@@ -33026,8 +34226,10 @@ async function runCli(argv, io, options) {
         return await init(service, rest, io, options);
       case "config":
         return await config2(service, rest, io, options);
+      case "skill":
+        return await runSkillVerb(rest, service.projectRoot, io);
       case "run":
-        return await run(service, rest, io);
+        return await run2(service, rest, io);
       case "tasks":
         return await tasks(service, io);
       case "attach":
@@ -33105,7 +34307,7 @@ async function init(service, args, io, options) {
 }
 function parseNamed(args, options) {
   try {
-    return parseArgs({ args, options, allowPositionals: true, strict: true });
+    return parseArgs2({ args, options, allowPositionals: true, strict: true });
   } catch {
     return null;
   }
@@ -33181,7 +34383,7 @@ async function config2(service, args, io, options) {
   const parse3 = (opts, positionals) => {
     let parsed;
     try {
-      parsed = parseArgs({ args: rest, options: opts, allowPositionals: true, strict: true });
+      parsed = parseArgs2({ args: rest, options: opts, allowPositionals: true, strict: true });
     } catch (err) {
       throw new ConfigUsageError(err.message);
     }
@@ -33242,7 +34444,7 @@ function ok(io, result) {
   io.out(json2({ ok: true, ...result }));
   return 0;
 }
-async function run(service, args, io) {
+async function run2(service, args, io) {
   const parsed = parseNamed(args, { agent: { type: "string" } });
   if (parsed === null || parsed.positionals.length === 0) {
     io.err(USAGE);
@@ -33374,7 +34576,7 @@ async function show2(service, args, io, options) {
     return 1;
   }
   const flag = args.indexOf("-o");
-  const output2 = flag !== -1 && args[flag + 1] ? path8.resolve(args[flag + 1]) : path8.resolve(`${id}.html`);
+  const output2 = flag !== -1 && args[flag + 1] ? path14.resolve(args[flag + 1]) : path14.resolve(`${id}.html`);
   try {
     await sessionExport(sessionFile, output2);
   } catch (err) {
